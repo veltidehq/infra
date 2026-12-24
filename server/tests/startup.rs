@@ -1,0 +1,166 @@
+//! Starts the real program with a configuration or a database that is not usable.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+const PASSWORD: &str = "do-not-log-me";
+
+/// A web folder that is good enough to pass the configuration check.
+fn web_folder(test: &str) -> std::io::Result<PathBuf> {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
+    std::fs::create_dir_all(&folder)?;
+    std::fs::write(folder.join("index.html"), "<h1>Infra</h1>")?;
+    Ok(folder)
+}
+
+fn program(database_url: Option<&str>, web: &Path) -> Command {
+    let mut program = Command::new(env!("CARGO_BIN_EXE_infra-server"));
+    program
+        .env_clear()
+        .env("INFRA_LISTEN", "127.0.0.1:0")
+        .env("INFRA_WEB_DIR", web);
+    if let Some(url) = database_url {
+        program.env("DATABASE_URL", url);
+    }
+    program
+}
+
+fn start(database_url: Option<&str>, web: &Path) -> std::io::Result<Output> {
+    program(database_url, web).output()
+}
+
+/// The program failed, and exactly one JSON log line names the cause, without the password.
+fn assert_stops(output: &Output, cause: &str) -> TestResult {
+    let log = String::from_utf8_lossy(&output.stdout);
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{log}{errors}");
+    assert_eq!(log.lines().count(), 1, "{log}");
+    let line: serde_json::Value = serde_json::from_str(&log)?;
+    assert_eq!(line["level"], "ERROR");
+    let named = line["cause"].as_str().unwrap_or_default();
+    assert!(named.contains(cause), "{named}");
+    assert!(
+        !format!("{log}{errors}").contains(PASSWORD),
+        "{log}{errors}"
+    );
+    Ok(())
+}
+
+fn assert_database_stops(test: &str, address: &str, cause: &str) -> TestResult {
+    let url = format!("postgres://infra:{PASSWORD}@{address}/infra?sslmode=disable");
+    let begin = Instant::now();
+    let output = start(Some(&url), &web_folder(test)?)?;
+    assert_stops(&output, cause)?;
+    assert!(begin.elapsed() < Duration::from_secs(11));
+    Ok(())
+}
+
+#[test]
+fn refused_connection_stops_the_start() -> TestResult {
+    assert_database_stops("refused", "127.0.0.1:1", "refused")
+}
+
+#[test]
+fn unknown_host_stops_the_start() -> TestResult {
+    assert_database_stops("unknown-host", "database.invalid", "lookup address")
+}
+
+#[test]
+fn silent_database_stops_the_start() -> TestResult {
+    let silent = TcpListener::bind("127.0.0.1:0")?;
+    assert_database_stops(
+        "silent",
+        &silent.local_addr()?.to_string(),
+        "no answer in 5 s",
+    )
+}
+
+#[test]
+fn wrong_password_stops_the_start() -> TestResult {
+    let database = TcpListener::bind("127.0.0.1:0")?;
+    let address = database.local_addr()?.to_string();
+    let refusal = thread::spawn(move || refuse_password(&database));
+    assert_database_stops("password", &address, "password authentication failed")?;
+    let received = refusal.join().map_err(|_| "the test database failed")??;
+    assert!(received.contains(PASSWORD), "the program sent no password");
+    Ok(())
+}
+
+/// The part of the PostgreSQL protocol that asks for a password and refuses it.
+fn refuse_password(database: &TcpListener) -> std::io::Result<String> {
+    let (mut client, _) = database.accept()?;
+    let mut message = [0; 1024];
+    let _startup = client.read(&mut message)?;
+    client.write_all(b"R\0\0\0\x08\0\0\0\x03")?;
+    let length = client.read(&mut message)?;
+
+    let fields = b"SFATAL\0VFATAL\0C28P01\0Mpassword authentication failed for user \"infra\"\0\0";
+    let size = u32::try_from(fields.len() + 4).map_err(std::io::Error::other)?;
+    client.write_all(b"E")?;
+    client.write_all(&size.to_be_bytes())?;
+    client.write_all(fields)?;
+    Ok(String::from_utf8_lossy(&message[..length]).into_owned())
+}
+
+#[test]
+fn bad_database_url_stops_the_start_without_its_value() -> TestResult {
+    let web = web_folder("database-url")?;
+    assert_stops(&start(None, &web)?, "DATABASE_URL is missing")?;
+    for url in [
+        format!("mysql://infra:{PASSWORD}@localhost/infra"),
+        format!("postgres://infra:{PASSWORD}@localhost:port/infra"),
+        format!("postgres://localhost/infra?sslmode={PASSWORD}"),
+    ] {
+        assert_stops(&start(Some(&url), &web)?, "DATABASE_URL")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn unknown_url_parameter_stops_the_start_without_its_value() -> TestResult {
+    let url = format!("postgres://infra@127.0.0.1:1/infra?sslmode=disable&pasword={PASSWORD}");
+    let output = start(Some(&url), &web_folder("parameter")?)?;
+    assert_stops(&output, "DATABASE_URL has an unknown parameter")
+}
+
+/// sqlx ignores a wrong value, so the connection could have no TLS without a message.
+#[test]
+fn unknown_tls_mode_stops_the_start_without_its_value() -> TestResult {
+    let url = "postgres://infra@127.0.0.1:1/infra";
+    let mut program = program(Some(url), &web_folder("tls-mode")?);
+    let output = program.env("PGSSLMODE", PASSWORD).output()?;
+    assert_stops(&output, "PGSSLMODE")
+}
+
+#[test]
+fn missing_web_interface_stops_the_start() -> TestResult {
+    let empty = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-web");
+    std::fs::create_dir_all(&empty)?;
+    let output = start(Some("postgres://infra@localhost/infra"), &empty)?;
+    assert_stops(&output, "INFRA_WEB_DIR")
+}
+
+#[test]
+fn stop_signal_ends_a_start_that_waits_for_the_database() -> TestResult {
+    let silent = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("postgres://infra@{}/infra", silent.local_addr()?);
+    let server = program(Some(&url), &web_folder("stop")?)
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let _connection = silent.accept()?;
+
+    let begin = Instant::now();
+    let sent = Command::new("kill").arg(server.id().to_string()).status()?;
+    assert!(sent.success());
+    let output = server.wait_with_output()?;
+    let log = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{log}");
+    assert!(begin.elapsed() < Duration::from_secs(3), "{log}");
+    Ok(())
+}

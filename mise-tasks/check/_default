@@ -10,4 +10,4 @@ for step in pins workflows structure secrets tasks rust web; do
     exit 1
   fi
 done
-echo "check: passed. Tests that need a container did NOT run here; the CI job 'containers' runs them."
+echo "check: passed. These CI jobs did NOT run here: agent, agent-arm64, containers, codeql. They need Linux, a container or CodeQL."

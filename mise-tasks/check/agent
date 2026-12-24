@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+#MISE description="CI jobs agent and agent-arm64: lint, static build and tests of the Agent for this architecture (R15)"
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+machine="$(uname -m)"
+target="${machine/arm64/aarch64}-unknown-linux-musl"
+scope=(--package infra-agent --release --locked --target "$target")
+
+cargo-zigbuild clippy "${scope[@]}" --all-targets -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -D unsafe_code
+cargo-zigbuild zigbuild "${scope[@]}"
+program="target/$target/release/infra-agent"
+kind="$(file --brief "$program")"
+if [[ "$kind" != ELF*static* ]]; then
+  echo "agent: $program is not a static Linux program: $kind" >&2
+  exit 1
+fi
+echo "agent: $program is static"
+
+if [ "$(uname -s)" != Linux ]; then
+  echo "agent: the Agent was NOT started and its tests did NOT run, because they need Linux. The CI jobs 'agent' and 'agent-arm64' run them"
+  exit 0
+fi
+"$program" --version
+# The names with these prefixes need a throwaway container or machine, so another job runs them.
+tests="$(cargo-zigbuild test "${scope[@]}" -- --list | sed -n 's/: test$//p')"
+filter=(--exact)
+kept=0
+while read -r name; do
+  if [[ "$name" =~ (^|::)(container|machine)_ ]]; then filter+=(--skip "$name"); elif [ -n "$name" ]; then kept=$((kept + 1)); fi
+done <<<"$tests"
+if [ "$kept" -eq 0 ]; then
+  echo "agent: no test found" >&2
+  exit 1
+fi
+cargo-zigbuild test "${scope[@]}" -- "${filter[@]}"

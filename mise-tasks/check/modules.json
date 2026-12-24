@@ -15,5 +15,6 @@
 		"vulndata": ["history", "outbound", "secrets"]
 	},
 	"everyModule": [],
-	"crates": {"openidconnect": "access"}
+	"crates": {"openidconnect": "access"},
+	"protocolCrates": ["serde", "serde_json"]
 }

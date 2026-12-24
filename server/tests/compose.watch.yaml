@@ -1,0 +1,30 @@
+# For container_compose.rs: `watch` owns the network of the server, so it sees the traffic from the first packet.
+services:
+  watch:
+    image: nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a
+    # New TCP connections (SYN without ACK, on IPv4 and IPv6) and all UDP, which includes each name lookup.
+    command:
+      - tcpdump
+      - -l
+      - -n
+      - -A
+      - -i
+      - any
+      - "(tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn) or (ip6 proto 6 and ip6[53] & 0x12 == 0x02) or udp"
+    # Without the search domain of the host, a lookup has exactly the name that the server asked for.
+    dns_search: ["."]
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      # The capture runs when its packet socket is open; the first line of this file is a heading.
+      test: ["CMD-SHELL", "test $$(wc -l < /proc/net/packet) -gt 1"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  server:
+    network_mode: service:watch
+    ports: !reset []
+    depends_on:
+      watch:
+        condition: service_healthy

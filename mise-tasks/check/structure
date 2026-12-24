@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-//MISE description="Gate step structure: code layout, module calls and skipped tests (R1, R2, R3, R5, R9 in docs/agent-readiness.md)"
+//MISE description="Gate step structure: code layout, module calls, SQL, the crate protocol and skipped tests (R1 to R5, R9, R11 in docs/agent-readiness.md)"
 // Usage: check/structure [root]  (default: this repository). Exit 1 names each file, line and rule.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = process.argv[2] ?? fileURLToPath(new URL('../..', import.meta.url));
-const { calls, everyModule, crates } = JSON.parse(readFileSync(new URL('./modules.json', import.meta.url), 'utf8'));
+const { calls, everyModule, crates, protocolCrates } = JSON.parse(readFileSync(new URL('./modules.json', import.meta.url), 'utf8'));
 
 const SKIP_DIRS = new Set(['_bmad', '_bmad-output', '.agents', '.pi', '.jj', '.git', 'node_modules', 'target', 'generated', '.svelte-kit', 'build']);
 const MAX_LINES = 500;
@@ -21,10 +21,13 @@ function walk(dir, files = []) {
 			if (SKIP_DIRS.has(entry.name)) continue;
 			if (['utils', 'helpers', 'common'].includes(entry.name)) fail('R1', `${rel}/`, 0, 'name the folder after what it does');
 			walk(path, files);
-		} else if (/\.(rs|ts|js|mjs|svelte)$/.test(entry.name)) files.push(rel);
+		} else if (/\.(rs|sql|ts|js|mjs|svelte)$/.test(entry.name)) files.push(rel);
 	}
 	return files;
 }
+
+const blank = (text) => text.replace(/[^\n]/g, ' ');
+const lineOf = (text, index) => text.slice(0, index).split('\n').length;
 
 const inServer = (file) => file.match(/^server\/src\/([^/]+?)(?:\.rs|\/.+)$/)?.[1];
 
@@ -55,11 +58,85 @@ function checkRust(file, code, line) {
 	if (/#\[\s*ignore\b/.test(code)) fail('R9', file, line, 'no ignored tests; fix or delete it with a reason in the spec');
 }
 
+const SQL_COMMENT_OR_VALUE = /--.*|\/\*[\s\S]*?\*\/|\be'(?:\\[\s\S]|''|[^'\\])*'|'(?:''|[^'])*'/gi;
+// Only a text that starts like SQL is SQL, so that a log message may name a file such as `machines.json`.
+const SQL_START = /^(\s|\(|--.*\n|\/\*[\s\S]*?\*\/)*(select|insert|update|delete|merge|with|values|from|join|left|right|inner|full|cross|where|and|or|on|union|order|group|returning|create|alter|drop|truncate|table|copy|lock|grant|revoke|call|do|set|refresh|analyze|vacuum|reindex|cluster|comment|explain|execute|declare|notify|begin)\b/i;
+const OWN_OBJECT = /\b(?:create|alter|drop)\s+(?:or\s+replace\s+|unlogged\s+|materialized\s+)*(?:table|view|type|sequence|function|procedure)\s+(?:if\s+(?:not\s+)?exists\s+)?(?!if\b)"?(\w+)"?(?!["\w]|\s*\.)/i;
+
+// NOTE: this reads text, not SQL syntax, so it also refuses an alias with the name of another module.
+function checkSql(file, owner, sql, firstLine) {
+	const report = (index, message) => fail('R4', file, firstLine + lineOf(sql, index) - 1, message);
+	const setting = sql.replace(SQL_COMMENT_OR_VALUE, (part) => (/^e?'/i.test(part) ? part : blank(part))).search(/search_path|\bset\s+(local\s+|session\s+)?schema\b/i);
+	if (setting >= 0) report(setting, 'no search_path and no SET SCHEMA; write the schema before each table');
+	// A foreign key to an ID in another schema is permitted.
+	const code = sql.replace(SQL_COMMENT_OR_VALUE, blank).replace(/\breferences\s+[\w".]+/gi, blank);
+	for (const other of Object.keys(calls)) {
+		if (other === owner) continue;
+		const use = code.search(new RegExp(`(?<![.\\w]"?)${other}"?\\s*\\.\\s*["*\\w]|\\bschema\\s+(if\\s+(not\\s+)?exists\\s+)?"?${other}\\b`, 'i'));
+		if (use >= 0) report(use, `${owner} may not use the schema of ${other}; call a public function of ${other}`);
+	}
+}
+
+function checkSqlFile(file, text) {
+	const owner = file.match(/^server\/migrations\/\d+_([a-z]+)_\w+\.sql$/)?.[1] ?? inServer(file);
+	if (Object.hasOwn(calls, owner ?? '')) {
+		checkSql(file, owner, text, 1);
+		const loose = text.replace(SQL_COMMENT_OR_VALUE, blank).match(OWN_OBJECT);
+		if (loose) fail('R4', file, lineOf(text, loose.index), `write ${owner}.${loose[1]}; without the schema, ${loose[1]} belongs to no module`);
+	} else fail('R4', file, 0, 'name a migration <number>_<module>_<what>.sql, with a module of mise-tasks/check/modules.json');
+}
+
+const RUST_TOKEN = /\/\/.*|\/\*[\s\S]*?\*\/|b?'(?:\\.|[^\\'])'|\br(#*)"([\s\S]*?)"\1|"((?:\\[\s\S]|[^"\\])*)"/g;
+
+function checkSqlInRust(file, text) {
+	for (const { 0: token, 2: raw, 3: plain, index } of text.matchAll(RUST_TOKEN)) {
+		const literal = raw ?? plain?.replace(/\\[\s\S]/g, (escape) => (escape === '\\"' ? '"' : escape.endsWith('\n') ? '\n' : ' '));
+		if (literal === undefined) continue;
+		if (SQL_START.test(literal) || /search_path/i.test(literal)) checkSql(file, inServer(file), literal, lineOf(text, index + token.indexOf('"')));
+	}
+}
+
+// `path` and `os` are here too: `Path::exists` reads the disk, and `os` has sockets and files.
+const PROTOCOL_STD = /\bstd\s*::\s*(net|fs|process|env|os|path)\b/;
+
+function checkProtocol(file, code, line) {
+	const part = code.match(PROTOCOL_STD)?.[1];
+	if (part) fail('R11', file, line, `protocol may not use std::${part}; the Server or the Agent does this`);
+	if (/\bstd\s*::\s*[{*]|\bstd\s+as\b/.test(code)) fail('R11', file, line, 'write one `use std::<module>` line for each module');
+}
+
+function checkProtocolCrates() {
+	const file = 'protocol/Cargo.toml';
+	if (!existsSync(join(root, file))) return;
+	const refuse = (name, line) => protocolCrates.includes(name) || fail('R11', file, line, `protocol may not use the crate ${name}; permitted: ${protocolCrates.join(', ')}`);
+	let inDependencies = false;
+	readFileSync(join(root, file), 'utf8').split('\n').forEach((text, index) => {
+		const section = text.match(/^\s*\[+([^\]]+)\]/)?.[1].trim();
+		if (section) {
+			const table = section.match(/(?:^|\.)(?:dev-|build-)?dependencies(?:\.(.+))?$/);
+			inDependencies = Boolean(table);
+			if (table?.[1]) refuse(table[1].replaceAll('"', ''), index + 1);
+			inDependencies &&= !table[1];
+		} else if (inDependencies) {
+			const name = text.match(/^\s*"?([\w-]+)"?\s*[.=]/)?.[1];
+			if (name) refuse(name, index + 1);
+		}
+		// The key `package` gives a crate another name.
+		const renamed = section ? undefined : text.match(/\bpackage\s*=\s*"([^"]+)"/)?.[1];
+		if (renamed) refuse(renamed, index + 1);
+	});
+}
+
+checkProtocolCrates();
 for (const file of walk(root)) {
-	const lines = readFileSync(join(root, file), 'utf8').split('\n');
+	const text = readFileSync(join(root, file), 'utf8');
+	if (/^server\/(migrations|src)\/.*\.sql$/.test(file)) checkSqlFile(file, text);
+	else if (file.endsWith('.rs') && inServer(file)) checkSqlInRust(file, text);
+	const lines = text.split('\n');
 	if (lines.length > MAX_LINES + 1) fail('R1', file, 0, `${lines.length - 1} lines; split it (max ${MAX_LINES})`);
 	lines.forEach((text, index) => {
 		const code = text.replace(/(^|\s)\/\/.*$/, '');
+		if (file.startsWith('protocol/')) checkProtocol(file, code, index + 1);
 		if (file.endsWith('.rs')) checkRust(file, code, index + 1);
 		else if (/\b(it|test|describe)\.(skip|only|todo|fixme|fails)\b|\bx(it|describe)\s*\(/.test(code) && !file.startsWith('mise-tasks/')) fail('R9', file, index + 1, 'no skipped, focused or expected-to-fail tests');
 	});

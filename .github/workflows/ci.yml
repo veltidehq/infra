@@ -38,6 +38,31 @@ jobs:
           version: 2026.12.2
       - run: mise run check:containers
 
+  # Two jobs and not a matrix, because check:workflows refuses a runner from an expression.
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.2
+      - run: mise run check:agent
+
+  agent-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.2
+      - run: mise run check:agent
+
   # Without an upload, because that needs a write permission. The last step fails on each result instead.
   codeql:
     runs-on: ubuntu-24.04
@@ -72,7 +97,7 @@ jobs:
   # The ruleset of main requires this job. A skipped or cancelled job counts as a failure.
   ci-gate:
     if: always()
-    needs: [check, containers, codeql]
+    needs: [check, agent, agent-arm64, containers, codeql]
     runs-on: ubuntu-24.04
     steps:
       - run: |

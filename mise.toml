@@ -3,7 +3,10 @@
 lockfile = true
 
 [tools]
-rust = { version = "1.100.1", components = "rustfmt,clippy", profile = "minimal" }
+rust = { version = "1.100.1", components = "rustfmt,clippy", profile = "minimal", targets = "x86_64-unknown-linux-musl,aarch64-unknown-linux-musl" }
+# The C compiler and the linker for the static Agent.
+zig = "0.15.2"
+"aqua:rust-cross/cargo-zigbuild" = "0.25.1"
 node = "26.13.1"
 gitleaks = "8.30.1"
 actionlint = "1.7.12"

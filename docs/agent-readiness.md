@@ -5,8 +5,8 @@ it works. Owner: Daniel decides, Vera (`bmad-agent-steward`) maintains.
 
 ## Status
 
-**building** (2026-12-24). The gate, CI and the story loop are copied from Fixes and adapted. The local steps
-that need no product code are proven. **CI has not run yet**, and no check has seen product code.
+**building** (2026-12-25). The gate, CI and the story loop are copied from Fixes and adapted. Story 1.1 added
+the first code, and every local step is proven with it. **CI has not run yet.**
 
 Daniel starts the story loop before `ready` (S1). Still open for `ready`: the loops marked "not proven", the
 score (8/10 agreed) and Daniel's acceptance.
@@ -28,8 +28,9 @@ protection, and an approval for each run of an outside contributor.
 | A7 | The principles of Fixes, and Agent safety as a critical one |
 | A8 | During a story that changes the Agent or the database, an agent may push `ci/story-<n>` to run CI. An exception to `jj-vcs.md` |
 
-**What A4 gives up:** the Agent does not build on macOS, and a story pushes one time, at its close. A
-failure in the Agent or in a database test therefore shows late, unless the agent uses A8.
+**What A4 gives up:** the Agent and the container tests do not run on macOS, and a story pushes one time, at
+its close. Such a failure therefore shows late, unless the agent uses A8. `mise run check:agent` finds
+compiler and lint errors of the Agent earlier.
 
 ## Project gate and CI
 
@@ -38,14 +39,14 @@ failure in the Agent or in a database test therefore shows late, unless the agen
 | **Project gate** | `mise run check` | The steps `pins`, `workflows`, `structure`, `secrets`, `tasks`, `rust`, `web`. Budget: 5 minutes |
 | **CI** | `ci-gate` | Needs every job below. A failed, skipped or cancelled job fails it. Budget: 20 minutes |
 | CI job | `check` | The same `mise run check`, on x86-64 Linux. Here the step `rust` also covers the Agent |
-| CI job, planned | `agent` | The Agent as a static program, and its tests, on x86-64 and on ARM64. Story 1.1 adds it |
+| CI jobs | `agent`, `agent-arm64` | `mise run check:agent`: the Agent as a static program, and its tests, on x86-64 and on ARM64 |
 | CI job | `containers` | Tests named `container_*`: PostgreSQL, the Compose file, and later `apt` and `dnf` in containers |
 | CI job | `codeql` | Rust, TypeScript and Actions. It fails on each result |
 
 - CI runs for each push to `develop` or `ci/**`, and each pull request.
 - One command runs one step: `mise run check:<step>`. `gh run view --log-failed` shows a failed CI run.
 - On macOS, the step `rust` leaves out each crate whose name ends in `agent`, and says so.
-- Until Story 1.1 adds code, `rust`, `web` and `containers` print `NOT RUN`. This is not a pass.
+- The last line of the gate names each CI job that did not run. A test compares it with `ci.yml`.
 
 ## Principles
 
@@ -64,24 +65,24 @@ container. Other steps move to CI. They are not removed.
 
 ## Rules and their enforcement
 
-R4, R11, R12, R13 and R18 are **not built**: the stories that add the code add the check, R4 and R11 in
-Story 1.1. The others are in place. The checks print the rule numbers of Fixes; the last column gives them
-where they differ. `gate` means `mise run check`. `edit` means that Pi refuses the write; a shell command can
-still make it, so each `edit` rule needs the gate too.
+R12, R13 and R18 are **not built**: the stories that add the code add the check. The others are in place. The
+checks print the rule numbers of Fixes, except R4 and R11 of `structure`; the last column gives them where
+they differ. `gate` means `mise run check`. `edit` means that Pi refuses the write; a shell command can still
+make it, so each `edit` rule needs the gate too.
 
 | Rule | For | Text | Enforced by |
 | --- | --- | --- | --- |
 | R1 | P1 | No `utils/`, `helpers/`, `common/`; a file has 500 lines or less | edit (folders); gate `structure` |
 | R2 | P1 | No global state; `anyhow` only in `main.rs` | gate `structure` |
 | R3 | P1 | Only the module calls in `mise-tasks/check/modules.json`, a copy of the dependency diagram. The message names both modules | gate `structure` |
-| R4 | P1 | SQL names only the schema of its own module. Foreign keys to an ID in another schema are permitted | gate `structure` |
+| R4 | P1 | SQL and migrations name only the schema of their own module, and no `search_path`. A migration writes the schema before each table. Foreign keys to an ID in another schema are permitted. The message names both modules | gate `structure` |
 | R5 | P3 | No manual change in a `generated/` folder | edit (prints R4); gate `web`, from the first generated client |
 | R6 | P3 | No warnings, `unwrap`, `expect` or `unsafe` outside tests; no lint switched off | gate `rust`, `web`, `structure` (prints R5) |
 | R7 | P2 | Exact versions and committed lockfiles; builds use `--locked` | gate `pins`, `rust` |
 | R8 | P2 | No secret in the repository | gate `secrets`; GitHub push protection |
 | R9 | P2 | No known vulnerable, unlicensed or unsigned dependency; `aws-lc-rs` is the only TLS crypto provider | gate `rust` (cargo-deny), `web` (npm signatures) |
 | R10 | P2 | Workflows are read-only, hide no failure and give no secret to a fork; `ci-gate` needs every job | gate `workflows` (prints R11) |
-| R11 | P4 | `protocol` has no network, file or database code | gate `structure` |
+| R11 | P4 | `protocol` has no network, file, process, environment or database code, and only the crates in `modules.json` | gate `structure` |
 | R12 | P4 | Only the Agent's `executor` and `packages`, and the Server's `vulndata`, may start a program | gate `structure` |
 | R13 | P4 | A test that installs, restarts, reboots or runs a script has a name that starts with `container_` or `machine_`, and stops unless its runner says that the machine is a throwaway | gate `structure`; the test itself |
 | R14 | P5 | Tests pass; none is skipped, ignored or focused | gate `rust`, `web`, `structure` (prints R9) |
@@ -90,7 +91,8 @@ still make it, so each `edit` rule needs the gate too.
 | R17 | P7 | `AGENTS.md` is the only context file for agents | edit (prints R12) |
 | R18 | P2 | `.pi/readiness.rules.json` is valid. Without this, a damaged file switches off every `edit` rule | gate `tasks` |
 
-R3, R4, R11 and R12 read text, not Rust syntax. A macro can hide a call, so the review checks them too.
+R3, R4, R11 and R12 read text, not Rust or SQL syntax. A macro can hide a call, and SQL that is put together from
+several strings can hide a schema, so the review checks them too.
 
 Manual checks in the review of each story, because no reliable check exists yet. The evidence goes in the story's spec:
 
@@ -105,32 +107,32 @@ A review finding that comes back becomes a test or a gate rule.
 
 ## Feedback loops
 
-Seen on 2026-12-24, unless the row says otherwise. The full gate took 6 s without product code.
+Seen on 2026-12-24 and 2026-12-25, unless the row says otherwise.
 
 | Loop | Mistake | Where the agent sees it | Proof |
 | --- | --- | --- | --- |
 | L1 | Type or lint error while editing | pi-lens, after each write | **Not proven here.** Rust needs the component `rust-analyzer`, which Fixes does not have either |
 | L2 | File in a forbidden folder | The write is refused with the reason | The function of the extension refused `server/src/utils/a.rs`, `web/src/generated/a.ts` and `CLAUDE.md`, and permitted a normal file. Not seen in a live session |
-| L3 | Forbidden module call, skipped test, lint switched off | `check:structure`, file and line | `checks.test.mjs` plants the mistakes with the modules of Infra and accepts the correct form |
+| L3 | Forbidden module call, SQL for another schema, network or file code in `protocol`, skipped test, lint switched off | `check:structure`, file and line | `checks.test.mjs` plants the mistakes with the modules of Infra and accepts the correct form |
 | L4 | Floating version, unsafe workflow, secret | `check:pins`, `check:workflows`, `check:secrets` | `checks.test.mjs` plants the mistakes |
 | L5 | `unwrap`, or wrong behaviour | `check:rust`, file and line, expected and actual value | Throwaway workspace on macOS: both failed and the correct code passed. The Linux-only Agent crate was left out, with the message |
-| L6 | Wrong web code | `check:web` | **Not proven.** Story 1.1 |
-| L7 | Agent code that fails only on Linux | CI, read with `gh run view --log-failed` | **Not proven.** Story 1.1 |
-| L8 | Wrong migration, lock or Compose file | CI job `containers` | **Not proven.** Story 1.1 |
+| L6 | Wrong web code | `check:web` | Planted in a copy of `web/`: a type error (`svelte-check`, file and line), an unused variable (ESLint, file and line) and an image from another address (Vitest, with the address). Each failed, and the correct code passed |
+| L7 | Agent code that fails only on Linux | CI jobs `agent` and `agent-arm64`, read with `gh run view --log-failed` | **Not proven.** The jobs exist and have not run. On macOS, `check:agent` linted the code and built the static program for ARM64. The same build for x86-64 worked by hand |
+| L8 | Wrong migration, lock or Compose file | CI job `containers` | **Not proven.** `container_compose_starts_infra` exists and has not run. The lock, the migration and a database restart worked by hand with PostgreSQL 17 on macOS |
 | L9 | A failed or skipped job that looks green | `ci-gate` | **Not proven here.** The same job is proven in Fixes |
 
 ## Open points
 
 | ID | Question | Proposal |
 | --- | --- | --- |
-| O1 | Can the Mac at least compile and lint the Agent for Linux? | Try it with a cross compiler. If it works, add it to the step `rust` |
-| O2 | The last criterion of Story 1.1 says that the same checks run on the computer and in CI. A4 does not meet it | The decision is recorded in Portfolio for Story 1.1. The text in `epics.md` still needs the change |
+| O1 | Answered: the Mac can compile and lint the Agent for Linux, with zig and cargo-zigbuild. `mise run check:agent` does it. Should the gate also run it? | Decide it with the first real Agent code (Story 1.6) |
+| O2 | The last criterion of Story 1.1 says that the same checks run on the computer and in CI. A4 does not meet it | Decided in Portfolio (decision 73): the gate runs every check that needs no Linux host and names the others; CI runs all. The text in `epics.md` still needs the change |
 
 ## Deferred, with the event that ends it
 
 | ID | Item | Trigger |
 | --- | --- | --- |
-| D1 | First run of the CI job `codeql`. The job exists | Story 1.1 adds code |
+| D1 | First run of the CI job `codeql`. The job and the code exist | The first push of Story 1.1 |
 | D2 | Tests on real virtual machines (`machine_*`): systemd, SELinux, kernel, reboot | Story 1.9 makes the machines. KVM works on GitHub's x86-64 runners without support, and not on ARM64. Do not use hosts that carry live systems |
 | D3 | A test for the order in M5 | Story 4.6 builds the first operation that changes a machine |
 | D4 | The test that each API operation declares its permission | Story 1.3 |

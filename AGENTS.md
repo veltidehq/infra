@@ -11,11 +11,12 @@ reason for each check.
 | `mise install` | Install the pinned tools |
 | `mise run check` | The project gate. It must pass before each handoff |
 | `mise run check:<step>` | One step: `pins`, `workflows`, `structure`, `secrets`, `tasks`, `rust`, `web` |
+| `mise run check:agent` | Lint and build the static Agent, also on macOS. Its tests run only on Linux. Not part of the gate |
 | `gh run view --log-failed` | Read a failed CI run |
 
-- Run Cargo and npm with the pinned tools: `mise x -- cargo ...`.
+- Run Cargo and npm with the pinned tools: `mise x -- cargo ...`. `npm run format` in `web/` repairs the format.
 - `web/package.json` needs the scripts `lint`, `check`, `build` and `test:unit`.
-- **The Agent builds only on Linux.** On macOS the step `rust` leaves out each crate whose name ends in
+- **The Agent runs only on Linux.** On macOS the step `rust` leaves out each crate whose name ends in
   `agent`, so give the Agent's crate such a name and no other crate. No Linux code in `protocol` or `server`.
 - **Container tests run only in CI.** Start the name of a Rust test with `container_` when it needs
   PostgreSQL, Docker or a Linux distribution. Locally, say that these tests did not run.
@@ -23,14 +24,17 @@ reason for each check.
   the bookmark `ci/story-<n>` (`jj git push --bookmark ci/story-<n>`) and read the result. Daniel permitted
   this exception to `jj-vcs.md` on 2026-12-24. The rules for `develop` and `main` do not change.
 
-## Layout (planned; Story 1.1 creates it)
+## Layout
 
-- `protocol/`: messages, operations, the Plan and its comparison. No network, file or database code.
-- `server/`: the Rust server. `src/<module>/`, `migrations/`, and `tests/` for tests of the whole program.
-- `agent/`: the program on each Machine. It runs as root.
+- `protocol/`: the five operations; later also messages, the Plan and its comparison. No network, file or
+  database code. `modules.json` lists the crates that it may use.
+- `server/`: the Rust server. `src/<module>/`, `migrations/<number>_<module>_<what>.sql`, and `tests/` for
+  tests of the whole program.
+- `agent/`: the program on each Machine, which runs as root. Now it only prints its name and version.
 - `web/`: the SvelteKit interface. The server sends the static files of `web/build/`.
-- `api/openapi.yaml`: the API contract. Change it first, then generate the client.
-- `deploy/`: the Dockerfile, the Compose file, charts and packages.
+- `deploy/`: the Dockerfile and the Compose file. `README.md` says how to start Infra and lists the settings.
+- Planned: `api/openapi.yaml` (the API contract: change it first, then generate the client), `talos-reader/`,
+  and charts and packages in `deploy/`.
 
 ## Agent safety
 
@@ -46,7 +50,8 @@ reason for each check.
   handlers, logic, SQL and tests. No `utils/`, `helpers/` or `common/`.
 - A module calls only the modules that `mise-tasks/check/modules.json` permits. That file copies the
   dependency diagram of the architecture. Change the architecture first, with Daniel's agreement.
-- A module reads and writes only its own database schema.
+- A module reads and writes only its own database schema, and SQL always names the schema. No `search_path`,
+  and no table alias with the name of another module.
 - A result that must go the other way is a River job, not a call.
 - `main.rs` does all the wiring. No global state. `anyhow` only in `main.rs`; each module has one
   error enum.

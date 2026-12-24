@@ -47,7 +47,10 @@ for (const file of files) {
 	if (missing.length > 0) fail(`ci-gate must need: ${missing.join(', ')}`);
 	if (!String(jobs['ci-gate']?.if ?? '').includes('always()')) fail('ci-gate needs `if: always()`, or a failed job skips it');
 	for (const [name, job] of Object.entries(jobs)) if (name !== 'ci-gate' && 'if' in job) fail(`job ${name} may not have an \`if:\``);
-	for (const name of ['check', 'containers']) if (!others.includes(name)) fail(`job ${name} is missing`);
+	for (const name of ['check', 'containers', 'agent', 'agent-arm64']) if (!others.includes(name)) fail(`job ${name} is missing`);
+	for (const [name, label] of [['agent', 'ubuntu-24.04'], ['agent-arm64', 'ubuntu-24.04-arm']]) {
+		if (name in jobs && !asList(jobs[name]['runs-on']).includes(label)) fail(`job ${name} must run on ${label}, or nothing tests the Agent on that architecture`);
+	}
 	if (existsSync(join(root, 'Cargo.toml')) && !others.includes('codeql')) fail('there is code now, so add the job codeql (deferred item D1 in docs/agent-readiness.md)');
 }
 
