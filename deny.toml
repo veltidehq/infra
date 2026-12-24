@@ -1,0 +1,49 @@
+# cargo-deny for `check:rust` (R8): advisories, licences compatible with Apache-2.0, bans and sources.
+[graph]
+all-features = true
+
+[advisories]
+# RustSec advisories fail the gate; an ignore needs a reason and an expiry comment.
+ignore = [
+  # Expires 2027-06-23. `openidconnect` 4.1.0 needs `rsa`, and no fixed stable version exists. The attack times
+  # private key operations; Infra only verifies signatures, with public keys.
+  { id = "RUSTSEC-2023-0071", reason = "only openidconnect uses rsa, and only with public keys; expires 2027-06-23" },
+]
+
+[licenses]
+# Permissive licences only; MPL-2.0 is file-level copyleft and allowed for unmodified dependencies.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "MIT-0",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+private = { ignore = true }
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+  { crate = "ring", reason = "aws-lc-rs is the only TLS crypto provider" },
+  { crate = "native-tls", reason = "aws-lc-rs is the only TLS crypto provider" },
+  { crate = "openssl-sys", reason = "aws-lc-rs is the only TLS crypto provider" },
+  { crate = "rsa", wrappers = ["openidconnect"], reason = "RUSTSEC-2023-0071; see the advisory ignore" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

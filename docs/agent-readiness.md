@@ -5,15 +5,17 @@ it works. Owner: Daniel decides, Vera (`bmad-agent-steward`) maintains.
 
 ## Status
 
-**designing** (2026-12-24). The decisions A1 to A7 are agreed. The rules, the gate and CI below are a
-design: **nothing in them is built or proven yet**. They become active only with a proof in
-[Feedback loops](#feedback-loops).
+**building** (2026-12-24). The gate, CI and the story loop are copied from Fixes and adapted. The local steps
+that need no product code are proven. **CI has not run yet**, and no check has seen product code.
 
-`ready` needs: each applicable loop proven, the environment checked, the agreed score, and Daniel's acceptance.
+Daniel starts the story loop before `ready` (S1). Still open for `ready`: the loops marked "not proven", the
+score (8/10 agreed) and Daniel's acceptance.
 
 ## Decisions
 
 Agreed with Daniel on 2026-12-24. The base is the setup of Fixes.
+The repository settings on GitHub are also the same: the ruleset for `main`, secret scanning with push
+protection, and an approval for each run of an outside contributor.
 
 | ID | Decision |
 | --- | --- |
@@ -24,9 +26,10 @@ Agreed with Daniel on 2026-12-24. The base is the setup of Fixes.
 | A5 | The repository becomes public now. The planning documents stay private in `_bmad-output/`, outside the repository |
 | A6 | `main` needs a green `ci-gate`. Only Daniel moves `main` |
 | A7 | The principles of Fixes, and Agent safety as a critical one |
+| A8 | During a story that changes the Agent or the database, an agent may push `ci/story-<n>` to run CI. An exception to `jj-vcs.md` |
 
 **What A4 gives up:** the Agent does not build on macOS, and a story pushes one time, at its close. A
-failure in the Agent or in a database test therefore shows late. See [Open points](#open-points), O1.
+failure in the Agent or in a database test therefore shows late, unless the agent uses A8.
 
 ## Project gate and CI
 
@@ -35,14 +38,14 @@ failure in the Agent or in a database test therefore shows late. See [Open point
 | **Project gate** | `mise run check` | The steps `pins`, `workflows`, `structure`, `secrets`, `tasks`, `rust`, `web`. Budget: 5 minutes |
 | **CI** | `ci-gate` | Needs every job below. A failed, skipped or cancelled job fails it. Budget: 20 minutes |
 | CI job | `check` | The same `mise run check`, on x86-64 Linux. Here the step `rust` also covers the Agent |
-| CI job | `agent` | The Agent as a static program, and its tests, on x86-64 and on ARM64 |
+| CI job, planned | `agent` | The Agent as a static program, and its tests, on x86-64 and on ARM64. Story 1.1 adds it |
 | CI job | `containers` | Tests named `container_*`: PostgreSQL, the Compose file, and later `apt` and `dnf` in containers |
 | CI job | `codeql` | Rust, TypeScript and Actions. It fails on each result |
 
-- CI runs for each push to `develop` and each pull request.
+- CI runs for each push to `develop` or `ci/**`, and each pull request.
 - One command runs one step: `mise run check:<step>`. `gh run view --log-failed` shows a failed CI run.
-- On macOS, the step `rust` checks `protocol` and `server`. It must print that the Agent was not tested.
-- Until Story 1.1 adds code, `rust`, `web`, `agent` and `containers` print `NOT RUN`. This is not a pass.
+- On macOS, the step `rust` leaves out each crate whose name ends in `agent`, and says so.
+- Until Story 1.1 adds code, `rust`, `web` and `containers` print `NOT RUN`. This is not a pass.
 
 ## Principles
 
@@ -61,7 +64,9 @@ container. Other steps move to CI. They are not removed.
 
 ## Rules and their enforcement
 
-All are planned. `gate` means `mise run check`. `edit` means that Pi refuses the write; a shell command can
+R4, R11, R12, R13 and R18 are **not built**: the stories that add the code add the check, R4 and R11 in
+Story 1.1. The others are in place. The checks print the rule numbers of Fixes; the last column gives them
+where they differ. `gate` means `mise run check`. `edit` means that Pi refuses the write; a shell command can
 still make it, so each `edit` rule needs the gate too.
 
 | Rule | For | Text | Enforced by |
@@ -70,19 +75,19 @@ still make it, so each `edit` rule needs the gate too.
 | R2 | P1 | No global state; `anyhow` only in `main.rs` | gate `structure` |
 | R3 | P1 | Only the module calls in `mise-tasks/check/modules.json`, a copy of the dependency diagram. The message names both modules | gate `structure` |
 | R4 | P1 | SQL names only the schema of its own module. Foreign keys to an ID in another schema are permitted | gate `structure` |
-| R5 | P3 | No manual change in a `generated/` folder | edit; gate `web` |
-| R6 | P3 | No warnings, `unwrap`, `expect` or `unsafe` outside tests; no lint switched off | gate `rust`, `web`, `structure` |
+| R5 | P3 | No manual change in a `generated/` folder | edit (prints R4); gate `web`, from the first generated client |
+| R6 | P3 | No warnings, `unwrap`, `expect` or `unsafe` outside tests; no lint switched off | gate `rust`, `web`, `structure` (prints R5) |
 | R7 | P2 | Exact versions and committed lockfiles; builds use `--locked` | gate `pins`, `rust` |
 | R8 | P2 | No secret in the repository | gate `secrets`; GitHub push protection |
 | R9 | P2 | No known vulnerable, unlicensed or unsigned dependency; `aws-lc-rs` is the only TLS crypto provider | gate `rust` (cargo-deny), `web` (npm signatures) |
-| R10 | P2 | Workflows are read-only, hide no failure and give no secret to a fork; `ci-gate` needs every job | gate `workflows` |
+| R10 | P2 | Workflows are read-only, hide no failure and give no secret to a fork; `ci-gate` needs every job | gate `workflows` (prints R11) |
 | R11 | P4 | `protocol` has no network, file or database code | gate `structure` |
 | R12 | P4 | Only the Agent's `executor` and `packages`, and the Server's `vulndata`, may start a program | gate `structure` |
 | R13 | P4 | A test that installs, restarts, reboots or runs a script has a name that starts with `container_` or `machine_`, and stops unless its runner says that the machine is a throwaway | gate `structure`; the test itself |
-| R14 | P5 | Tests pass; none is skipped, ignored or focused | gate `rust`, `web`, `structure` |
+| R14 | P5 | Tests pass; none is skipped, ignored or focused | gate `rust`, `web`, `structure` (prints R9) |
 | R15 | P5 | The CI jobs `agent` and `containers` cannot be empty once there is Rust code | the jobs themselves |
-| R16 | P2 | No merge to `main` without a green `ci-gate` | GitHub ruleset, possible after A5 |
-| R17 | P7 | `AGENTS.md` is the only context file for agents | edit |
+| R16 | P2 | No merge to `main` without a green `ci-gate` | GitHub ruleset "main: require ci-gate", no bypass |
+| R17 | P7 | `AGENTS.md` is the only context file for agents | edit (prints R12) |
 | R18 | P2 | `.pi/readiness.rules.json` is valid. Without this, a damaged file switches off every `edit` rule | gate `tasks` |
 
 R3, R4, R11 and R12 read text, not Rust syntax. A macro can hide a call, so the review checks them too.
@@ -100,35 +105,32 @@ A review finding that comes back becomes a test or a gate rule.
 
 ## Feedback loops
 
-No loop is proven yet. For each one, plant a mistake, see the message where the agent reads it, repair it and
-run the check again. Then write the evidence and the time here.
+Seen on 2026-12-24, unless the row says otherwise. The full gate took 6 s without product code.
 
-| Loop | Mistake | Where the agent sees it | Can be proven |
+| Loop | Mistake | Where the agent sees it | Proof |
 | --- | --- | --- | --- |
-| L1 | Type or lint error while editing | pi-lens, after each write. Rust needs the component `rust-analyzer`, which Fixes does not have | With the scaffold; the Agent's code in Story 1.1 |
-| L2 | File in a forbidden folder | The write is refused with the reason | With the scaffold |
-| L3 | Forbidden module call or schema, a program started in the wrong place | `check:structure`, file and line | With the scaffold, on planted files |
-| L4 | Floating version, unsafe workflow, secret, damaged rules file | `check:pins`, `check:workflows`, `check:secrets`, `check:tasks` | With the scaffold, on planted files |
-| L5 | `unwrap`, or wrong behaviour, in `protocol` or `server` | `check:rust`, file and line, expected and actual value | With a throwaway crate; again in Story 1.1 |
-| L6 | Wrong web code | `check:web` | Story 1.1 |
-| L7 | Agent code that fails only on Linux | CI job `agent`, read with `gh run view --log-failed` | Story 1.1 |
-| L8 | Wrong migration, lock or Compose file | CI job `containers`, read in the same way | Story 1.1 |
-| L9 | A failed or skipped job that looks green | `ci-gate` | With the first CI run |
+| L1 | Type or lint error while editing | pi-lens, after each write | **Not proven here.** Rust needs the component `rust-analyzer`, which Fixes does not have either |
+| L2 | File in a forbidden folder | The write is refused with the reason | The function of the extension refused `server/src/utils/a.rs`, `web/src/generated/a.ts` and `CLAUDE.md`, and permitted a normal file. Not seen in a live session |
+| L3 | Forbidden module call, skipped test, lint switched off | `check:structure`, file and line | `checks.test.mjs` plants the mistakes with the modules of Infra and accepts the correct form |
+| L4 | Floating version, unsafe workflow, secret | `check:pins`, `check:workflows`, `check:secrets` | `checks.test.mjs` plants the mistakes |
+| L5 | `unwrap`, or wrong behaviour | `check:rust`, file and line, expected and actual value | Throwaway workspace on macOS: both failed and the correct code passed. The Linux-only Agent crate was left out, with the message |
+| L6 | Wrong web code | `check:web` | **Not proven.** Story 1.1 |
+| L7 | Agent code that fails only on Linux | CI, read with `gh run view --log-failed` | **Not proven.** Story 1.1 |
+| L8 | Wrong migration, lock or Compose file | CI job `containers` | **Not proven.** Story 1.1 |
+| L9 | A failed or skipped job that looks green | `ci-gate` | **Not proven here.** The same job is proven in Fixes |
 
 ## Open points
 
 | ID | Question | Proposal |
 | --- | --- | --- |
-| O1 | An Agent failure shows only at the close of a story (A4) | Permit a push of a bookmark `ci/<story>` during a story that changes the Agent or the database, and run CI for it. This is an exception to `jj-vcs.md`, so only Daniel can permit it |
-| O2 | Can the Mac at least compile and lint the Agent for Linux? | Try it with a cross compiler during the build. If it works, add it to the step `rust` |
-| O3 | The last criterion of Story 1.1 says that the same checks run on the computer and in CI. A4 does not meet it | Change the criterion with `bmad-correct-course` before the plan of Story 1.1 |
-| O4 | Score threshold | 8/10, as a second measure after the proven loops |
+| O1 | Can the Mac at least compile and lint the Agent for Linux? | Try it with a cross compiler. If it works, add it to the step `rust` |
+| O2 | The last criterion of Story 1.1 says that the same checks run on the computer and in CI. A4 does not meet it | The decision is recorded in Portfolio for Story 1.1. The text in `epics.md` still needs the change |
 
 ## Deferred, with the event that ends it
 
 | ID | Item | Trigger |
 | --- | --- | --- |
-| D1 | CI job `codeql` | Story 1.1 adds code, and the repository is public |
+| D1 | First run of the CI job `codeql`. The job exists | Story 1.1 adds code |
 | D2 | Tests on real virtual machines (`machine_*`): systemd, SELinux, kernel, reboot | Story 1.9 makes the machines. KVM works on GitHub's x86-64 runners without support, and not on ARM64. Do not use hosts that carry live systems |
 | D3 | A test for the order in M5 | Story 4.6 builds the first operation that changes a machine |
 | D4 | The test that each API operation declares its permission | Story 1.3 |
@@ -163,17 +165,18 @@ run the check again. Then write the evidence and the time here.
 - **The Agent of Infra:** never install or start it on this Mac or on a host with live systems (P4).
 - **Pull requests from outside:** each run needs an approval. Workflows have a read-only token, no
   secrets and only GitHub-hosted runners.
-- **Setup from nothing:** `mise install`, then `mise run check`. Not proven yet.
+- **Setup from nothing:** `mise install`, then `mise run check`. The gate passed on this Mac; a fresh clone was not tried.
 
 ## Agent surface
 
 | Part | Where | Status |
 | --- | --- | --- |
 | Context | `project-context.md` | active |
-| Context for this repository | `AGENTS.md` | planned |
-| Refused writes | `.pi/extensions/readiness-enforce.ts` with `.pi/readiness.rules.json` | no rules yet |
+| Context for this repository | `AGENTS.md` | active |
+| Refused writes | `.pi/extensions/readiness-enforce.ts` with `.pi/readiness.rules.json` | active |
 | Diagnostics while editing | pi-lens, in `.pi/settings.json` and `.pi-recipe` | installed, not proven here |
-| CI results | `gh`. An MCP server for this would add nothing | planned |
+| Story loop | `.pi/extensions/bmad-flow/` with `flow.json`: unattended, as in Fixes | active |
+| CI results | `gh`. An MCP server for this would add nothing | active |
 | Methods | `.agents/skills/` (BMAD, Test Architect, steward) | active |
 | Prompts, themes | None. No need found | not needed |
 
@@ -197,8 +200,13 @@ run the check again. Then write the evidence and the time here.
 ## Score
 
 Command: `pnpm dlx @danielboothcloud/agent-readiness . --format json`. The score shows missing subjects. It does
-not prove a loop. Result: **none yet**. It runs after the build of the scaffold.
+not prove a loop. Result: **none yet**. Agreed threshold: 8/10.
 
 ## Steward decisions
 
-None yet.
+### S1: The story loop starts before the status is `ready` (2026-12-24)
+
+- **Decision (Daniel):** stop the rest of AR, match Fixes, and start `/bmad-loop` now.
+- **What this gives up:** the score, the proof of CI, and the checks for R4, R11, R12, R13 and R18.
+- **Cover:** Story 1.1 supplies the proof of L6 to L9 and the checks R4 and R11. Its review must check it.
+- **Revisit:** at the close of Story 1.1.

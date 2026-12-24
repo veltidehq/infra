@@ -1,0 +1,64 @@
+# AGENTS.md
+
+Rules for every coding agent in this repository. `project-context.md` has the general rules,
+`_bmad/custom/story-lifecycle.md` has the steps of a story, and `docs/agent-readiness.md` has the
+reason for each check.
+
+## Commands
+
+| Command | Use |
+| --- | --- |
+| `mise install` | Install the pinned tools |
+| `mise run check` | The project gate. It must pass before each handoff |
+| `mise run check:<step>` | One step: `pins`, `workflows`, `structure`, `secrets`, `tasks`, `rust`, `web` |
+| `gh run view --log-failed` | Read a failed CI run |
+
+- Run Cargo and npm with the pinned tools: `mise x -- cargo ...`.
+- `web/package.json` needs the scripts `lint`, `check`, `build` and `test:unit`.
+- **The Agent builds only on Linux.** On macOS the step `rust` leaves out each crate whose name ends in
+  `agent`, so give the Agent's crate such a name and no other crate. No Linux code in `protocol` or `server`.
+- **Container tests run only in CI.** Start the name of a Rust test with `container_` when it needs
+  PostgreSQL, Docker or a Linux distribution. Locally, say that these tests did not run.
+- **CI during a story:** when a story changes the Agent or the database, you may push its current change as
+  the bookmark `ci/story-<n>` (`jj git push --bookmark ci/story-<n>`) and read the result. Daniel permitted
+  this exception to `jj-vcs.md` on 2026-12-24. The rules for `develop` and `main` do not change.
+
+## Layout (planned; Story 1.1 creates it)
+
+- `protocol/`: messages, operations, the Plan and its comparison. No network, file or database code.
+- `server/`: the Rust server. `src/<module>/`, `migrations/`, and `tests/` for tests of the whole program.
+- `agent/`: the program on each Machine. It runs as root.
+- `web/`: the SvelteKit interface. The server sends the static files of `web/build/`.
+- `api/openapi.yaml`: the API contract. Change it first, then generate the client.
+- `deploy/`: the Dockerfile, the Compose file, charts and packages.
+
+## Agent safety
+
+- **Never install or start the Agent on this Mac or on a host with live systems.** A test that installs
+  packages, restarts services, reboots or runs a script uses only a throwaway container or virtual machine.
+- The Agent has exactly five operations: `report`, `update`, `reboot`, `run_script` and `upgrade_agent`.
+- Every operation except `report` goes through `policy`, then `journal`, then `executor`.
+- The Agent sends only observations. The Server decides.
+
+## Code rules
+
+- Code that changes together stays together. One folder in `server/src/` for each module, with its
+  handlers, logic, SQL and tests. No `utils/`, `helpers/` or `common/`.
+- A module calls only the modules that `mise-tasks/check/modules.json` permits. That file copies the
+  dependency diagram of the architecture. Change the architecture first, with Daniel's agreement.
+- A module reads and writes only its own database schema.
+- A result that must go the other way is a River job, not a call.
+- `main.rs` does all the wiring. No global state. `anyhow` only in `main.rs`; each module has one
+  error enum.
+- No `unwrap`, `expect` or `unsafe` outside tests. No skipped or ignored tests.
+- Generated code goes in a folder with the name `generated/`. Never edit it by hand.
+- Pin every version exactly: tools, crates, npm packages, images by digest, actions by commit.
+- Never write a token, secret, script text or script output to a log.
+- A file has a maximum of 500 lines.
+
+## Limits
+
+- Use jj, never git (`_bmad/custom/jj-vcs.md`).
+- Never switch off or weaken a check to finish. If a check is wrong, tell Daniel, or ask for Vera.
+- This repository is public. `_bmad-output/` holds the plans and stays private: never copy text from
+  it that describes an attack or a customer.

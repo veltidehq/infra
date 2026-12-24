@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="CI job containers: tests named container_*, which need PostgreSQL, Docker or Kubernetes (R10)"
+set -euo pipefail
+cd "${1:-$(dirname "${BASH_SOURCE[0]}")/../..}"
+[ -f Cargo.toml ] || { echo "containers: NOT RUN, no Cargo.toml yet (Story 1.1 adds it)"; exit 0; }
+docker info --format 'containers: Docker {{.ServerVersion}}'
+cargo nextest run --workspace --locked --profile containers --no-tests=fail

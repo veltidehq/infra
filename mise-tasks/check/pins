@@ -1,0 +1,182 @@
+#!/usr/bin/env node
+//MISE description="Gate step pins: every tool, crate, npm package, image and action is pinned exactly; lockfiles exist (R6)"
+// Usage: check/pins [root]  (default: this repository). Exit 1 names each offending file.
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { basename, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = process.argv[2] ?? fileURLToPath(new URL('../..', import.meta.url));
+
+// BMAD and agent tooling (`_bmad`, `.agents`, `.pi`) and mise's own install state (`.mise`) are
+// not part of the product build; dependency and VCS folders hold no manifests of ours.
+const SKIP_DIRS = new Set(['_bmad', '_bmad-output', '.agents', '.pi', '.mise', 'node_modules', 'target', '.jj', '.git', '.svelte-kit']);
+const EXACT_VERSION = /^v?\d+\.\d+\.\d+([-+][0-9A-Za-z.+-]+)?$/;
+const CARGO_EXACT = /^=\d+\.\d+\.\d+([-+][0-9A-Za-z.+-]+)?$/;
+const CARGO_DEP_KEYS = ['version', 'git', 'rev', 'path', 'workspace'];
+const NPM_EXACT = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+const ACTION_SHA = /^[^@\s]+@[0-9a-f]{40}$/;
+
+const problems = [];
+const report = (file, message) => problems.push(`${relative(root, file) || file}: ${message}`);
+
+function walk(dir, files = []) {
+	const entries = readdirSync(dir, { withFileTypes: true });
+	for (const entry of entries) {
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) {
+			if (!SKIP_DIRS.has(entry.name)) walk(path, files);
+		} else if (entry.isFile()) {
+			files.push(path);
+		}
+	}
+	return files;
+}
+
+const unquote = (value) => value.trim().replace(/^["']|["']$/g, '');
+const stripComment = (line) => line.replace(/\s+#.*$/, '');
+
+// [tools] in mise.toml: plain strings or inline tables with `version`.
+function checkMiseToml(file) {
+	let inTools = false;
+	for (const raw of readFileSync(file, 'utf8').split('\n')) {
+		const line = stripComment(raw).trim();
+		if (line.startsWith('[')) {
+			inTools = line === '[tools]';
+			continue;
+		}
+		const match = inTools && line.match(/^("[^"]+"|[^=\s]+)\s*=\s*(.+)$/);
+		if (!match) continue;
+		const [, tool, value] = match;
+		const version = value.startsWith('{') ? value.match(/\bversion\s*=\s*"([^"]*)"/)?.[1] : unquote(value);
+		if (!version || !EXACT_VERSION.test(version)) report(file, `tool ${unquote(tool)} is not pinned to an exact version (${version ?? value})`);
+	}
+}
+
+// One dependency's keys, however it is written: `=x.y.z`, a workspace or path reference, or git with a rev.
+function checkCargoDependency(file, name, keys) {
+	if (keys.workspace === 'true') return;
+	if (keys.version !== undefined) {
+		if (!CARGO_EXACT.test(keys.version)) report(file, `${name} requirement "${keys.version}" is not exact (=x.y.z)`);
+	} else if (keys.path === undefined && (keys.git === undefined || keys.rev === undefined)) {
+		report(file, `${name} has no exact version, path, workspace or git rev`);
+	}
+}
+
+const inlineKeys = (value) =>
+	Object.fromEntries([...value.matchAll(/\b(version|git|rev|path|workspace)\s*=\s*("[^"]*"|true|false)/g)].map(([, key, raw]) => [key, unquote(raw)]));
+
+// Collects each dependency of a section (plain, inline table, dotted keys or [dependencies.<name>]) before checking it.
+function checkCargoToml(file) {
+	let section = '';
+	let table;
+	const dependencies = new Map();
+	const flush = () => {
+		for (const [name, keys] of dependencies) checkCargoDependency(file, name, keys);
+		dependencies.clear();
+	};
+	for (const raw of readFileSync(file, 'utf8').split('\n')) {
+		const line = stripComment(raw).trim();
+		if (line.startsWith('[')) {
+			flush();
+			section = line.replace(/^\[+|\]+$/g, '');
+			table = section.match(/(^|\.)(dependencies|dev-dependencies|build-dependencies)\.(.+)$/)?.[3];
+			if (table) dependencies.set(table, {});
+			continue;
+		}
+		if (/\bfeatures\s*=\s*\[[^\]]*["']latest["']/.test(line)) report(file, `a "latest" feature is floating: ${line}`);
+		if (table) {
+			const pair = line.match(/^([a-z]+)\s*=\s*(.+)$/);
+			if (pair && CARGO_DEP_KEYS.includes(pair[1])) dependencies.get(table)[pair[1]] = unquote(pair[2]);
+			continue;
+		}
+		if (!/(^|\.)(dependencies|dev-dependencies|build-dependencies)$/.test(section)) continue;
+		const match = line.match(/^([A-Za-z0-9_-]+)(?:\.([a-z-]+))?\s*=\s*(.+)$/);
+		if (!match) continue;
+		const [, name, key, value] = match;
+		const keys = dependencies.get(name) ?? {};
+		dependencies.set(name, keys);
+		if (key) {
+			if (CARGO_DEP_KEYS.includes(key)) keys[key] = unquote(value);
+		} else if (value.startsWith('{')) {
+			Object.assign(keys, inlineKeys(value));
+		} else {
+			keys.version = unquote(value);
+		}
+	}
+	flush();
+}
+
+function checkPackageJson(file) {
+	const manifest = JSON.parse(readFileSync(file, 'utf8'));
+	for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+		for (const [name, version] of Object.entries(manifest[field] ?? {})) {
+			if (!NPM_EXACT.test(version)) report(file, `${field}.${name} "${version}" is not an exact version`);
+		}
+	}
+	if (!existsSync(join(file, '..', 'package-lock.json'))) report(join(file, '..', 'package-lock.json'), 'missing lockfile');
+}
+
+function checkImage(file, image, where) {
+	if (image === '' || image.includes('{{')) return; // empty mapping key, or rendered by Helm
+	if (!/@sha256:[0-9a-f]{64}$/.test(image)) report(file, `${where} ${image} is not pinned by @sha256 digest`);
+	else if (/:latest@/.test(image)) report(file, `${where} ${image} uses the latest tag`);
+}
+
+// `image:` values in Compose, Kubernetes and workflow YAML; `container:` scalars and `uses:` refs in workflows.
+function checkYaml(file, isWorkflow) {
+	for (const raw of readFileSync(file, 'utf8').split('\n')) {
+		const line = stripComment(raw);
+		const image = line.match(/^\s*(?:-\s*)?image:\s*(.*)$/);
+		if (image) checkImage(file, unquote(image[1]), 'image');
+		if (!isWorkflow) continue;
+		const container = line.match(/^\s*container:\s*(\S.*)$/);
+		if (container) checkImage(file, unquote(container[1]), 'container');
+		const uses = line.match(/^\s*(?:-\s*)?uses:\s*(\S+)/);
+		if (uses) {
+			const ref = unquote(uses[1]);
+			if (ref.startsWith('./')) continue;
+			if (ref.startsWith('docker://')) checkImage(file, ref.slice('docker://'.length), 'action image');
+			else if (!ACTION_SHA.test(ref)) report(file, `action ${ref} is not pinned to a 40-character commit SHA`);
+		}
+	}
+}
+
+// FROM must carry a digest unless it names an earlier stage of the same Dockerfile.
+function checkDockerfile(file) {
+	const stages = new Set();
+	for (const raw of readFileSync(file, 'utf8').split('\n')) {
+		const line = raw.trim();
+		const from = line.match(/^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?/i);
+		if (from) {
+			const [, image, stage] = from;
+			if (!stages.has(image.toLowerCase()) && image !== 'scratch') checkImage(file, image, 'FROM');
+			if (stage) stages.add(stage.toLowerCase());
+			continue;
+		}
+		const copyFrom = line.match(/--from=(\S+)/);
+		if (copyFrom && !stages.has(copyFrom[1].toLowerCase()) && !/^\d+$/.test(copyFrom[1])) checkImage(file, copyFrom[1], 'COPY --from');
+	}
+}
+
+function checkRequiredFiles() {
+	const names = ['mise.lock', ...(existsSync(join(root, 'Cargo.toml')) ? ['Cargo.lock'] : [])];
+	for (const name of names) if (!existsSync(join(root, name))) report(join(root, name), 'missing (must be committed)');
+}
+
+checkRequiredFiles();
+for (const file of walk(root)) {
+	const name = basename(file);
+	const rel = relative(root, file);
+	if (name === 'mise.toml') checkMiseToml(file);
+	else if (name === 'Cargo.toml') checkCargoToml(file);
+	else if (name === 'package.json') checkPackageJson(file);
+	else if (name === 'Dockerfile' || name.endsWith('.Dockerfile')) checkDockerfile(file);
+	else if (/\.ya?ml$/.test(name)) checkYaml(file, /^\.github[/\\]workflows[/\\]/.test(rel));
+}
+
+if (problems.length > 0) {
+	console.error(problems.join('\n'));
+	console.error(`pins: ${problems.length} floating reference(s) or missing lockfile(s)`);
+	process.exit(1);
+}
+console.log('pins: every reference is pinned exactly');

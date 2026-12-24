@@ -1,0 +1,21 @@
+# gitleaks rules for `check:secrets` (R7): the defaults, without build output and installed packages.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Build output, installed packages and VCS state"
+paths = ['''(^|/)(target|node_modules|\.svelte-kit|build|test-results|playwright-report|\.jj|\.git)/''']
+
+[[allowlists]]
+description = "Known false positives in vendored BMAD files: file hashes and an expired sample token"
+paths = [
+  '''^_bmad/_config/files-manifest\.csv$''',
+  '''^\.agents/skills/bmad-[a-z-]+/resources/knowledge/api-testing-patterns\.md$''',
+]
+
+[[allowlists]]
+description = "SHA-256 file hashes in the BMAD sync record"
+condition = "AND"
+paths = ['''^_bmad/\.portfolio-sync\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"[^"]+": "[0-9a-f]{64}",?$''']

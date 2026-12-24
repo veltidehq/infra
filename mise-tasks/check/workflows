@@ -1,0 +1,58 @@
+#!/usr/bin/env node
+//MISE description="Gate step workflows: actionlint and safe CI settings (R11)"
+// Usage: check/workflows [root]  (default: this repository). Exit 1 names each file and problem.
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = process.argv[2] ?? fileURLToPath(new URL('../..', import.meta.url));
+const dir = join(root, '.github/workflows');
+const errors = [];
+const run = (command, args) => {
+	const result = spawnSync(command, args, { cwd: root, encoding: 'utf8' });
+	if (result.error) throw result.error;
+	return result;
+};
+const asList = (value) => (value == null ? [] : [value].flat());
+const writes = (permissions) => permissions === 'write-all' || Object.values(permissions ?? {}).includes('write');
+
+const files = existsSync(dir) ? readdirSync(dir).filter((name) => /\.ya?ml$/.test(name)) : [];
+if (!files.includes('ci.yml')) errors.push('ci.yml is missing');
+const lint = run('actionlint', files.map((name) => join('.github/workflows', name)));
+if (lint.status !== 0) errors.push(`${lint.stdout}${lint.stderr}`.trim());
+
+for (const file of files) {
+	const parsed = run('yq', ['-o=json', '.', join(dir, file)]);
+	if (parsed.status !== 0) {
+		errors.push(`${file}: ${parsed.stderr.trim()}`);
+		continue;
+	}
+	const workflow = JSON.parse(parsed.stdout);
+	const fail = (message) => errors.push(`${file}: ${message}`);
+	const events = typeof workflow.on === 'object' && !Array.isArray(workflow.on) ? Object.keys(workflow.on) : asList(workflow.on);
+	for (const event of ['pull_request_target', 'workflow_run']) if (events.includes(event)) fail(`${event} gives secrets to code from a fork; use pull_request`);
+	if (!workflow.permissions || writes(workflow.permissions)) fail('set read-only `permissions` at the top; give a write permission to one job');
+
+	const jobs = workflow.jobs ?? {};
+	for (const [name, job] of Object.entries(jobs)) {
+		// Anybody can open a pull request here, so a self-hosted runner would run their code.
+		if (asList(job['runs-on']).some((label) => !['ubuntu-24.04', 'ubuntu-24.04-arm'].includes(label))) fail(`job ${name} must run on ubuntu-24.04 or ubuntu-24.04-arm`);
+		if (job['continue-on-error'] || asList(job.steps).some((step) => step['continue-on-error'])) fail(`job ${name} hides a failure with continue-on-error`);
+		if (writes(job.permissions)) fail(`job ${name} has a write permission; agree it in docs/agent-readiness.md and in this check`);
+	}
+	if (file !== 'ci.yml') continue;
+	const others = Object.keys(jobs).filter((name) => name !== 'ci-gate');
+	const missing = others.filter((name) => !asList(jobs['ci-gate']?.needs).includes(name));
+	if (missing.length > 0) fail(`ci-gate must need: ${missing.join(', ')}`);
+	if (!String(jobs['ci-gate']?.if ?? '').includes('always()')) fail('ci-gate needs `if: always()`, or a failed job skips it');
+	for (const [name, job] of Object.entries(jobs)) if (name !== 'ci-gate' && 'if' in job) fail(`job ${name} may not have an \`if:\``);
+	for (const name of ['check', 'containers']) if (!others.includes(name)) fail(`job ${name} is missing`);
+	if (existsSync(join(root, 'Cargo.toml')) && !others.includes('codeql')) fail('there is code now, so add the job codeql (deferred item D1 in docs/agent-readiness.md)');
+}
+
+if (errors.length > 0) {
+	console.error(errors.map((error) => `workflows: R11 ${error}`).join('\n'));
+	process.exit(1);
+}
+console.log(`workflows: ${files.length} workflow file(s) are safe`);

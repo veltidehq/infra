@@ -1,0 +1,19 @@
+{
+	"calls": {
+		"access": ["history", "machines", "notify", "outbound", "secrets", "tags"],
+		"actions": ["access", "findings", "history", "inventory", "machines", "notify", "secrets", "tags"],
+		"agentapi": ["actions", "history", "inventory", "machines", "secrets", "tags"],
+		"findings": ["history", "inventory", "machines", "notify", "secrets", "vulndata"],
+		"history": ["outbound", "secrets"],
+		"httpapi": ["access", "actions", "findings", "history", "inventory", "machines", "notify", "secrets", "tags", "vulndata"],
+		"inventory": ["history", "machines", "secrets"],
+		"machines": ["history", "secrets"],
+		"notify": ["history", "outbound", "secrets"],
+		"outbound": [],
+		"secrets": [],
+		"tags": ["history", "machines", "secrets"],
+		"vulndata": ["history", "outbound", "secrets"]
+	},
+	"everyModule": [],
+	"crates": {"openidconnect": "access"}
+}

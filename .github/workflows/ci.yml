@@ -1,0 +1,82 @@
+# The same checks as on a workstation, plus the tests that need a container. The logic is in mise-tasks/.
+name: ci
+
+on:
+  push:
+    branches: [develop, 'ci/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.2
+      - run: mise run check
+
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.2
+      - run: mise run check:containers
+
+  # Without an upload, because that needs a write permission. The last step fails on each result instead.
+  codeql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The analysis of Rust runs Cargo, so it needs the pinned toolchain.
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.2
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: rust, javascript-typescript, actions
+          build-mode: none
+          config: |
+            paths-ignore: [_bmad, .agents, .pi]
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          upload: never
+          upload-database: false
+          output: ${{ runner.temp }}/codeql
+      - name: Fail on each result
+        run: |
+          shopt -s failglob
+          jq --raw-output '.runs[].results[] | "\(.ruleId) \(.locations[0].physicalLocation | "\(.artifactLocation.uri):\(.region.startLine)"): \(.message.text)"' "$RESULTS"/*.sarif
+          jq --slurp --exit-status 'length >= 3 and all(.[].runs[]; .results == [])' "$RESULTS"/*.sarif
+        env:
+          RESULTS: ${{ runner.temp }}/codeql
+
+  # The ruleset of main requires this job. A skipped or cancelled job counts as a failure.
+  ci-gate:
+    if: always()
+    needs: [check, containers, codeql]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          echo "$NEEDS"
+          jq --exit-status 'length > 0 and all(.[]; .result == "success")' <<<"$NEEDS"
+        env:
+          NEEDS: ${{ toJSON(needs) }}

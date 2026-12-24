@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="Project gate: every check that needs no container. Run it before each handoff"
+set -uo pipefail
+steps="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+for step in pins workflows structure secrets tasks rust web; do
+  echo "==> check:$step"
+  if ! "$steps/$step"; then
+    echo "check: FAILED at '$step' (run it again with: mise run check:$step)" >&2
+    exit 1
+  fi
+done
+echo "check: passed. Tests that need a container did NOT run here; the CI job 'containers' runs them."

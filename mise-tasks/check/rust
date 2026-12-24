@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Gate step rust: format, clippy, dependency advisories and licences, tests without containers (R5, R8, R9)"
+set -euo pipefail
+cd "${1:-$(dirname "${BASH_SOURCE[0]}")/../..}"
+[ -f Cargo.toml ] || { echo "rust: NOT RUN, no Cargo.toml yet (Story 1.1 adds it)"; exit 0; }
+cargo fmt --all --check
+# The Agent needs Linux. On macOS its crate is left out, and CI checks it.
+scope=(--workspace)
+if [ "$(uname -s)" != Linux ]; then
+  scope+=(--exclude '*agent')
+  echo "rust: the Agent was NOT checked here, because it needs Linux. The CI job 'check' checks it"
+fi
+# The lints are here, so that a new crate cannot leave them out.
+cargo clippy "${scope[@]}" --all-targets --locked -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -D unsafe_code
+cargo deny --locked check
+cargo nextest run "${scope[@]}" --locked

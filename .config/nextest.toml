@@ -1,0 +1,7 @@
+# Tests whose name starts with `container_` need PostgreSQL, Docker or Kubernetes. They run only in CI.
+[profile.default]
+default-filter = "not test(/(^|::)container_/)"
+
+[profile.containers]
+default-filter = "test(/(^|::)container_/)"
+fail-fast = false

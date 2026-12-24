@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#MISE description="Gate step web: package signatures, format, lint, types, build and unit tests (R5, R8, R9)"
+set -euo pipefail
+cd "${1:-$(dirname "${BASH_SOURCE[0]}")/../..}"
+[ -f web/package.json ] || { echo "web: NOT RUN, no web/package.json yet (Story 1.1 adds it)"; exit 0; }
+cd web
+npm ci --no-audit --no-fund
+npm audit signatures
+npm run lint
+npm run check
+npm run build
+npm run test:unit

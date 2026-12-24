@@ -13,4 +13,9 @@ node_modules/
 .ruff_cache/
 __pycache__/
 .DS_Store
+/target/
+/web/build/
+.svelte-kit/
+test-results/
+playwright-report/
 mise.local.toml

@@ -1,0 +1,13 @@
+# Tool versions for agents, people and CI. Exact pins only; mise.lock holds the checksums.
+[settings]
+lockfile = true
+
+[tools]
+rust = { version = "1.100.1", components = "rustfmt,clippy", profile = "minimal" }
+node = "26.13.1"
+gitleaks = "8.30.1"
+actionlint = "1.7.12"
+shellcheck = "0.12.0"
+"github:mikefarah/yq" = { version = "4.54.3", rename_exe = "yq" }
+"aqua:nextest-rs/nextest/cargo-nextest" = "0.9.152"
+"aqua:EmbarkStudios/cargo-deny" = "0.22.2"

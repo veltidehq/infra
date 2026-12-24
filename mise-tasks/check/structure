@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+//MISE description="Gate step structure: code layout, module calls and skipped tests (R1, R2, R3, R5, R9 in docs/agent-readiness.md)"
+// Usage: check/structure [root]  (default: this repository). Exit 1 names each file, line and rule.
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = process.argv[2] ?? fileURLToPath(new URL('../..', import.meta.url));
+const { calls, everyModule, crates } = JSON.parse(readFileSync(new URL('./modules.json', import.meta.url), 'utf8'));
+
+const SKIP_DIRS = new Set(['_bmad', '_bmad-output', '.agents', '.pi', '.jj', '.git', 'node_modules', 'target', 'generated', '.svelte-kit', 'build']);
+const MAX_LINES = 500;
+const errors = [];
+const fail = (rule, file, line, message) => errors.push(`structure: ${rule} ${file}${line ? `:${line}` : ''}: ${message}`);
+
+function walk(dir, files = []) {
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const path = join(dir, entry.name);
+		const rel = relative(root, path).split(sep).join('/');
+		if (entry.isDirectory()) {
+			if (SKIP_DIRS.has(entry.name)) continue;
+			if (['utils', 'helpers', 'common'].includes(entry.name)) fail('R1', `${rel}/`, 0, 'name the folder after what it does');
+			walk(path, files);
+		} else if (/\.(rs|ts|js|mjs|svelte)$/.test(entry.name)) files.push(rel);
+	}
+	return files;
+}
+
+const inServer = (file) => file.match(/^server\/src\/([^/]+?)(?:\.rs|\/.+)$/)?.[1];
+
+// NOTE: this reads text, not Rust syntax; a macro that builds a path can hide a call.
+function checkCalls(file, module, code, line) {
+	if (!(module in calls)) {
+		if (line === 1) fail('R3', file, 0, `module ${module} is not in mise-tasks/check/modules.json; agree it in the architecture first`);
+		return;
+	}
+	if (/\b(crate|super::super)::\{/.test(code)) fail('R3', file, line, 'write one `use crate::<module>` line for each module');
+	for (const [, target, item] of code.matchAll(/\b(?:crate|super::super)::(\w+)(?:::(\w+))?/g)) {
+		if (target === module || !(target in calls) || calls[module].includes(target)) continue;
+		if (everyModule.includes(target) || everyModule.includes(`${target}::${item}`)) continue;
+		fail('R3', file, line, `${module} may not call ${target}; allowed: ${calls[module].join(', ') || 'none'}`);
+	}
+}
+
+function checkRust(file, code, line) {
+	const module = inServer(file);
+	const isStart = module === 'main' || module === 'lib';
+	if (module && !isStart) checkCalls(file, module, code, line);
+	for (const [crate, owner] of Object.entries(crates)) {
+		if (file.startsWith('server/') && module !== owner && new RegExp(`\\b${crate}\\w*::`).test(code)) fail('R3', file, line, `only ${owner} may use ${crate}`);
+	}
+	if (/\bstatic\s+mut\b|\bstatic\s+\w+\s*:[^=]*\b(Mutex|RwLock|OnceLock|LazyLock|OnceCell|Lazy)\b|\blazy_static!/.test(code)) fail('R2', file, line, 'no global state; build it in main.rs and pass it');
+	if (!isStart && /\banyhow\b/.test(code)) fail('R2', file, line, 'anyhow only in main.rs; use the error enum of the module');
+	if (/\b(allow|expect)\s*\([^)]*\b(unwrap_used|expect_used|unsafe_code)\b/.test(code)) fail('R5', file, line, 'do not switch this lint off; return an error with `?`');
+	if (/#\[\s*ignore\b/.test(code)) fail('R9', file, line, 'no ignored tests; fix or delete it with a reason in the spec');
+}
+
+for (const file of walk(root)) {
+	const lines = readFileSync(join(root, file), 'utf8').split('\n');
+	if (lines.length > MAX_LINES + 1) fail('R1', file, 0, `${lines.length - 1} lines; split it (max ${MAX_LINES})`);
+	lines.forEach((text, index) => {
+		const code = text.replace(/(^|\s)\/\/.*$/, '');
+		if (file.endsWith('.rs')) checkRust(file, code, index + 1);
+		else if (/\b(it|test|describe)\.(skip|only|todo|fixme|fails)\b|\bx(it|describe)\s*\(/.test(code) && !file.startsWith('mise-tasks/')) fail('R9', file, index + 1, 'no skipped, focused or expected-to-fail tests');
+	});
+}
+
+if (errors.length > 0) {
+	console.error(errors.join('\n'));
+	console.error(`structure: ${errors.length} problem(s); the rules are in docs/agent-readiness.md`);
+	process.exit(1);
+}
+console.log(`structure: rules hold${existsSync(join(root, 'server')) ? '' : ' (no server code yet)'}`);

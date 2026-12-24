@@ -1,0 +1,14 @@
+# Only the sources of the server and the web interface go into the image build.
+*
+!Cargo.toml
+!Cargo.lock
+!server
+!protocol
+!agent
+!web
+server/tests
+web/node_modules
+web/build
+web/.svelte-kit
+**/.env*
+**/.DS_Store

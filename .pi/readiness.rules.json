@@ -1,3 +1,19 @@
 {
-  "rules": []
+  "rules": [
+    {
+      "id": "R1",
+      "pattern": "(^|/)(utils|helpers|common)/",
+      "reason": "Put shared code in a folder that is named after what it does."
+    },
+    {
+      "id": "R4",
+      "pattern": "^(server|web|agent|protocol)/(.*/)?generated/",
+      "reason": "Never edit generated code. Change its source, for example api/openapi.yaml, and generate it again."
+    },
+    {
+      "id": "R12",
+      "pattern": "(^|/)CLAUDE\\.md$",
+      "reason": "AGENTS.md is the only context file for agents. Put the text there."
+    }
+  ]
 }
