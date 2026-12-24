@@ -1,9 +1,11 @@
 # Infra
 
-Maintains what the application runs on, through verified PRs: clusters, charts and cloud resources. Packages and base images inside the application belong to Dependencies.
+The machine counterpart to Armoury. Armoury shows which shipped software is vulnerable. Infra shows which system packages are vulnerable on the Linux machines below it, and helps a person fix them. A vulnerability counts as fixed only when the old version is no longer in use.
 
-1. **First:** cluster and chart upgrades.
-2. **Then:** drift, expiring certificates and credentials, and capacity.
-3. **Later version:** vulnerable packages on Linux servers.
+1. **Version 1, machines:** cloud VMs, physical hosts and Kubernetes nodes. An agent reports what is installed and running. A person presses a button to update packages or reboot, and Infra checks the machine after it. Talos machines are view-only.
+2. **Version 2, upgrades (committed):** Terraform, Helm charts and Kubernetes clusters, including Talos. Infra opens a PR, and a person merges it.
+3. **Later:** certificates, credentials, capacity and drift, and automatic updates.
 
-Status: not started.
+Container images and application packages belong to Dependencies.
+
+Status: PRD in draft. No code yet.
