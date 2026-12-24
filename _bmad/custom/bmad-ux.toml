@@ -1,0 +1,8 @@
+# Team override for bmad-ux.
+# BMad 6.12 ships persistent_facts empty, so re-add the shared project rules this workflow used to auto-load.
+
+[workflow]
+persistent_facts = [
+  "file:{project-root}/project-context.md",
+  "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
+]

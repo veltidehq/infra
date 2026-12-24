@@ -1,0 +1,8 @@
+{
+  "packages": [
+    "npm:pi-lens"
+  ],
+  "skills": [
+    "!**/veltide/.agents/skills/**"
+  ]
+}

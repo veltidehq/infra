@@ -1,0 +1,23 @@
+# Team override for Code Review (bmad-code-review).
+# Required for high-risk stories (story-lifecycle.md) and available on request for any story.
+
+[workflow]
+persistent_facts = [
+  "file:{project-root}/project-context.md",
+  "Before story planning, ATDD, implementation, review or closure, read {project-root}/_bmad/custom/story-lifecycle.md completely; defer until a story is in scope.",
+  "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
+]
+
+activation_steps_prepend = [
+  "If this session implemented the change under review, say so and ask for a fresh session; the review layers must not inherit the implementation context.",
+]
+
+activation_steps_append = [
+  "DEFERRED WORK (team policy; portfolio-tracker.md 'Items'). A deferred finding is an item in Portfolio, never an entry in `deferred-work.md`. This rule replaces the stock defer format and its 'do not look for duplicates' line. Search with `list_items` first: when an item already covers the finding, name that item and add no other. Otherwise call `add_item` with kind `deferred`, the severity, the owner story, and a detail with the source story and stage, the finding and the evidence, or what would settle a maybe-false finding.",
+  "When Step 1 identifies a story, set `spec_file` to its Build spec (`{implementation_artifacts}/spec-<story_key>.md`), and review in full mode against the acceptance criteria in that spec and the artifacts it references. Check each criterion for an implementation and for a test that would fail if the behaviour broke.",
+  "Run the project gate (story-lifecycle.md 'Gate and CI') yourself after the last review patch and report the actual result. Read the CI result for the pushed commit when one exists. Record the findings under `### Review Findings` in the spec; do not write an evidence ledger.",
+  "JJ REVIEW (team policy; follow jj-vcs.md). Never run git. Review the full verified story range (planning, ATDD when present, implementation and review fixes). Prepare the review stage change before the first fix or status write.",
+  "VERDICT (team policy). Record the verdict in the spec frontmatter: `code_review: 'passed'` when no required finding is open, otherwise `code_review: 'changes-requested'` with the spec status `in-progress`, so that Build resumes. Skip the stock step that writes `sprint-status.yaml`. Record the verdict in Portfolio with `record_result` (kind `code_review`; a failed review needs the spec path as its link), then run the helper's `export` (portfolio-tracker.md). A passed review keeps the status `review`: the story becomes `done` only at closure (story-lifecycle.md step 'Done').",
+]
+
+on_complete = "Report the verdict, the fixed and deferred findings, and the gate and CI results. When no required finding is open, name the next step: `bmad-testarch-test-review` for a high-risk story, otherwise story close (story-lifecycle.md step 'Done'). Otherwise keep the story in progress and report the findings. Finally, if this run wrote files, finalise the current stage's jj description with the full Conventional Commits message as one `-m` argument; do not end with a fenced commit message, push only as jj-vcs.md 'Pushing' allows, and never set, move or push `main`."

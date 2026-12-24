@@ -1,0 +1,26 @@
+{
+  "defaultRecipe": "bmad",
+  "recipes": {
+    "bmad": {
+      "description": "Veltide product",
+      "model": "anthropic/claude-opus-5-6",
+      "thinkingLevel": "high",
+      "permissionMode": "auto",
+      "style": "ste",
+      "models": [
+        "anthropic/claude-opus-5-6",
+        "anthropic/claude-fable-5-2"
+      ],
+      "advisor": "anthropic/claude-fable-5-2",
+      "mcpServers": {},
+      "extensions": [
+        "npm:@upstash/context7-pi",
+        "npm:pi-lens",
+        "npm:@gotgenes/pi-anthropic-auth",
+        "npm:pi-cache-optimizer",
+        "./.pi/extensions/readiness-enforce.ts"
+      ],
+      "blocklist": {}
+    }
+  }
+}

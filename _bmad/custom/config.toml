@@ -1,0 +1,17 @@
+# Team / enterprise overrides for _bmad/config.toml.
+# Committed to the repo — applies to every developer on the project.
+# Tables deep-merge over base config; keyed entries merge by key.
+# Example: override an agent descriptor, or add a new agent.
+#
+# [agents.bmad-agent-pm]
+# description = "Prefers short, bulleted PRDs over narrative drafts."
+
+# Custom agent (skill: .agents/skills/bmad-agent-steward). Runs only when the user asks.
+# Listed here so party mode and the agent roster include it.
+[agents.bmad-agent-steward]
+module = "custom"
+team = "software-development"
+name = "Vera"
+title = "Guardrail Steward"
+icon = "⚖️"
+description = "Runs Agent Readiness (AR) on request and checks that the gate and CI help the work. Diagnoses a guardrail blocker with the user and adjusts a mechanism only on the user's explicit, recorded decision."

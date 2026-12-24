@@ -1,0 +1,17 @@
+# Team override for Correct Course.
+# Used for a change to scope, to the ACs in epics.md, or to a higher-level artifact (story-lifecycle.md).
+
+[workflow]
+persistent_facts = [
+  "file:{project-root}/project-context.md",
+  "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
+  "Before story planning, ATDD, implementation, review or closure, read {project-root}/_bmad/custom/story-lifecycle.md completely; defer until a story is in scope.",
+]
+
+activation_steps_append = [
+  "If the requested change conflicts with the PRD, UX, architecture, an NFR or a security decision, update that source first or record the user's approved resolution. A story never silently overrides a higher-level artifact, and the plan is never weakened only to match existing code.",
+  "A change that stays inside one story's acceptance criteria or plan needs no proposal: edit the spec and add one line to its Change Log.",
+  "JJ (team policy; follow jj-vcs.md). Never run git. The proposal and each group of edits get their own described change.",
+]
+
+on_complete = "Report the changed artifacts and the affected stories. Get the user's explicit approval before removing or cancelling agreed work. When epics.md changed, follow {project-root}/_bmad/custom/portfolio-tracker.md 'Epics and stories' instead of editing sprint-status.yaml. Record the approved change with `record_decision`."

@@ -1,0 +1,7 @@
+# Team override for bmad-review.
+# The review lenses run on the review model, also when another skill starts this review in its own session.
+
+[workflow]
+activation_steps_append = [
+  "REVIEW MODEL (team policy). Launch every lens subagent with the model `anthropic/claude-fable-5-2` (the `model` parameter of the subagent tool). This replaces the rule that lens subagents use the session model. When you run the lenses yourself without subagents and the session model is not that model, say so in the report. If that model is not available, say so and use the session model.",
+]

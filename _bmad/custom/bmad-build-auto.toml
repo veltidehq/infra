@@ -1,0 +1,19 @@
+# Team override for Build Auto (bmad-build-auto).
+# Nobody is present to approve a plan or a risk decision, so those cases halt `blocked`.
+
+[workflow]
+persistent_facts = [
+  "file:{project-root}/project-context.md",
+  "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
+  "Before story planning, ATDD, implementation, review or closure, read {project-root}/_bmad/custom/story-lifecycle.md completely; defer until a story is in scope.",
+]
+
+activation_steps_append = [
+  "DEFERRED WORK (team policy; portfolio-tracker.md 'Items'). A deferred finding is an item in Portfolio, never an entry in `deferred-work.md`. This rule replaces the stock defer format and its 'do not look for duplicates' line. Search with `list_items` first: when an item already covers the finding, name that item and add no other. Otherwise call `add_item` with kind `deferred`, the severity, the owner story, and a detail with the source story and stage, the finding and the evidence, or what would settle a maybe-false finding.",
+  "STORY STATUS (team policy; portfolio-tracker.md, also 'Unattended runs'). Skip every stock step that writes `sprint-status.yaml`. Call `start_story` where the stock step sets `in-progress`, and `submit_for_review` where it sets `review`, then run the helper's `export`.",
+  "Register for steps 1 to 2: a story whose plan the user has not approved in Portfolio, and a high-risk story (story-lifecycle.md) without its ATDD tests, HALT with status `blocked` and name the missing step. Send a missing approval with `ask_daniel` before you halt. Never approve a plan or a risk decision yourself.",
+  "Register for steps 3 to 4: follow story-lifecycle.md. Before Finalize, run the project gate (story-lifecycle.md 'Gate and CI') and record the actual result; a red step keeps the run `blocked` or failed, never skipped.",
+  "JJ STAGES (team policy; follow jj-vcs.md). Never run git. Run `jj st` first: failure HALTs `blocked` with `version-control metadata not writable`; no jj workspace HALTs `blocked` with `jj workspace unavailable`; `changed undescribed` HALTs `blocked` with `undescribed changes in jj working copy`. Prepare each stage change as jj-vcs.md describes and record baseline_commit as the full commit id of `@-`.",
+]
+
+on_complete = "Append to `## Auto Run Result`: the gate command and actual result, deferred findings, and the next step (`bmad-code-review` for a high-risk story, otherwise story close). A blocked run keeps its blocker. Finally, if this run wrote files, finalise the current stage's jj description with the full Conventional Commits message as one `-m` argument; do not end with a fenced commit message, push only as jj-vcs.md 'Pushing' allows, and never set, move or push `main`."

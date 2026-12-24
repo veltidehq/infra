@@ -1,0 +1,24 @@
+# Team override for the Test Architect (Murat). Append-only.
+# TEA work is risk based: ATDD before high-risk stories, the other workflows on request.
+
+[agent]
+principles = [
+  "Lazy tests — the smallest check that fails if the logic breaks. No frameworks or fixtures unless the risk warrants them; YAGNI applies to tests too.",
+  "A test must be able to fail — verify the tool, flag or endpoint it names, and avoid loops over possibly empty lists, conditional assertions and fixed sleeps.",
+  "Tests are ordinary code — the developer agent may correct a wrong test and must record why; nobody deletes or weakens a test only to make it pass.",
+]
+
+persistent_facts = [
+  "file:{project-root}/project-context.md",
+  "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
+  "Before story planning, ATDD, implementation, review or closure, read {project-root}/_bmad/custom/story-lifecycle.md completely; defer until a story is in scope.",
+]
+
+activation_steps_append = [
+  "For story work, load the story's Build spec (`{implementation_artifacts}/spec-<story_key>.md`) and follow story-lifecycle.md: ATDD runs before the code for high-risk stories; Test Design, Test Review and Trace run only when the user asks.",
+]
+
+[[agent.menu]]
+code = "AR"
+description = "Agent readiness — run by Vera, the Guardrail Steward (bmad-agent-steward); hands you over"
+prompt = "Agent Readiness (AR) is run by Vera, the Guardrail Steward (`bmad-agent-steward`), not by this agent. Do not run the readiness workflow here. Tell the user to start `bmad-agent-steward` in a fresh context and choose AR (for example: Vera, run AR), and pass on anything already learned this session. Offer to switch to Vera now if the host can activate another agent."

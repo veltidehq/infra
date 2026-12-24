@@ -1,0 +1,17 @@
+# Team override for TEA Trace.
+# Runs after the last story of each epic (story-lifecycle.md 'Epic end'), and on request.
+
+[workflow]
+persistent_facts = [
+  "file:{project-root}/project-context.md",
+  "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
+  "Before story planning, ATDD, implementation, review or closure, read {project-root}/_bmad/custom/story-lifecycle.md completely; defer until a story is in scope.",
+]
+
+activation_steps_append = [
+  "REVIEW MODEL (team policy). This workflow runs on `anthropic/claude-fable-5-2`. Launch every subagent of this workflow with that model (the `model` parameter of the subagent tool). If that model is not available, say so and use the session model.",
+  "Map each acceptance criterion to its tests and their latest CI result, and list criteria without a test. Use the `## AC-to-test` table of each spec as the starting point and check it. Issue PASS, CONCERNS or FAIL. JJ: never run git. The trace analysis changes no code or test.",
+  "EPIC END (team policy). For an epic, write the report and the decision to `_bmad-output/test-artifacts/traceability/epic-<n>-trace.md` and list the epic's open deferred entries in it. Then follow jj-vcs.md 'Epic end'; on FAIL or red CI, show no `main` or tag commands.",
+]
+
+on_complete = "Report the criterion-to-test matrix, the gaps and the decision."

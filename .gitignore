@@ -1,0 +1,16 @@
+!_bmad
+!.pi/
+.pi/*
+!.pi/extensions/
+!.pi/settings.json
+!.pi/readiness.rules.json
+**/_bmad/config.user.toml
+**/_bmad/custom/config.user.toml
+**/_bmad/render/
+/_bmad-output/
+node_modules/
+.env*
+.ruff_cache/
+__pycache__/
+.DS_Store
+mise.local.toml

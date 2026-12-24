@@ -1,0 +1,10 @@
+# Team override for bmad-create-epics-and-stories.
+# BMad 6.12 ships persistent_facts empty, so re-add the shared project rules this workflow used to auto-load.
+
+[workflow]
+persistent_facts = [
+  "file:{project-root}/project-context.md",
+  "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
+]
+
+on_complete = "After the user accepts epics.md, follow {project-root}/_bmad/custom/portfolio-tracker.md 'Epics and stories': show the import, apply it after the user agrees, then export."

@@ -1,0 +1,16 @@
+# Team override for TEA Test Design.
+# System or epic test guidance, on request only (story-lifecycle.md).
+
+[workflow]
+persistent_facts = [
+  "file:{project-root}/project-context.md",
+  "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
+  "Before story planning, ATDD, implementation, review or closure, read {project-root}/_bmad/custom/story-lifecycle.md completely; defer until a story is in scope.",
+]
+
+activation_steps_append = [
+  "REVIEW MODEL (team policy). This workflow runs on `anthropic/claude-fable-5-2`. Launch every subagent of this workflow with that model (the `model` parameter of the subagent tool). If that model is not available, say so and use the session model.",
+  "Produce risk-based guidance that Build planning and ATDD can use: critical journeys, risks, the cheapest trustworthy test levels and environment needs. The PRD, UX and architecture stay the source; do not restate story acceptance criteria.",
+]
+
+on_complete = "Report the test-design artifact path, its scope and the stories it affects."

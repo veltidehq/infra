@@ -1,0 +1,35 @@
+# Team override for Build (bmad-build), the single implementation workflow.
+# Stock Build plus the project rules: lean story lifecycle and jj. Lists append to the defaults.
+
+[workflow]
+persistent_facts = [
+  "file:{project-root}/project-context.md",
+  "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
+  "Before story planning, ATDD, implementation, review or closure, read {project-root}/_bmad/custom/story-lifecycle.md completely; defer until a story is in scope.",
+]
+
+activation_steps_append = [
+  "DEFERRED WORK (team policy; portfolio-tracker.md 'Items'). A deferred finding is an item in Portfolio, never an entry in `deferred-work.md`. This rule replaces the stock defer format and its 'do not look for duplicates' line. Search with `list_items` first: when an item already covers the finding, name that item and add no other. Otherwise call `add_item` with kind `deferred`, the severity, the owner story, and a detail with the source story and stage, the finding and the evidence, or what would settle a maybe-false finding.",
+  "STORY STATUS (team policy; portfolio-tracker.md). Skip every stock step that writes `sprint-status.yaml` (sync-sprint-status.md). Call `start_story` where the stock step sets `in-progress`, and `submit_for_review` where it sets `review`, then run the helper's `export`.",
+  "Register for Step 2 (plan): use the stock spec template and copy the story's acceptance criteria from epics.md without restating or extending them. Add `{project-root}/project-context.md` and `{project-root}/_bmad/custom/story-lifecycle.md` to frontmatter `context:`. Record the risk in the frontmatter as `risk: 'high'` or `risk: 'normal'` (story-lifecycle.md 'High-risk stories'). Add an `## AC-to-test` table with one row for each acceptance criterion: the AC, the planned test (`path::name`), its level, and the result. Build fills the test and the result; a criterion that only a manual check can show names that check. List the open Portfolio items that this story owns or whose files it changes (portfolio-tracker.md 'Items') under the tasks. Do not add an Acceptance Contract, VAL table, approval fields or Delivery Evidence.",
+  "Register for Step 2 (spec size): the spec-size target for this project is 900 to 4,000 tokens. This replaces the stock 1,600-token limit: show the count and offer a split only when the spec is above 4,000 tokens; do not record a Change Log line for a spec inside the target.",
+  "Register for CHECKPOINT 1: the user's approval of the plan in Portfolio authorises implementation. Apply the high-risk rule in story-lifecycle.md and record `risk:` in the frontmatter. Then send the plan with `ask_daniel` (kind `approval`), ask the user to answer it in Portfolio, and read the answer with `get_request`. For a high-risk story, stop after the plan and name `bmad-testarch-atdd` with the spec path as the next step; Build resumes after it. For any other story, continue to implementation after approval.",
+  "Register for Steps 3 to 5: write the code and its tests together under story-lifecycle.md 'Tests'. After the review patches, run the project gate (story-lifecycle.md 'Gate and CI') and report the actual result; a red step is a defect to fix, never a step to skip. Where the story has observable behaviour, exercise it in the running system and record what you saw in the Change Log.",
+  "JJ STAGES (team policy; follow jj-vcs.md). Never run git. Before Step 2 writes the spec, prepare the planning stage change (`docs(<product>/story-<epic>.<story>): ...`) unless genuinely resuming it. At Step 3, start the separate implementation stage change, then record baseline_commit as the full commit id of `@-`; keep an existing baseline only when genuinely resuming that stage. Build every diff with `jj diff --git --from <baseline_commit> --to @ .` from the product folder. Unknown `changed undescribed` work, a missing jj workspace or an ambiguous stage identity halts and asks the user.",
+  "REVIEW MODEL (team policy). Launch every review-layer subagent with the model `anthropic/claude-fable-5-2` (the `model` parameter of the subagent tool). This replaces the stock rule that review subagents use the session model: a different model reviews the work. If that model is not available, say so and use the session model.",
+]
+
+on_complete = "Report the gate result, the review findings fixed and deferred, and the changed areas. For a high-risk story, name `bmad-code-review` in a fresh session as the next step. For any other story, close it as story-lifecycle.md step 'Done' and jj-vcs.md 'Pushing' say; after the last story of an epic, name the 'Epic end' steps. Never push during planning or implementation. Finally, if this run wrote files, finalise the current stage's jj description with the full Conventional Commits message as one `-m` argument; do not end with a fenced commit message, push only as jj-vcs.md 'Pushing' allows, and never set, move or push `main`."
+
+# Extra review layer: Build shows the spec only to the edge-case layer by default, so this
+# layer reads the acceptance criteria and checks the diff against them.
+[[workflow.review_layers]]
+id = "acceptance-auditor"
+name = "Acceptance Auditor"
+instruction = """
+Launch a context-free subagent with this prompt:
+
+You are an Acceptance Auditor. Read the acceptance criteria and boundaries in `{claims_file}` (the spec under review), then the unified diff at `{diff_file}`. Check for: violations of any acceptance criterion; behaviour the spec's scope or boundaries exclude; specified behaviour with no implementation; an acceptance criterion with no test that would fail if its behaviour broke; an `## AC-to-test` table that misses a criterion, names a test that the diff or the repository does not have, or names a test that does not exercise that criterion; and tests that reproduce implementation logic instead of asserting observable behaviour. Output findings as a Markdown list. Each finding: one-line title, the criterion or constraint it violates, and evidence from the diff.
+
+Do not invoke any skill, and do not spawn subagents of your own — you are the reviewer. Return your findings as text in your final message; do not route them through any findings-reporting tool the host may offer.
+"""

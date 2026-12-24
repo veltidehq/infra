@@ -1,0 +1,19 @@
+# Team override for TEA ATDD.
+# Runs before the code for high-risk stories only (story-lifecycle.md), and on request.
+
+[workflow]
+persistent_facts = [
+  "file:{project-root}/project-context.md",
+  "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
+  "Before story planning, ATDD, implementation, review or closure, read {project-root}/_bmad/custom/story-lifecycle.md completely; defer until a story is in scope.",
+]
+
+activation_steps_append = [
+  "REVIEW MODEL (team policy). This workflow runs on `anthropic/claude-fable-5-2`. Launch every subagent of this workflow with that model (the `model` parameter of the subagent tool). If that model is not available, say so and use the session model.",
+  "Load the story's Build spec (`{implementation_artifacts}/spec-<story_key>.md`) and write failing acceptance tests from its acceptance criteria, at the cheapest level that can fail: unit or integration before e2e. Cover the negative and boundary cases that the story's risk needs (rejected credentials, missing rights, tampered input). Follow the project's existing test conventions and locations.",
+  "Before writing a test against a tool, flag, endpoint or schema, verify that it exists (source, `--help`, or a probe). Every test must be able to fail: no loop over a possibly empty list, no conditional assertion, no fixed sleep.",
+  "The tests are ordinary code and are not locked. List them in the spec under the tasks, with the criterion each one covers. Do not add an approval record, a digest or VAL IDs.",
+  "JJ STAGE (team policy; follow jj-vcs.md). Never run git. The tests and the checklist get their own `test(<product>/story-<epic>.<story>): add acceptance tests` change, prepared immediately before the first write.",
+]
+
+on_complete = "Record the failing tests in Portfolio with `record_result` (kind `atdd`; portfolio-tracker.md). Report each acceptance criterion with its test path and the failing result that proves the test runs, and any criterion without a test and the reason. Name resuming `bmad-build` with the spec path as the next step."

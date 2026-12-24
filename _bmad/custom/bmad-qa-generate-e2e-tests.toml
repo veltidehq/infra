@@ -1,0 +1,14 @@
+# Team override for the built-in QA test generator. On request only (story-lifecycle.md).
+
+[workflow]
+persistent_facts = [
+  "file:{project-root}/project-context.md",
+  "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
+  "Before story planning, ATDD, implementation, review or closure, read {project-root}/_bmad/custom/story-lifecycle.md completely; defer until a story is in scope.",
+]
+
+activation_steps_append = [
+  "Generate tests for the named story's acceptance criteria at the cheapest level that can fail. Do not create broad e2e tests when a unit, API or integration test is sufficient.",
+]
+
+on_complete = "Report each generated test path, its command and current result, and the criteria still without a test."

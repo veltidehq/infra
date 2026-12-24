@@ -1,0 +1,6 @@
+# Team override for the deprecated dev-story workflow.
+
+[workflow]
+activation_steps_prepend = [
+  "This legacy entry point is not used. HALT and direct the user to bmad-build with the original story or spec path (story-lifecycle.md).",
+]

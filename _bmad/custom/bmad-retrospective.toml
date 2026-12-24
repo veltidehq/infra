@@ -1,0 +1,9 @@
+# Team override for bmad-retrospective.
+
+[workflow]
+persistent_facts = [
+  "file:{project-root}/project-context.md",
+  "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
+]
+
+on_complete = "Recommendations are not automatically approved tasks: agree follow-up work with the user first, then add each agreed action to Portfolio with `add_item` (kind `retro`; portfolio-tracker.md). Do not set the epic to done: after the user accepts the saved retrospective, ask the user to close the epic in Portfolio, then run the helper's `export`. Ask the user whether the process helped or slowed this epic, and record the answer in the retrospective."

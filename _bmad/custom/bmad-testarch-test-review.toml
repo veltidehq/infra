@@ -1,0 +1,17 @@
+# Team override for TEA Test Review.
+# For high-risk stories, after Code Review (story-lifecycle.md); on request for other stories.
+
+[workflow]
+persistent_facts = [
+  "file:{project-root}/project-context.md",
+  "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
+  "Before story planning, ATDD, implementation, review or closure, read {project-root}/_bmad/custom/story-lifecycle.md completely; defer until a story is in scope.",
+]
+
+activation_steps_append = [
+  "REVIEW MODEL (team policy). This workflow runs on `anthropic/claude-fable-5-2`. Launch every subagent of this workflow with that model (the `model` parameter of the subagent tool). If that model is not available, say so and use the session model.",
+  "Judge each test against the story's acceptance criteria: can it fail, does it assert observable behaviour, is it deterministic, is it at the cheapest level. Check the spec's `## AC-to-test` table: each criterion has a test that exercises it. Report the findings; the developer agent fixes them as ordinary test changes.",
+  "VERDICT (team policy). For a story spec, write the findings under `### Test Review Findings` in the spec and record the verdict in the spec frontmatter: `test_review: 'passed'` when no high or medium finding is open, otherwise `test_review: 'changes-requested'` and the spec status `in-progress`, so that Build fixes the tests. Record the same verdict in Portfolio with `record_result` (kind `test_review`; a failed review needs the spec path as its link), then run the helper's `export` (portfolio-tracker.md).",
+]
+
+on_complete = "Report the findings with file and line, and the smallest fix for each."
