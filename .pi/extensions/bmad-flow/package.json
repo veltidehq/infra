@@ -1,0 +1,13 @@
+{
+  "name": "veltide-bmad-flow",
+  "version": "0.1.6-veltide.1",
+  "private": true,
+  "type": "module",
+  "description": "BMAD stage loop for Pi. Shared by every Veltide product; synced from platform/shared.",
+  "license": "MIT",
+  "pi": {
+    "extensions": [
+      "./extensions/bmad-orchestrator/index.ts"
+    ]
+  }
+}

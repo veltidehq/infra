@@ -7,4 +7,8 @@ persistent_facts = [
   "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
 ]
 
+activation_steps_prepend = [
+  "PRD REVIEW (team policy). First run `python3 ../.agents/skills/bmad-agent-portfolio/scripts/portfolio.py --root .. prd-check <name of this product folder>` in {project-root}. Continue only when it exits with 0. Otherwise show its output and stop: the user gets the platform review in the Veltide root first. In an unattended run, halt as blocked. Never write or change a review file from a product.",
+]
+
 on_complete = "After the user accepts epics.md, follow {project-root}/_bmad/custom/portfolio-tracker.md 'Epics and stories': show the import, apply it after the user agrees, then export."

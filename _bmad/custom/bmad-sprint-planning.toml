@@ -7,6 +7,10 @@ persistent_facts = [
   "Before story planning, ATDD, implementation, review or closure, read {project-root}/_bmad/custom/story-lifecycle.md completely; defer until a story is in scope.",
 ]
 
+activation_steps_prepend = [
+  "PRD REVIEW (team policy). Before planning or an import, but not for a status question, run `python3 ../.agents/skills/bmad-agent-portfolio/scripts/portfolio.py --root .. prd-check <name of this product folder>` in {project-root}. Continue only when it exits with 0. Otherwise show its output and stop: the user gets the platform review in the Veltide root first. In an unattended run, halt as blocked. Never write or change a review file from a product.",
+]
+
 activation_steps_append = [
   "TRACKING (team policy; portfolio-tracker.md 'Epics and stories'). Portfolio owns the status. Do not run `sprint_plan.py generate` or edit `sprint-status.yaml` yourself, also in the fix flow. After the readiness gate passes, use the helper: `import` to show the changes, `import --apply` after the user agrees, then `export`, which writes the file. For a status question, run `export` first, then the status view.",
   "Standing rule for every recommended next action: route by story-lifecycle.md. No spec or a `draft` spec -> `bmad-build` to plan. Plan approved and the story is high risk without ATDD tests -> `bmad-testarch-atdd`. Plan approved otherwise, or `in-progress` -> `bmad-build` with the spec path. `review` -> `bmad-code-review` for a high-risk story; otherwise close the story (push, then green CI). Add no new sprint-status values.",

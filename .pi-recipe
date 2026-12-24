@@ -18,7 +18,8 @@
         "npm:pi-lens",
         "npm:@gotgenes/pi-anthropic-auth",
         "npm:pi-cache-optimizer",
-        "./.pi/extensions/readiness-enforce.ts"
+        "./.pi/extensions/readiness-enforce.ts",
+        "./.pi/extensions/bmad-flow/extensions/bmad-orchestrator/index.ts"
       ],
       "blocklist": {}
     }

@@ -14,4 +14,4 @@ activation_steps_append = [
   "JJ (team policy; follow jj-vcs.md). Never run git. The proposal and each group of edits get their own described change.",
 ]
 
-on_complete = "Report the changed artifacts and the affected stories. Get the user's explicit approval before removing or cancelling agreed work. When epics.md changed, follow {project-root}/_bmad/custom/portfolio-tracker.md 'Epics and stories' instead of editing sprint-status.yaml. Record the approved change with `record_decision`."
+on_complete = "Report the changed artifacts and the affected stories. Get the user's explicit approval before removing or cancelling agreed work. When epics.md changed, follow {project-root}/_bmad/custom/portfolio-tracker.md 'Epics and stories' instead of editing sprint-status.yaml. Record the approved change with `record_decision`. When the PRD changed, its platform review is out of date: before the import of epics.md, the user runs `/skill:bmad-agent-portfolio PR <name of this product folder>` in the Veltide root."

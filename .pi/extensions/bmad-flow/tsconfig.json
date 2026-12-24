@@ -1,0 +1,15 @@
+{
+  "//": "Type checking only (pi-lens and editors). Pi loads the .ts files directly; the Node types come from web/.",
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "typeRoots": ["../../../web/node_modules/@types"],
+    "types": ["node"]
+  },
+  "include": ["extensions/**/*.ts"]
+}

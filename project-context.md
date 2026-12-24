@@ -10,6 +10,8 @@ This folder is one product of the Veltide platform, with its own BMAD installati
 - `README.md` holds this product's scope. Product-specific rules go in this folder's `AGENTS.md`.
 - `../_bmad-output/planning-artifacts/` holds the platform brief and cross-product decisions. They
   bind this product: raise a conflict, never override one silently.
+- `../_bmad-output/planning-artifacts/landscape.md` says what each product owns. UX, architecture and epics start only
+  after the platform review approved the current PRD (`prd-check`). Each later change of the PRD needs a new review.
 - `../platform/products.toml` lists the other products and the dependencies between them.
 - This file and `_bmad/custom/` are shared by every product and synced from `../platform/shared/`.
   Change them there, from the Veltide root.

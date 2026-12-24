@@ -6,3 +6,7 @@ persistent_facts = [
   "file:{project-root}/project-context.md",
   "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
 ]
+
+activation_steps_prepend = [
+  "PRD REVIEW (team policy). First run `python3 ../.agents/skills/bmad-agent-portfolio/scripts/portfolio.py --root .. prd-check <name of this product folder>` in {project-root}. Continue only when it exits with 0. Otherwise show its output and stop: the user gets the platform review in the Veltide root first. In an unattended run, halt as blocked. Never write or change a review file from a product.",
+]

@@ -45,6 +45,9 @@ uv run ../portfolio/tools/portfolio_sync.py export --project <slug>           # 
 2. Show the result. If the helper lists unclear matches, the user chooses `--same` or `--removed`.
 3. After the user agrees, run `import` with `--apply`, then `export`.
 
+`import --apply` refuses to run until the platform review approved the current PRD. The user gets it in the
+Veltide root with `/skill:bmad-agent-portfolio PR <slug>`. Never work around the refusal.
+
 ## A story, step by step
 
 The steps are the ones in `story-lifecycle.md`. Run `export` after each status change.

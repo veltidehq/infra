@@ -6,3 +6,9 @@ persistent_facts = [
   "file:{project-root}/project-context.md",
   "Before any version-control command, stage write or closure recommendation, read {project-root}/_bmad/custom/jj-vcs.md completely; defer until work needs it.",
 ]
+
+activation_steps_append = [
+  "BOUNDARIES (team policy). Before you write or change requirements, read {project-root}/../_bmad-output/planning-artifacts/landscape.md and platform-decisions.md next to it. The PRD stays inside what the landscape gives this product. For each subject that another product owns, name that product in the non-goals. Record a necessary difference in the PRD as a point for the Veltide root; never change a platform file from here.",
+]
+
+on_complete = "Tell the user that UX, architecture and epics wait for the platform review of this exact PRD text, and give the commands: `cd {project-root}/..; and pi-bolt`, then `/skill:bmad-agent-portfolio PR <name of this product folder>`."
