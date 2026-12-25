@@ -103,6 +103,10 @@ fn assert_web_interface_opens() -> TestResult {
         .ok_or("the page has no script")?;
     assert_eq!(get(script)?.0, 200);
     assert_eq!(get("/_app/immutable/old.js")?.0, 404);
+    // An unknown path gives the page with 200, so the status alone proves nothing here.
+    let (status, theme) = get("/theme.js")?;
+    assert_eq!(status, 200);
+    assert!(theme.contains("infra-theme"), "{theme}");
     Ok(())
 }
 

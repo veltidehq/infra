@@ -8,7 +8,7 @@ The machine counterpart to Armoury. Armoury shows which shipped software is vuln
 
 Container images and application packages belong to Dependencies.
 
-Status: early development. Infra starts, but it has no sign-in, and no Machine can join yet.
+Status: early development. Infra starts and shows its interface with a Light and a Dark theme, but it has no sign-in, and no Machine can join yet.
 
 ## Start Infra
 

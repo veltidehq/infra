@@ -86,7 +86,7 @@ make it, so each `edit` rule needs the gate too.
 | R11 | P4 | `protocol` has no network, file, process, environment or database code, and only the crates in `modules.json` | gate `structure` |
 | R12 | P4 | Only the Agent's `executor` and `packages`, and the Server's `vulndata`, may start a program | gate `structure` |
 | R13 | P4 | A test that installs, restarts, reboots or runs a script has a name that starts with `container_` or `machine_`, and stops unless its runner says that the machine is a throwaway | gate `structure`; the test itself |
-| R14 | P5 | Tests pass; none is skipped, ignored or focused | gate `rust`, `web`, `structure` (prints R9) |
+| R14 | P5 | Tests pass; none is skipped, ignored or focused | gate `rust`, `web` (Vitest and Playwright), `structure` (prints R9) |
 | R15 | P5 | The CI jobs `agent` and `containers` cannot be empty once there is Rust code | the jobs themselves |
 | R16 | P2 | No merge to `main` without a green `ci-gate` | GitHub ruleset "main: require ci-gate", no bypass |
 | R17 | P7 | `AGENTS.md` is the only context file for agents | edit (prints R12) |
@@ -136,13 +136,18 @@ Seen on 2026-12-24 and 2026-12-25, unless the row says otherwise.
 | D2 | Tests on real virtual machines (`machine_*`): systemd, SELinux, kernel, reboot | Story 1.9 makes the machines. KVM works on GitHub's x86-64 runners without support, and not on ARM64. Do not use hosts that carry live systems |
 | D3 | A test for the order in M5 | Story 4.6 builds the first operation that changes a machine |
 | D4 | The test that each API operation declares its permission | Story 1.3 |
-| D5 | Accessibility check in both themes | Story 1.2 |
+| D5 | Accessibility check in CI. It exists and passes on macOS (see below) | The first push of Story 1.2 |
 | D6 | The previous Agent with the new Server | Story 6.4 |
 | D7 | Comparison with vendor data | Story 8.2 |
 | D8 | `SECURITY.md` and private vulnerability reports on GitHub | When the repository becomes public |
 | D9 | Licence of Infra. cargo-deny uses the list of Fixes until then | Before the public launch |
 | D10 | Renovate for the pinned versions | Daniel installs the app |
 | D11 | Coverage measurement | A review finds untested logic two times |
+| D12 | A signature or checksum check for the Chromium that Playwright downloads. Now only its version is pinned | Daniel or Vera decides |
+
+**D5**, built in Story 1.2: `web/src/accessibility.browser.ts` runs axe with the WCAG 2.2 A and AA rules on each page, in both
+themes, at 1440, 1279, 1023 and 320 px, and checks the focus ring, the tab order and the target size. It is part of
+`check:web`, so CI runs it too. In the story it found a skip link that was less than 24px high. It is not proven in CI yet.
 
 ## Coverage of the subjects
 

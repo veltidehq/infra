@@ -1,0 +1,346 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/ibm-plex-sans/wght.css';
+@import '@fontsource/ibm-plex-sans/latin-700-italic.css';
+@import '@fontsource/ibm-plex-mono/400.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+/* A low window, also from a high zoom, has no room for a part that stays in place. */
+@custom-variant low (@media (height < 480px));
+
+:root {
+	color-scheme: light;
+	--ink: #0b0f0c;
+	--ink-2: #171d19;
+	--ink-line: #252c27;
+	--side-text: #c9d0cb;
+	--side-muted: #8c968f;
+	--on-ink: #ffffff;
+	--lime: #c8f169;
+	--lime-hover: #b8e35a;
+	--lime-wash: #f1fadf;
+	--lime-ring: #dcefb4;
+	--forest: #1f3b33;
+	--forest-2: #2c5246;
+	--forest-3: #3b5c50;
+	--forest-wash: #e8efec;
+	--forest-ink: #1f3b33;
+	--sage: #a9bdb5;
+	--sage-hi: #dce7e2;
+	--on-forest: #ffffff;
+	--canvas: #ffffff;
+	--paper: #f5f6f3;
+	--chip: #eceeea;
+	--chip-hover: #e3e6e1;
+	--row-hover: #eef0eb;
+	--rule: #e6e8e3;
+	--text: #121814;
+	--text-2: #56615b;
+	--text-3: #5f6963;
+	--clay: #9a4a2e;
+	--clay-wash: #f8ede7;
+	--amber: #855a14;
+	--amber-dot: #d2a24c;
+	--slate: #4a5e6b;
+	--slate-dot: #8fa39a;
+	--field-border: #737d77;
+	--focus: #1f3b33;
+	--scroll-thumb: #848e88;
+	--scrim: #0b0f0c6b;
+	--sel-chip: #ffffff17;
+	--sprout-ring: #f1fadf99;
+	--shadow-far: #1218142e;
+	--shadow-near: #12181414;
+
+	/* The names that shadcn components use. */
+	--background: var(--canvas);
+	--foreground: var(--text);
+	--card: var(--canvas);
+	--card-foreground: var(--text);
+	--popover: var(--canvas);
+	--popover-foreground: var(--text);
+	--primary: var(--lime);
+	--primary-foreground: var(--ink);
+	--secondary: var(--chip);
+	--secondary-foreground: var(--text);
+	--muted: var(--chip);
+	--muted-foreground: var(--text-2);
+	--accent: var(--row-hover);
+	--accent-foreground: var(--text);
+	--destructive: var(--clay);
+	--border: var(--rule);
+	--input: var(--field-border);
+	--ring: var(--focus);
+	--chart-1: var(--forest-ink);
+	--chart-2: var(--forest-2);
+	--chart-3: var(--slate-dot);
+	--chart-4: var(--sage);
+	--chart-5: var(--text-3);
+	--sidebar: var(--ink);
+	--sidebar-foreground: var(--side-text);
+	--sidebar-primary: var(--lime);
+	--sidebar-primary-foreground: var(--ink);
+	--sidebar-accent: var(--ink-2);
+	--sidebar-accent-foreground: var(--on-ink);
+	--sidebar-border: var(--ink-line);
+	--sidebar-ring: var(--lime);
+}
+
+.dark {
+	color-scheme: dark;
+	--ink: #070a08;
+	--ink-2: #151c18;
+	--ink-line: #242d28;
+	--side-text: #c9d0cb;
+	--side-muted: #8c968f;
+	--on-ink: #eef3ef;
+	--lime: #c8f169;
+	--lime-hover: #b8e35a;
+	--lime-wash: #1c2618;
+	--lime-ring: #2c3b21;
+	--forest: #285443;
+	--forest-2: #5e9c82;
+	--forest-3: #33604f;
+	--forest-wash: #1b2b24;
+	--forest-ink: #8ccbab;
+	--sage: #b4d2c5;
+	--sage-hi: #dce9e3;
+	--on-forest: #eef3ef;
+	--canvas: #131a16;
+	--paper: #0f1512;
+	--chip: #1f2823;
+	--chip-hover: #29332d;
+	--row-hover: #151d19;
+	--rule: #27312b;
+	--text: #e2e8e4;
+	--text-2: #a8b3ac;
+	--text-3: #8e9a93;
+	--clay: #eba387;
+	--clay-wash: #2c1e18;
+	--amber: #e2bc72;
+	--amber-dot: #d8ae5e;
+	--slate: #a9bcc8;
+	--slate-dot: #7f948b;
+	--field-border: #748079;
+	--focus: #c8f169;
+	--scroll-thumb: #66736b;
+	--scrim: #0000009e;
+	--sel-chip: #ffffff14;
+	--sprout-ring: #1c261899;
+	--shadow-far: #0000008c;
+	--shadow-near: #00000059;
+}
+
+@theme inline {
+	--color-*: initial;
+	--color-ink: var(--ink);
+	--color-ink-2: var(--ink-2);
+	--color-ink-line: var(--ink-line);
+	--color-side-text: var(--side-text);
+	--color-side-muted: var(--side-muted);
+	--color-on-ink: var(--on-ink);
+	--color-lime: var(--lime);
+	--color-lime-hover: var(--lime-hover);
+	--color-lime-wash: var(--lime-wash);
+	--color-lime-ring: var(--lime-ring);
+	--color-forest: var(--forest);
+	--color-forest-2: var(--forest-2);
+	--color-forest-3: var(--forest-3);
+	--color-forest-wash: var(--forest-wash);
+	--color-forest-ink: var(--forest-ink);
+	--color-sage: var(--sage);
+	--color-sage-hi: var(--sage-hi);
+	--color-on-forest: var(--on-forest);
+	--color-canvas: var(--canvas);
+	--color-paper: var(--paper);
+	--color-chip: var(--chip);
+	--color-chip-hover: var(--chip-hover);
+	--color-row-hover: var(--row-hover);
+	--color-rule: var(--rule);
+	--color-text: var(--text);
+	--color-text-2: var(--text-2);
+	--color-text-3: var(--text-3);
+	--color-clay: var(--clay);
+	--color-clay-wash: var(--clay-wash);
+	--color-amber: var(--amber);
+	--color-amber-dot: var(--amber-dot);
+	--color-slate: var(--slate);
+	--color-slate-dot: var(--slate-dot);
+	--color-field-border: var(--field-border);
+	--color-focus: var(--focus);
+	--color-scroll-thumb: var(--scroll-thumb);
+	--color-scrim: var(--scrim);
+	--color-sel-chip: var(--sel-chip);
+	--color-sprout-ring: var(--sprout-ring);
+	--color-shadow-far: var(--shadow-far);
+	--color-shadow-near: var(--shadow-near);
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-destructive: var(--destructive);
+	--color-border: var(--border);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+	--color-chart-1: var(--chart-1);
+	--color-chart-2: var(--chart-2);
+	--color-chart-3: var(--chart-3);
+	--color-chart-4: var(--chart-4);
+	--color-chart-5: var(--chart-5);
+	--color-sidebar: var(--sidebar);
+	--color-sidebar-foreground: var(--sidebar-foreground);
+	--color-sidebar-primary: var(--sidebar-primary);
+	--color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+	--color-sidebar-accent: var(--sidebar-accent);
+	--color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+	--color-sidebar-border: var(--sidebar-border);
+	--color-sidebar-ring: var(--sidebar-ring);
+}
+
+@theme {
+	--font-*: initial;
+	--font-sans: 'IBM Plex Sans Variable', ui-sans-serif, system-ui, sans-serif;
+	--font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+	--font-wordmark: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+
+	--text-*: initial;
+	--text-wordmark: 22px;
+	--text-wordmark--line-height: 1;
+	--text-wordmark--letter-spacing: -0.03em;
+	--text-wordmark--font-weight: 700;
+	--text-page-title: 30px;
+	--text-page-title--line-height: 1.12;
+	--text-page-title--letter-spacing: -0.025em;
+	--text-page-title--font-weight: 600;
+	--text-headline-number: 30px;
+	--text-headline-number--line-height: 1;
+	--text-headline-number--letter-spacing: -0.025em;
+	--text-headline-number--font-weight: 500;
+	--text-group-heading: 24px;
+	--text-group-heading--line-height: 1.2;
+	--text-group-heading--letter-spacing: -0.02em;
+	--text-group-heading--font-weight: 600;
+	--text-detail-title: 24px;
+	--text-detail-title--line-height: 1.2;
+	--text-detail-title--letter-spacing: -0.02em;
+	--text-detail-title--font-weight: 600;
+	--text-inspector-title: 20px;
+	--text-inspector-title--line-height: 1.25;
+	--text-inspector-title--letter-spacing: -0.015em;
+	--text-inspector-title--font-weight: 600;
+	--text-cell-heading: 17px;
+	--text-cell-heading--line-height: 1.3;
+	--text-cell-heading--letter-spacing: -0.01em;
+	--text-cell-heading--font-weight: 600;
+	--text-body: 15px;
+	--text-body--line-height: 1.55;
+	--text-body--font-weight: 400;
+	--text-row-title: 15px;
+	--text-row-title--line-height: 1.35;
+	--text-row-title--letter-spacing: -0.005em;
+	--text-row-title--font-weight: 600;
+	/* "secondary" in the design. That name is taken: `text-secondary` is a colour of shadcn. */
+	--text-second-line: 14px;
+	--text-second-line--line-height: 1.4;
+	--text-second-line--font-weight: 400;
+	--text-meta: 13px;
+	--text-meta--line-height: 1.45;
+	--text-meta--font-weight: 400;
+	--text-button-label: 12px;
+	--text-button-label--letter-spacing: 0.07em;
+	--text-button-label--font-weight: 600;
+	--text-mono-id: 13px;
+	--text-mono-id--letter-spacing: 0;
+	--text-mono-id--font-weight: 400;
+	--text-mono-small: 12px;
+	--text-mono-small--line-height: 1.75;
+	--text-mono-small--font-weight: 400;
+	--text-label: 13px;
+	--text-label--line-height: 1;
+	--text-label--font-weight: 600;
+
+	--radius-*: initial;
+	--radius: 4px;
+	--radius-xs: 3px;
+	--radius-sm: 4px;
+	--radius-md: 6px;
+	--radius-lg: 10px;
+	--radius-pill: 999px;
+
+	--shadow-*: initial;
+
+	--spacing-sidebar: 252px;
+	--spacing-rail: 72px;
+	--spacing-list: 376px;
+	--spacing-list-wide: 500px;
+	--spacing-list-history: 420px;
+	--spacing-list-gutter: 32px;
+	--spacing-row-y: 17px;
+	--spacing-row-y-wide: 14px;
+	--spacing-row-y-summary: 12px;
+	--spacing-detail-cell-x: 34px;
+	--spacing-detail-cell-y: 30px;
+	--spacing-nav-item: 54px;
+	--spacing-tab: 64px;
+	--spacing-button: 42px;
+	--spacing-button-sm: 32px;
+	--spacing-button-wide: 54px;
+	--spacing-field: 42px;
+	--spacing-pager-button: 32px;
+	--spacing-table-cell-y: 12px;
+}
+
+@layer base {
+	body {
+		background: var(--canvas);
+		color: var(--text);
+		font-size: var(--text-body);
+		line-height: var(--text-body--line-height);
+		font-variant-numeric: tabular-nums;
+	}
+
+	::selection {
+		background: var(--lime);
+		color: var(--ink);
+	}
+
+	:focus-visible {
+		outline: 2px solid var(--focus);
+		outline-offset: 2px;
+	}
+}
+
+/* High contrast mode removes our backgrounds, and only they show what is selected. */
+@media (forced-colors: active) {
+	[aria-current],
+	[aria-pressed='true'] {
+		forced-color-adjust: none;
+		background: SelectedItem;
+		color: SelectedItemText;
+		outline-color: SelectedItemText;
+	}
+	[aria-current] * {
+		color: inherit;
+	}
+}
+
+/* A skip link to a column that the window does not show would do nothing. */
+body:not(:has(#list)) [href='#list'] {
+	display: none;
+}
+@media (width < 64rem) {
+	[data-wide-only],
+	body:has(#list[data-wide-only]) [href='#list'],
+	body:has(#detail[data-wide-only]) [href='#detail'] {
+		display: none;
+	}
+}

@@ -16,6 +16,8 @@ reason for each check.
 
 - Run Cargo and npm with the pinned tools: `mise x -- cargo ...`. `npm run format` in `web/` repairs the format.
 - `web/package.json` needs the scripts `lint`, `check`, `build` and `test:unit`.
+- `npm run test:unit` runs Vitest and then the browser tests (`web/src/*.browser.ts`) on the files in `web/build/`: build first.
+  The first run downloads Chromium for Playwright, about 100 MB.
 - **The Agent runs only on Linux.** On macOS the step `rust` leaves out each crate whose name ends in
   `agent`, so give the Agent's crate such a name and no other crate. No Linux code in `protocol` or `server`.
 - **Container tests run only in CI.** Start the name of a Rust test with `container_` when it needs
@@ -32,6 +34,7 @@ reason for each check.
   tests of the whole program.
 - `agent/`: the program on each Machine, which runs as root. Now it only prints its name and version.
 - `web/`: the SvelteKit interface. The server sends the static files of `web/build/`.
+  `src/app.css` has the design tokens, `src/lib/text.ts` all UI text, `src/lib/shell/` the layout and `src/lib/ui/` the shadcn components.
 - `deploy/`: the Dockerfile and the Compose file. `README.md` says how to start Infra and lists the settings.
 - Planned: `api/openapi.yaml` (the API contract: change it first, then generate the client), `talos-reader/`,
   and charts and packages in `deploy/`.
@@ -56,6 +59,10 @@ reason for each check.
 - `main.rs` does all the wiring. No global state. `anyhow` only in `main.rs`; each module has one
   error enum.
 - No `unwrap`, `expect` or `unsafe` outside tests. No skipped or ignored tests.
+- Add a shadcn component in `web/` with `mise x -- npx shadcn-svelte add <name>`. Then change its classes to our tokens,
+  because the default colours, sizes and shadows of Tailwind are off. Remove the parts that nothing uses.
+- UI colours only through the roles in `app.css`. A new type size also goes in `web/src/lib/cn.ts`.
+  A component with `tv` needs `{ twMerge: false }`, as in `button.svelte`, or it loses its type size.
 - Generated code goes in a folder with the name `generated/`. Never edit it by hand.
 - Pin every version exactly: tools, crates, npm packages, images by digest, actions by commit.
 - Never write a token, secret, script text or script output to a log.

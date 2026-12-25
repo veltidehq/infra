@@ -27,9 +27,12 @@ test('the policy permits each inline style of the built files', async () => {
 });
 
 test('the built files name no other address', () => {
-	expect(Object.keys(files).some((name) => name.endsWith('.js'))).toBe(true);
-	// Svelte puts these two in its code: links in error messages and the name of the HTML namespace.
-	const known = /^https?:\/\/(svelte\.dev\/e\/|www\.w3\.org\/1999\/)/;
+	for (const type of ['.js', '.css']) {
+		const built = Object.keys(files).filter((name) => name.includes('/_app/'));
+		expect(built.some((name) => name.endsWith(type) && files[name])).toBe(true);
+	}
+	// Links in error messages of Svelte, the name of the HTML namespace, and the licence comment of Tailwind.
+	const known = /^https?:\/\/(svelte\.dev\/e\/|www\.w3\.org\/1999\/|tailwindcss\.com$)/;
 	const addresses = Object.values(files).flatMap(
 		(text) => text.match(/\b(https?|wss?):\/\/[^\s"'`)]+/g) ?? []
 	);
