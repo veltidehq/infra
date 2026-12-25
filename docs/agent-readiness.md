@@ -6,7 +6,8 @@ it works. Owner: Daniel decides, Vera (`bmad-agent-steward`) maintains.
 ## Status
 
 **building** (2026-12-25). The gate, CI and the story loop are copied from Fixes and adapted. Story 1.1 added
-the first code, and every local step is proven with it. **CI has not run yet.**
+the first code, and every local step is proven with it. CI is green for Story 1.1
+([run](https://github.com/veltidehq/infra/actions/runs/51708670726)).
 
 Daniel starts the story loop before `ready` (S1). Still open for `ready`: the loops marked "not proven", the
 score (8/10 agreed) and Daniel's acceptance.
@@ -117,9 +118,9 @@ Seen on 2026-12-24 and 2026-12-25, unless the row says otherwise.
 | L4 | Floating version, unsafe workflow, secret | `check:pins`, `check:workflows`, `check:secrets` | `checks.test.mjs` plants the mistakes |
 | L5 | `unwrap`, or wrong behaviour | `check:rust`, file and line, expected and actual value | Throwaway workspace on macOS: both failed and the correct code passed. The Linux-only Agent crate was left out, with the message |
 | L6 | Wrong web code | `check:web` | Planted in a copy of `web/`: a type error (`svelte-check`, file and line), an unused variable (ESLint, file and line) and an image from another address (Vitest, with the address). Each failed, and the correct code passed |
-| L7 | Agent code that fails only on Linux | CI jobs `agent` and `agent-arm64`, read with `gh run view --log-failed` | **Not proven.** The jobs exist and have not run. On macOS, `check:agent` linted the code and built the static program for ARM64. The same build for x86-64 worked by hand |
-| L8 | Wrong migration, lock or Compose file | CI job `containers` | **Not proven.** `container_compose_starts_infra` exists and has not run. The lock, the migration and a database restart worked by hand with PostgreSQL 17 on macOS |
-| L9 | A failed or skipped job that looks green | `ci-gate` | **Not proven here.** The same job is proven in Fixes |
+| L7 | Agent code that fails only on Linux | CI jobs `agent` and `agent-arm64`, read with `gh run view --log-failed` | Both jobs built the static program, started it and ran its two tests. **No mistake was planted**, so a failure on Linux was not seen yet |
+| L8 | Wrong migration, lock or Compose file | CI job `containers` | The [first run](https://github.com/veltidehq/infra/actions/runs/51707552187) failed on a race in the test after a database restart. It showed the line, the cause and the log of each container. After the repair, the job passed |
+| L9 | A failed or skipped job that looks green | `ci-gate` | Failed in the first run, because `containers` and `codeql` failed, and passed in the second. A skipped job is proven only in Fixes |
 
 ## Open points
 
@@ -132,7 +133,6 @@ Seen on 2026-12-24 and 2026-12-25, unless the row says otherwise.
 
 | ID | Item | Trigger |
 | --- | --- | --- |
-| D1 | First run of the CI job `codeql`. The job and the code exist | The first push of Story 1.1 |
 | D2 | Tests on real virtual machines (`machine_*`): systemd, SELinux, kernel, reboot | Story 1.9 makes the machines. KVM works on GitHub's x86-64 runners without support, and not on ARM64. Do not use hosts that carry live systems |
 | D3 | A test for the order in M5 | Story 4.6 builds the first operation that changes a machine |
 | D4 | The test that each API operation declares its permission | Story 1.3 |
