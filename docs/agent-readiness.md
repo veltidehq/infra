@@ -136,7 +136,6 @@ Seen on 2026-12-24 and 2026-12-25, unless the row says otherwise.
 | D2 | Tests on real virtual machines (`machine_*`): systemd, SELinux, kernel, reboot | Story 1.9 makes the machines. KVM works on GitHub's x86-64 runners without support, and not on ARM64. Do not use hosts that carry live systems |
 | D3 | A test for the order in M5 | Story 4.6 builds the first operation that changes a machine |
 | D4 | The test that each API operation declares its permission | Story 1.3 |
-| D5 | Accessibility check in CI. It exists and passes on macOS (see below) | The first push of Story 1.2 |
 | D6 | The previous Agent with the new Server | Story 6.4 |
 | D7 | Comparison with vendor data | Story 8.2 |
 | D8 | `SECURITY.md` and private vulnerability reports on GitHub | When the repository becomes public |
@@ -145,9 +144,10 @@ Seen on 2026-12-24 and 2026-12-25, unless the row says otherwise.
 | D11 | Coverage measurement | A review finds untested logic two times |
 | D12 | A signature or checksum check for the Chromium that Playwright downloads. Now only its version is pinned | Daniel or Vera decides |
 
-**D5**, built in Story 1.2: `web/src/accessibility.browser.ts` runs axe with the WCAG 2.2 A and AA rules on each page, in both
+**D5** is complete. Story 1.2 built the accessibility check: `web/src/accessibility.browser.ts` runs axe with the WCAG 2.2 A and AA rules on each page, in both
 themes, at 1440, 1279, 1023 and 320 px, and checks the focus ring, the tab order and the target size. It is part of
-`check:web`, so CI runs it too. In the story it found a skip link that was less than 24px high. It is not proven in CI yet.
+`check:web`, so CI runs it too. In the story it found a skip link that was less than 24px high. It passed in
+[CI](https://github.com/veltidehq/infra/actions/runs/51737432215).
 
 ## Coverage of the subjects
 
