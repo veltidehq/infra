@@ -60,7 +60,7 @@ function checkRust(file, code, line) {
 
 const SQL_COMMENT_OR_VALUE = /--.*|\/\*[\s\S]*?\*\/|\be'(?:\\[\s\S]|''|[^'\\])*'|'(?:''|[^'])*'/gi;
 // Only a text that starts like SQL is SQL, so that a log message may name a file such as `machines.json`.
-const SQL_START = /^(\s|\(|--.*\n|\/\*[\s\S]*?\*\/)*(select|insert|update|delete|merge|with|values|from|join|left|right|inner|full|cross|where|and|or|on|union|order|group|returning|create|alter|drop|truncate|table|copy|lock|grant|revoke|call|do|set|refresh|analyze|vacuum|reindex|cluster|comment|explain|execute|declare|notify|begin)\b/i;
+const SQL_START = /^(\s|\(|--.*\n|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/)*(select|insert|update|delete|merge|with|values|from|join|left|right|inner|full|cross|where|and|or|on|union|order|group|returning|create|alter|drop|truncate|table|copy|lock|grant|revoke|call|do|set|refresh|analyze|vacuum|reindex|cluster|comment|explain|execute|declare|notify|begin)\b/i;
 const OWN_OBJECT = /\b(?:create|alter|drop)\s+(?:or\s+replace\s+|unlogged\s+|materialized\s+)*(?:table|view|type|sequence|function|procedure)\s+(?:if\s+(?:not\s+)?exists\s+)?(?!if\b)"?(\w+)"?(?!["\w]|\s*\.)/i;
 
 // NOTE: this reads text, not SQL syntax, so it also refuses an alias with the name of another module.

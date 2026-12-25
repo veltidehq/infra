@@ -247,7 +247,20 @@ fn assert_ready_follows_the_database() -> TestResult {
     compose(&["exec", "-T", "watch", "timeout", "20", "sh", "-c", ask])?;
 
     compose(&["start", "db"])?;
-    wait_until_ready()
+    wait_until_ready()?;
+    wait_until_lock_is_held()
+}
+
+/// A stopped database forgets its locks. `/readyz` can be ready for some seconds before the Server sees that.
+fn wait_until_lock_is_held() -> TestResult {
+    let begin = Instant::now();
+    while psql("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")?.trim() != "1" {
+        if begin.elapsed() > Duration::from_secs(60) {
+            return Err("the Server did not take its lock again".into());
+        }
+        sleep(Duration::from_millis(500));
+    }
+    Ok(())
 }
 
 /// The server must not wait for a client that never completes its request, until the engine kills it.
