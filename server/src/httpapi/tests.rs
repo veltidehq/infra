@@ -12,6 +12,7 @@ use tower::ServiceExt;
 
 const INFRA: &str = "https://infra.example";
 const CURRENT: &str = "/api/v1/sessions/current";
+const SESSIONS: &str = "/api/v1/sessions";
 const COOKIE_OF_A_SESSION: Option<&str> = Some("__Host-infra-session=a-secret");
 
 /// A web folder of its own for each test, and a database at `port` of this machine.
@@ -78,7 +79,7 @@ fn sign_in_request() -> Request {
 }
 
 fn sign_in_with(content_type: Option<&'static str>, body: String) -> Request {
-    let mut request = api_request(Method::POST, "/api/v1/sessions", &[INFRA], None);
+    let mut request = api_request(Method::POST, SESSIONS, &[INFRA], None);
     if let Some(content_type) = content_type {
         let content_type = HeaderValue::from_static(content_type);
         request.headers_mut().insert(CONTENT_TYPE, content_type);
@@ -232,7 +233,8 @@ async fn only_the_own_origin_can_change_something() {
     ];
     for origins in wrong {
         for method in &changes {
-            for path in [CURRENT, "/api/v1/unknown", "/api"] {
+            // The sign-in has no body here: with the input first, it would answer `invalid_request`.
+            for path in [CURRENT, SESSIONS, "/api/v1/unknown", "/api"] {
                 let request = api_request(method.clone(), path, origins, COOKIE_OF_A_SESSION);
                 let answer = send("origin", 1, request).await;
                 let name = format!("{method} {path} {origins:?}");

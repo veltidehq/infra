@@ -132,6 +132,21 @@ test('a second Enter during a sign-in sends no second one', async ({ page, serve
 	expect(server.signIns).toEqual([PASSWORD]);
 });
 
+test('a second refused sign-in is a new alert', async ({ page, server }) => {
+	server.session = undefined;
+	server.signInAnswer = answers.signInRefused;
+	await page.goto('/');
+	await passwordField(page).fill(PASSWORD);
+	await page.keyboard.press('Enter');
+	const announced = await page.getByRole('alert').elementHandle();
+	// The field has the focus again after a refusal.
+	await page.keyboard.press('Enter');
+	await expect.poll(() => server.signIns.length).toBe(2);
+	// A screen reader says an alert again only when it is a new element.
+	await expect.poll(() => announced?.evaluate((element) => element.isConnected)).toBe(false);
+	await expectSeen(page.getByRole('alert'));
+});
+
 test('a second failed question about the state of sign-in is a new alert', async ({
 	page,
 	server

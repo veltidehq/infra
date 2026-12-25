@@ -1,7 +1,11 @@
 //! What only the tables can show: one transaction for the changes that belong together, no lock, and unique rows.
+//! Also what needs tables first: a late answer in the middle of a sign-in, and a command that cannot show its password.
 
-use super::{SESSION_ROWS, TestResult, secrets, signed_in_browser};
-use crate::running_infra::{Database, Infra, command};
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+use super::{SESSION_ROWS, TestResult, refusal, refused, secrets, signed_in_browser};
+use crate::running_infra::{Database, Infra, PASSWORD_LENGTH, command};
 
 /// Refuses to start or to end a session when the same transaction did not change the account before.
 const ONE_TRANSACTION: &str = "
@@ -84,4 +88,79 @@ async fn container_two_rows_cannot_be_one_session_or_two_accounts() -> TestResul
     assert_eq!(infra.database.number(SESSION_ROWS).await?, 1);
     let secrets = secrets(&[&password], &[&browser]);
     infra.stop_without_a_secret_in_the_log(&secrets).await
+}
+
+/// The count of the attempt answers at once. The change that starts the session answers after 4 s.
+const LATE_SESSION: &str = "
+    CREATE FUNCTION access.answer_late() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        PERFORM pg_sleep(4);
+        RETURN new;
+    END $$;
+    CREATE TRIGGER answer_late BEFORE UPDATE ON access.local_accounts
+        FOR EACH ROW WHEN (new.failed_attempts = 0) EXECUTE FUNCTION access.answer_late();";
+
+/// The second database call of a sign-in has the same limit as the first one.
+#[tokio::test]
+async fn container_a_sign_in_ends_in_time_when_the_database_answers_late_after_the_count()
+-> TestResult {
+    let infra = Infra::start("late_session").await?;
+    let password = infra.set_password()?;
+    sqlx::raw_sql(LATE_SESSION)
+        .execute(&infra.database.pool)
+        .await?;
+    let begin = Instant::now();
+    let answer = infra.browser().sign_in(&password).await?;
+    assert_eq!(refusal(&answer), refused(503, "not_ready"));
+    assert!(begin.elapsed() < Duration::from_secs(5), "too late");
+    // NOTE: no message shows the header, because its value would be the secret of a session.
+    assert!(answer.headers("set-cookie").is_empty(), "a cookie");
+    assert_eq!(infra.database.number(SESSION_ROWS).await?, 0);
+
+    // The change waits until the late answer is over, so the next sign-in also shows that nothing stays behind.
+    sqlx::raw_sql("DROP TRIGGER answer_late ON access.local_accounts")
+        .execute(&infra.database.pool)
+        .await?;
+    let browser = signed_in_browser(&infra, &password).await?;
+    assert_eq!(infra.database.number(SESSION_ROWS).await?, 1);
+    let secrets = secrets(&[&password], &[&browser]);
+    infra.stop_without_a_secret_in_the_log(&secrets).await
+}
+
+/// `set-password` when the reader of its standard output (`is_output_closed`) or of its standard error is gone.
+fn command_without_a_reader(database_url: &str, is_output_closed: bool) -> TestResult<Output> {
+    // The reader goes away before the program starts, so each write to this stream fails.
+    let (reader, writer) = std::io::pipe()?;
+    drop(reader);
+    let mut program = Command::new(env!("CARGO_BIN_EXE_infra-server"));
+    program
+        .arg("set-password")
+        .env_clear()
+        .env("DATABASE_URL", database_url);
+    if is_output_closed {
+        program.stdout(writer);
+    } else {
+        program.stderr(writer);
+    }
+    Ok(program.output()?)
+}
+
+/// The new password counts before the command shows it, so a failed write must not look like a success or a crash.
+#[tokio::test]
+async fn container_the_command_says_when_it_cannot_show_the_password() -> TestResult {
+    let database = Database::create("no_reader").await?;
+    sqlx::migrate!().run(&database.pool).await?;
+
+    let output = command_without_a_reader(&database.url, true)?;
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(said.contains("run this again"), "{said}");
+    assert!(!said.contains("panicked"), "{said}");
+
+    let output = command_without_a_reader(&database.url, false)?;
+    assert_eq!(output.status.code(), Some(0), "nobody reads the notice");
+    // NOTE: no message shows the standard output, because CodeQL refuses a secret in the output of a test too.
+    let shown = String::from_utf8(output.stdout).map_err(|_| "the output is no text")?;
+    let has_password = shown.trim_end().len() == PASSWORD_LENGTH;
+    assert!(has_password, "the password is on the standard output");
+    database.remove().await
 }

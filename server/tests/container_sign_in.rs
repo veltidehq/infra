@@ -370,12 +370,12 @@ async fn container_a_request_that_infra_cannot_read_is_no_attempt() -> TestResul
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }
 
-/// Each row of the two tables with its version, which also changes when a write keeps the values.
-const ROWS: &str = "SELECT \
-    coalesce((SELECT string_agg(one.xmin::text || one::text, ';' ORDER BY one.id) \
-        FROM access.local_accounts AS one), '') || '#' || \
-    coalesce((SELECT string_agg(one.xmin::text || one::text, ';' ORDER BY one.id) \
-        FROM access.sessions AS one), '')";
+/// Each row of each table with its version, which also changes when a write keeps the values.
+/// NOTE: all tables of the database, so that a table of a later story needs no change here.
+const ROWS: &str = "SELECT coalesce(string_agg(query_to_xml(\
+        format('SELECT xmin, * FROM %I.%I', schemaname, tablename), true, false, '')::text, \
+        '' ORDER BY schemaname, tablename), '') \
+    FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')";
 
 #[tokio::test]
 async fn container_a_read_changes_nothing() -> TestResult {
@@ -388,6 +388,7 @@ async fn container_a_read_changes_nothing() -> TestResult {
     }
 
     let infra = Infra::start("reads").await?;
+    let without_account = infra.database.text(ROWS).await?;
     let mut browser = infra.browser();
     let read_all = async |browser: &mut Browser, state: &str| -> TestResult<u16> {
         let before = infra.database.text(ROWS).await?;
@@ -414,6 +415,8 @@ async fn container_a_read_changes_nothing() -> TestResult {
     let mut browser = signed_in_browser(&infra, &password).await?;
     let failed = infra.browser().sign_in(&wrong_password()).await?;
     assert_eq!(refusal(&failed), refused(401, "sign_in_refused"));
+    let sees_writes = infra.database.text(ROWS).await? != without_account;
+    assert!(sees_writes, "the rows are the same after a sign-in");
     assert_eq!(read_all(&mut browser, "with a session").await?, 200);
 
     infra.database.change(END_SESSIONS).await?;

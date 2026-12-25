@@ -425,6 +425,8 @@ fn container_compose_passes_the_address_of_infra_on() -> TestResult {
     let output = compose_command(&[COMPOSE_FILE], &["config", "--format", "json"])
         .env("INFRA_URL", address)
         .output()?;
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "no configuration: {errors}");
     let config: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     let settings = &config["services"]["server"]["environment"];
     assert_eq!(settings["INFRA_URL"], address);

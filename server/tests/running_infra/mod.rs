@@ -23,7 +23,7 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 const CONTAINER_PASSWORD: &str = "infra-test";
 /// The largest name and value of one cookie that each browser keeps.
 const COOKIE_LIMIT: usize = 4096;
-const PASSWORD_LENGTH: usize = 26;
+pub const PASSWORD_LENGTH: usize = 26;
 
 /// The PostgreSQL server of `INFRA_TEST_DATABASE_URL`, or a container that goes away with the test.
 enum DatabaseServer {
@@ -213,11 +213,11 @@ impl Infra {
         loop {
             let is_ready =
                 matches!(self.browser().get("/readyz").await, Ok(answer) if answer.status == 200);
-            // First, because after a port collision the program of another test answers.
             if let Some(status) = self.program.try_wait()? {
                 return Err(format!("the program stopped at the start: {status}").into());
             }
-            if is_ready {
+            // NOTE: the own log too, because after a port collision the program of another test answers.
+            if is_ready && std::fs::read_to_string(&self.log)?.contains("Infra listens") {
                 return Ok(());
             }
             if begin.elapsed() > START_LIMIT {

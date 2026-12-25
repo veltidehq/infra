@@ -85,10 +85,13 @@ test('a sign-in at /sign-in opens Home', async ({ page, server }) => {
 	server.session = undefined;
 	await page.goto('/sign-in');
 	await expect(passwordField(page)).toBeVisible();
+	const entries = await page.evaluate(() => history.length);
 	await passwordField(page).fill(PASSWORD);
 	await page.keyboard.press('Enter');
 	await expect(pageName(page, 'Home')).toBeVisible();
 	await expect(page).toHaveURL('/');
+	// Home takes the place of /sign-in, so that Back does not open /sign-in and come here again.
+	expect(await page.evaluate(() => history.length)).toBe(entries);
 	await expect(page.getByText(/sign in/i)).toHaveCount(0);
 	expect(server.signIns).toEqual([PASSWORD]);
 });
@@ -155,6 +158,8 @@ const UNREACHABLE = "Infra can't be reached.";
 const noState = [
 	{ name: 'no answer', answer: answers.networkError, sentence: UNREACHABLE },
 	{ name: 'a page of a proxy', answer: answers.proxyPage, sentence: UNREACHABLE },
+	// Only Infra can say that the session ended, so this is not a sign-out.
+	{ name: 'a 401 of a proxy', answer: answers.proxyRefusal, sentence: UNREACHABLE },
 	{ name: 'JSON of another program', answer: answers.otherProgram, sentence: UNREACHABLE },
 	// A 200 with JSON that the contract does not have for this operation.
 	{ name: 'JSON of another shape', answer: answers.ready, sentence: UNREACHABLE },
@@ -312,8 +317,7 @@ for (const { name, answer, sentence } of noState) {
 	});
 }
 
-const noSignOut = [...noState, { name: 'a 401 of a proxy', answer: answers.proxyRefusal }];
-for (const { name, answer } of noSignOut) {
+for (const { name, answer } of noState) {
 	test(`a sign-out that fails (${name}) says so, and the page stays`, async ({ page, server }) => {
 		server.signOutAnswer = answer;
 		await page.goto('/settings');
@@ -379,6 +383,7 @@ test('the page says "still" only after a second answer that no password is set',
 	await expect(page.getByRole('status')).toHaveText('');
 	await page.getByRole('button', { name: 'Check again' }).click();
 	await expect(page.getByRole('status')).toHaveText('There is still no password.');
+	await expectSeen(page.getByRole('status'));
 });
 
 test('a sign-out after the session ended is not a failure', async ({ page, server }) => {

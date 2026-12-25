@@ -194,3 +194,10 @@ fn a_wrong_declaration_fails_the_same_check() {
         );
     }
 }
+
+/// A wrong word in the list of the reader would show only at the first operation that uses it.
+#[test]
+fn the_reader_and_the_server_name_the_same_permissions() {
+    let of_the_server = crate::access::Role::Administrator.permissions();
+    assert_eq!(json!(of_the_server), json!(openapi::PERMISSIONS));
+}
