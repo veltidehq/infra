@@ -2,29 +2,70 @@ import { type Page, type Route, expect, test as base } from '@playwright/test';
 
 export { expect };
 
-const ORIGIN = 'http://infra.test';
+// NOTE: https, because the browser refuses a cookie with the prefix `__Host-` at an http address.
+const ORIGIN = 'https://infra.test';
+const SESSION_COOKIE = { name: '__Host-infra-session', value: 'the-value-of-the-session' };
+/** The only password with which the fake server signs somebody in. */
+export const PASSWORD = 'the-password-of-the-test';
 
 export type Answer = (route: Route) => Promise<void>;
 
+/** What `GET /api/v1/sessions/current` says about the local account. */
+type Session = { account: 'local'; roles: string[]; is_recent: boolean };
+const administrator: Session = { account: 'local', roles: ['administrator'], is_recent: true };
+
+const noStore = { 'cache-control': 'no-store' };
+
+const refusal = (status: number, code: string, message: string): Answer => {
+	return (route) => route.fulfill({ status, json: { error: { code, message, details: {} } } });
+};
+
 export const answers = {
 	ready: (route) => route.fulfill({ json: { status: 'ready' } }),
-	databaseDown: (route) =>
-		route.fulfill({
-			status: 503,
-			json: { error: { code: 'not_ready', message: 'The database does not answer.', details: {} } }
-		}),
+	databaseDown: refusal(503, 'not_ready', 'The database does not answer.'),
 	otherProgram: (route) => route.fulfill({ status: 503, json: { error: { code: 'busy' } } }),
 	badGateway: (route) =>
 		route.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Bad Gateway</h1>' }),
 	proxyPage: (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Sign in</h1>' }),
 	networkError: (route) => route.abort('connectionrefused'),
-	silence: () => Promise.resolve()
+	silence: () => Promise.resolve(),
+	signedOut: refusal(401, 'signed_out', 'Sign in to use Infra.'),
+	// The page must show its own sentence, so this one is not for a person.
+	signInRefused: refusal(401, 'sign_in_refused', 'message-of-the-server'),
+	wrongOrigin: refusal(403, 'wrong_origin', 'message-of-the-server'),
+	notFound: refusal(404, 'not_found', 'This address does not exist.')
 } satisfies Record<string, Answer>;
 
-/** The server of Infra as the page sees it: the built files, and an answer to /readyz that a test can change. */
+/** The refusal during a block, with the seconds that the real server puts in `Retry-After`. */
+export function tooManyAttempts(seconds: number): Answer {
+	const error = { code: 'too_many_attempts', message: 'message-of-the-server', details: {} };
+	const headers = { ...noStore, 'retry-after': String(seconds) };
+	return (route) => route.fulfill({ status: 429, json: { error }, headers });
+}
+
+/**
+ * The server of Infra as the page sees it: the built files, an answer to /readyz that a test can
+ * change, and the local account. Each test starts with the session of the administrator.
+ */
 export class Server {
 	answer: Answer = answers.ready;
 	asked = 0;
+	/** The session of the browser; without one, the server refuses as the real one does. */
+	session: Session | undefined = { ...administrator };
+	/** `no_password` until somebody ran `infra-server set-password`. */
+	localAccount: 'on' | 'no_password' = 'on';
+	/** How many times the page asked for the session, and for the state of sign-in. */
+	sessionAsked = 0;
+	methodsAsked = 0;
+	/** The password of each sign-in that the page sent, also without success. */
+	signIns: string[] = [];
+	/** How many times the page asked to end the session, also without success. */
+	signOuts = 0;
+	/** Each of these takes the place of the answer of one operation. */
+	sessionAnswer: Answer | undefined;
+	methodsAnswer: Answer | undefined;
+	signInAnswer: Answer | undefined;
+	signOutAnswer: Answer | undefined;
 
 	async handle(route: Route): Promise<void> {
 		const { origin, pathname } = new URL(route.request().url());
@@ -33,8 +74,60 @@ export class Server {
 			this.asked += 1;
 			return this.answer(route);
 		}
+		if (pathname === '/api' || pathname.startsWith('/api/')) return this.#api(route);
 		const isFile = pathname.startsWith('/_app/') || pathname === '/theme.js';
 		return route.fulfill({ path: `build${isFile ? pathname : '/index.html'}` });
+	}
+
+	/** The four operations, with the checks of the real server in the same order. */
+	async #api(route: Route): Promise<void> {
+		const request = route.request();
+		const operation = `${request.method()} ${new URL(request.url()).pathname}`;
+		if (request.method() !== 'GET') {
+			expect(request.headers().origin, 'the real server refuses another origin').toBe(ORIGIN);
+		}
+		const cookies = (await request.allHeaders()).cookie?.split('; ') ?? [];
+		// Without the cookie nobody is signed in, also when the test has a session.
+		const hasCookie = cookies.includes(`${SESSION_COOKIE.name}=${SESSION_COOKIE.value}`);
+		const session = hasCookie ? this.session : undefined;
+		switch (operation) {
+			case 'GET /api/v1/sign-in-methods': {
+				this.methodsAsked += 1;
+				const state = { local_account: this.localAccount };
+				const answer: Answer = (route) => route.fulfill({ json: state, headers: noStore });
+				return (this.methodsAnswer ?? answer)(route);
+			}
+			case 'POST /api/v1/sessions':
+				return this.#signIn(route);
+			case 'GET /api/v1/sessions/current':
+				this.sessionAsked += 1;
+				if (this.sessionAnswer) return this.sessionAnswer(route);
+				if (!session) return answers.signedOut(route);
+				return route.fulfill({ json: session, headers: noStore });
+			case 'DELETE /api/v1/sessions/current':
+				this.signOuts += 1;
+				if (this.signOutAnswer) return this.signOutAnswer(route);
+				if (!session) return answers.signedOut(route);
+				this.session = undefined;
+				return route.fulfill({ status: 204 });
+			default:
+				return answers.notFound(route);
+		}
+	}
+
+	#signIn(route: Route): Promise<void> {
+		const request = route.request();
+		expect(request.headers()['content-type']).toBe('application/json');
+		const body: unknown = request.postDataJSON();
+		expect(body, 'the real server refuses each other body').toEqual({
+			password: expect.any(String)
+		});
+		const { password } = body as { password: string };
+		this.signIns.push(password);
+		if (this.signInAnswer) return this.signInAnswer(route);
+		if (this.localAccount !== 'on' || password !== PASSWORD) return answers.signInRefused(route);
+		this.session = { ...administrator };
+		return route.fulfill({ status: 201, json: this.session, headers: noStore });
 	}
 }
 
@@ -42,12 +135,17 @@ export class Server {
 export const test = base.extend<{ server: Server }>({
 	baseURL: ORIGIN,
 	server: [
-		async ({ page }, use) => {
+		async ({ page, context }, use) => {
 			const server = new Server();
+			// The real server sets this cookie at the sign-in. Here it is always there, and `session` decides.
+			const attributes = { secure: true, httpOnly: true, sameSite: 'Strict' } as const;
+			await context.addCookies([{ ...SESSION_COOKIE, url: ORIGIN, ...attributes }]);
 			const problems = collectProblems(page);
 			await page.route('**/*', (route) => server.handle(route));
 			await use(server);
 			expect(problems).toEqual([]);
+			// A request that comes at the end of a test would fail another test, because the page closes.
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
 		},
 		{ auto: true }
 	]
@@ -57,8 +155,10 @@ function collectProblems(page: Page): string[] {
 	const problems: string[] = [];
 	page.on('pageerror', (error) => problems.push(String(error)));
 	page.on('console', (message) => {
-		// The browser itself reports each failed answer of /readyz, which some tests ask for.
-		const isExpected = message.location().url === `${ORIGIN}/readyz`;
+		// The browser itself reports each failed answer of these paths, which some tests ask for.
+		const { origin, pathname } = new URL(message.location().url || ORIGIN);
+		const isExpected =
+			origin === ORIGIN && (pathname === '/readyz' || pathname.startsWith('/api/v1/'));
 		if (['error', 'warning'].includes(message.type()) && !isExpected) problems.push(message.text());
 	});
 	return problems;

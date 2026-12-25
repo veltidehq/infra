@@ -164,3 +164,89 @@ fn stop_signal_ends_a_start_that_waits_for_the_database() -> TestResult {
     assert!(begin.elapsed() < Duration::from_secs(3), "{log}");
     Ok(())
 }
+
+/// The four ways in which `INFRA_URL` can protect nobody, each with a part that the log must not show.
+#[test]
+fn infra_url_is_https_or_this_machine_without_more() -> TestResult {
+    let web = web_folder("infra-url")?;
+    let database = "postgres://infra@127.0.0.1:1/infra?sslmode=disable";
+    let start = |url: &str| program(Some(database), &web).env("INFRA_URL", url).output();
+    for good in [
+        "https://infra.example",
+        "https://infra.example:8443",
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+        "http://[::1]:8080",
+    ] {
+        // The start goes on to the database, which is not there.
+        assert_stops(&start(good)?, "cannot connect to the database")?;
+    }
+    for bad in [
+        format!("http://{PASSWORD}.example"),
+        format!("http://127.0.0.1.{PASSWORD}.example"),
+        format!("https://infra.example/{PASSWORD}"),
+        format!("https://infra.example?x={PASSWORD}"),
+        format!("https://admin:{PASSWORD}@infra.example"),
+        format!("https://{PASSWORD}@infra.example"),
+        format!("ftp://{PASSWORD}.example"),
+        format!("{PASSWORD}.example"),
+        String::new(),
+    ] {
+        assert_stops(&start(&bad)?, "INFRA_URL")?;
+    }
+    Ok(())
+}
+
+/// A database that counts the connections to it and answers none.
+fn count_connections(database: TcpListener) -> std::io::Result<usize> {
+    database.set_nonblocking(true)?;
+    let mut connections = 0;
+    while database.accept().is_ok() {
+        connections += 1;
+    }
+    Ok(connections)
+}
+
+#[test]
+fn a_wrong_command_shows_the_usage_and_starts_no_server() -> TestResult {
+    let web = web_folder("wrong-command")?;
+    for arguments in [&["password"][..], &["set-password", "administrator"]] {
+        let silent = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("postgres://infra:{PASSWORD}@{}/infra", silent.local_addr()?);
+        let begin = Instant::now();
+        let output = program(Some(&url), &web).args(arguments).output()?;
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.code(), Some(1), "{arguments:?}: {said}");
+        let has_usage = said.contains("infra-server set-password");
+        assert!(has_usage, "{arguments:?}: {said}");
+        assert!(!said.contains(PASSWORD), "{said}");
+        // A Server that starts asks the database, and waits 5 s for it.
+        assert_eq!(count_connections(silent)?, 0, "{arguments:?}");
+        assert!(begin.elapsed() < Duration::from_secs(3), "{arguments:?}");
+    }
+    Ok(())
+}
+
+/// The command needs only the database setting, and says one sentence when the database is away.
+#[test]
+fn the_command_stops_without_a_password_when_the_database_is_away() -> TestResult {
+    let url = format!("postgres://infra:{PASSWORD}@127.0.0.1:1/infra?sslmode=disable");
+    let output = Command::new(env!("CARGO_BIN_EXE_infra-server"))
+        .arg("set-password")
+        .env_clear()
+        .env("DATABASE_URL", &url)
+        .output()?;
+    let shown = String::from_utf8_lossy(&output.stdout);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert_eq!(shown, "", "no password and no log on the standard output");
+    assert_eq!(said.trim_end().lines().count(), 1, "one sentence: {said}");
+    assert!(said.contains("database"), "{said}");
+    assert!(!said.contains("INFRA_"), "{said}");
+    assert!(!said.contains(PASSWORD), "{said}");
+    Ok(())
+}

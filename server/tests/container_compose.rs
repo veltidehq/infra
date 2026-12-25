@@ -126,6 +126,40 @@ fn assert_migrations_ran_first() -> TestResult {
     Ok(())
 }
 
+/// The sign-in page names this command, so it must work in the image as the page writes it.
+fn assert_command_of_the_page_sets_a_password() -> TestResult {
+    let state = || -> TestResult<serde_json::Value> {
+        let (status, body) = get("/api/v1/sign-in-methods")?;
+        assert_eq!(status, 200, "{body}");
+        Ok(serde_json::from_str(&body)?)
+    };
+    assert_eq!(state()?["local_account"], "no_password");
+
+    let texts = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/lib/text.ts");
+    let texts = std::fs::read_to_string(texts)?;
+    let in_compose = format!("docker compose -f {COMPOSE_FILE} exec server ");
+    let command = texts
+        .split(['\'', '"', '`'])
+        .find_map(|text| text.strip_prefix(&in_compose))
+        .ok_or("text.ts has no command for Compose")?;
+    assert!(command.ends_with(" set-password"), "{command}");
+    let mut arguments = vec!["exec", "-T", "server"];
+    arguments.extend(command.split(' '));
+    let files = [COMPOSE_FILE, "server/tests/compose.watch.yaml"];
+    let output = run_compose(&files, &arguments)?;
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{said}");
+    // NOTE: no message shows the standard output, because CodeQL refuses a secret in the output of a test too.
+    let shown = String::from_utf8_lossy(&output.stdout);
+    let has_only_the_password = shown.trim_end().len() == 26 && shown.lines().count() == 1;
+    assert!(has_only_the_password, "the standard output");
+    assert!(said.contains("administrator"), "{said}");
+    assert_eq!(state()?["local_account"], "on");
+    let is_logged = server_log()?.contains(shown.trim_end());
+    assert!(!is_logged, "the log has the password");
+    Ok(())
+}
+
 fn psql(query: &str) -> TestResult<String> {
     let psql = ["psql", "--username=infra", "--tuples-only", "--no-align"];
     let mut arguments = vec!["exec", "-T", "db"];
@@ -217,10 +251,14 @@ fn assert_settings_name_no_licence() -> TestResult {
         .as_object()
         .ok_or("the Server has no settings")?;
     assert!(
-        settings.keys().eq(["DATABASE_URL", "PGPASSWORD"]),
+        settings
+            .keys()
+            .eq(["DATABASE_URL", "INFRA_URL", "PGPASSWORD"]),
         "{settings:?}"
     );
     assert_eq!(settings["DATABASE_URL"], "postgres://infra@db:5432/infra");
+    // The address that the Compose file publishes, so that the sign-in works directly after the start.
+    assert_eq!(settings["INFRA_URL"], "http://127.0.0.1:8080");
     Ok(())
 }
 
@@ -349,6 +387,7 @@ fn container_compose_starts_infra() -> TestResult {
     assert_web_interface_opens()?;
     assert_migrations_ran_first()?;
     assert_settings_name_no_licence()?;
+    assert_command_of_the_page_sets_a_password()?;
     assert_second_server_is_refused()?;
     assert_server_waits_for_its_lost_session()?;
     assert_ready_follows_the_database()?;
