@@ -149,6 +149,13 @@ Seen on 2026-12-24 and 2026-12-25, unless the row says otherwise.
 complete `x-access`, or when the access list of the Server says something else. `access_check.rs` calls planted operations
 without each permission. Both are part of `check:rust`. `limited_to_machines: true` fails until a story adds the scope to the Server.
 
+**Story 1.4 built two checks for the History.** Each fails when a change has no entry, and names the type of the change:
+
+- `server/src/httpapi/tests/contract.rs`, part of `check:rust`: an operation in `api/openapi.yaml` that is not a `GET` has no `x-history`, or `OPERATIONS`
+  has another action. The code of the Server cannot declare a change without an action.
+- `server/tests/running_infra/guard.rs`, only in the CI job `containers`: the Server or the command changes a row, and the same transaction writes no entry.
+  It is part of each `container_` test with `Infra`, also for new tables. `container_the_guard_names_a_change_without_an_entry` proves it with planted changes.
+
 **D9** is complete: Infra uses Apache 2.0, as Fixes and Armoury (Daniel, 2026-12-25).
 
 **D5** is complete. Story 1.2 built the accessibility check: `web/src/accessibility.browser.ts` runs axe with the WCAG 2.2 A and AA rules on each page, in both

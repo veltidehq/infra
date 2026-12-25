@@ -43,6 +43,11 @@ test('without a password, the page names the command', async ({ page, server }) 
 	const command = page.getByText('infra-server set-password', { exact: true });
 	await expectSeen(paragraph.and(command));
 	await expectSeen(paragraph.and(page.getByText(COMPOSE_COMMAND)));
+	// Each label is directly above its own command.
+	const labels = page.getByRole('heading', { level: 2 });
+	await expect(labels).toHaveText([/With Compose/, /Without a container/]);
+	await expect(labels.first().locator('+ p')).toHaveText(COMPOSE_COMMAND);
+	await expect(labels.last().locator('+ p')).toHaveText('infra-server set-password');
 	await expect(passwordField(page)).toHaveCount(0);
 	await expect(signInButton(page)).toHaveCount(0);
 	await expect(shell(page)).toHaveCount(0);
@@ -97,17 +102,24 @@ test('a sign-in at /sign-in opens Home', async ({ page, server }) => {
 	expect(server.signIns).toEqual([PASSWORD]);
 });
 
-test('the user menu shows the local account and its Role', async ({ page, server }) => {
-	await page.goto('/');
-	await expect(userMenu(page)).toBeVisible();
-	await userMenu(page).click();
-	const menu = page.getByRole('menu');
-	await expectSeen(menu.getByText('Local account'));
-	await expectSeen(menu.getByText('Administrator'));
-	await expect(menu.getByRole('menuitem', { name: 'Sign out' })).toBeVisible();
-	expect(server.sessionAsked).toBe(1);
-	await expect(passwordField(page)).toHaveCount(0);
-});
+// From 1280px the sidebar has words, and below it only icons.
+for (const width of [1280, 1279]) {
+	test(`the user menu shows the local account and its Role at ${width}px`, async ({
+		page,
+		server
+	}) => {
+		await page.setViewportSize({ width, height: 900 });
+		await page.goto('/');
+		await expect(userMenu(page)).toBeVisible();
+		await userMenu(page).click();
+		const menu = page.getByRole('menu');
+		await expectSeen(menu.getByText('Local account'));
+		await expectSeen(menu.getByText('Administrator'));
+		await expect(menu.getByRole('menuitem', { name: 'Sign out' })).toBeVisible();
+		expect(server.sessionAsked).toBe(1);
+		await expect(passwordField(page)).toHaveCount(0);
+	});
+}
 
 test('a refused sign-in does not say why', async ({ page, server }) => {
 	server.session = undefined;
@@ -306,6 +318,7 @@ for (const { name, answer, sentence } of noState) {
 		await page.goto('/settings');
 		// Only the sentence: the page shows no data, so the band has no time of the data.
 		await expect(page.getByRole('alert')).toHaveText(sentence);
+		await expectSeen(page.getByRole('alert'));
 		await expect(shell(page)).toBeVisible();
 		await expect(userMenu(page)).toHaveCount(0);
 		await expect(passwordField(page)).toHaveCount(0);
@@ -367,6 +380,35 @@ test('the focus goes to the name of the page that takes the place of another one
 	await passwordField(page).fill(PASSWORD);
 	await page.keyboard.press('Enter');
 	await expect(pageName(page, 'Settings')).toBeFocused();
+});
+
+test('a sign-in in a narrow window moves the focus to the title that the window shows', async ({
+	page,
+	server
+}) => {
+	server.session = undefined;
+	await page.setViewportSize({ width: 1023, height: 900 });
+	await page.goto('/settings/personal');
+	await passwordField(page).fill(PASSWORD);
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('heading', { level: 2, name: 'Personal' })).toBeFocused();
+});
+
+test('Try again without a session moves the focus to the name of the sign-in page', async ({
+	page,
+	server
+}) => {
+	server.session = undefined;
+	server.methodsAnswer = answers.networkError;
+	await page.goto('/');
+	const tryAgain = page.getByRole('button', { name: 'Try again' });
+	await tryAgain.focus();
+	await page.keyboard.press('Enter');
+	await expect.poll(() => server.methodsAsked).toBe(2);
+	await expect(tryAgain).toBeFocused();
+	server.methodsAnswer = undefined;
+	await page.keyboard.press('Enter');
+	await expect(pageName(page, 'Sign in')).toBeFocused();
 });
 
 test('the page says "still" only after a second answer that no password is set', async ({

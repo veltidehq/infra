@@ -83,6 +83,7 @@ async fn each_error_has_its_status_and_code() {
         (Error::InvalidRequest, 400, "invalid_request"),
         (Error::SignedOut, 401, "signed_out"),
         (Error::SignInRefused, 401, "sign_in_refused"),
+        (Error::NoPassword, 401, "sign_in_refused"),
         (
             Error::TooManyAttempts { seconds: 1 },
             429,
@@ -92,6 +93,7 @@ async fn each_error_has_its_status_and_code() {
         (Error::Database("a cause".to_owned()), 503, "not_ready"),
         (Error::Random, 503, "not_ready"),
         (Error::Hashing, 503, "not_ready"),
+        (Error::History(history::Error::NotWritten), 503, "not_ready"),
     ] {
         let name = error.to_string();
         let answer = error.into_response();

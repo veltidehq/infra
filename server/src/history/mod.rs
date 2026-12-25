@@ -1,0 +1,184 @@
+//! Who changed what: one entry for each change, in its transaction, and one for each refused request.
+
+mod entries;
+mod refusals;
+
+use std::fmt;
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::json;
+use sqlx::{PgPool, Postgres, Transaction};
+use tokio::time::timeout;
+use uuid::Uuid;
+
+#[cfg(test)]
+pub use entries::answer_examples;
+pub use refusals::{Limit, Reason, Refusal, UNKNOWN, record_refusal};
+
+// The web interface waits 5 s for an answer, and the check of the session or of a password can need 2 s before this.
+const ANSWER_LIMIT: Duration = Duration::from_secs(2);
+const UNDEFINED_TABLE: &str = "42P01";
+
+/// What somebody did. The contract has the same words in `HistoryAction`, and the table permits only these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    SignIn,
+    SignOut,
+    PasswordSet,
+}
+
+impl Action {
+    #[cfg(test)]
+    pub const ALL: [Self; 3] = [Self::SignIn, Self::SignOut, Self::PasswordSet];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::SignIn => "sign_in",
+            Self::SignOut => "sign_out",
+            Self::PasswordSet => "password_set",
+        }
+    }
+}
+
+/// Who did it. Never a text of the request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Person {
+    LocalAccount,
+    /// A command of `infra-server` on the host.
+    HostCommand,
+    NotSignedIn,
+}
+
+impl Person {
+    #[cfg(test)]
+    pub const ALL: [Self; 3] = [Self::LocalAccount, Self::HostCommand, Self::NotSignedIn];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::LocalAccount => "local_account",
+            Self::HostCommand => "host_command",
+            Self::NotSignedIn => "not_signed_in",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Outcome {
+    Done,
+    Refused {
+        code: &'static str,
+        /// More refusals with this code can follow without an entry.
+        is_limit_reached: bool,
+    },
+}
+
+#[derive(Debug)]
+pub enum Error {
+    InvalidRequest,
+    NoTables,
+    /// PostgreSQL gave no error and wrote no entry.
+    NotWritten,
+    /// The cause for the log, without data of a person.
+    Database(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidRequest => formatter.write_str("the request is not readable"),
+            Self::NoTables => {
+                formatter.write_str("the database has no History yet, start the Server first")
+            }
+            Self::NotWritten => formatter.write_str("the database did not write the History entry"),
+            Self::Database(cause) => {
+                write!(formatter, "the database failed for the History: {cause}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Keeps the SQLSTATE and not the text of an error, because that text can have data of a person.
+impl From<sqlx::Error> for Error {
+    fn from(error: sqlx::Error) -> Self {
+        let sqlx::Error::Database(error) = error else {
+            return Self::Database("the connection failed".to_owned());
+        };
+        match error.code().unwrap_or_default() {
+            state if state == UNDEFINED_TABLE => Self::NoTables,
+            state => Self::Database(format!("SQLSTATE {state}")),
+        }
+    }
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let (status, code, message) = match &self {
+            Self::InvalidRequest => (
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Infra cannot read this request.",
+            ),
+            error @ (Self::NoTables | Self::NotWritten | Self::Database(_)) => {
+                tracing::warn!(cause = %error, "a request to the API failed");
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "not_ready",
+                    "The database does not answer.",
+                )
+            }
+        };
+        let body = json!({"error": {"code": code, "message": message, "details": {}}});
+        (status, Json(body)).into_response()
+    }
+}
+
+async fn in_time<T>(answer: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    timeout(ANSWER_LIMIT, answer)
+        .await
+        .unwrap_or_else(|_| Err(Error::Database("no answer in time".to_owned())))
+}
+
+/// The only function that writes an entry. It gets the open transaction of the change, never the pool.
+/// NOTE: call it after the change, so that the entry has the time after each wait, and save nothing when it fails.
+pub async fn record(
+    transaction: &mut Transaction<'_, Postgres>,
+    action: Action,
+    person: Person,
+    outcome: Outcome,
+) -> Result<(), Error> {
+    let (result, refusal, is_limit_reached) = match outcome {
+        Outcome::Done => ("done", None, false),
+        Outcome::Refused {
+            code,
+            is_limit_reached,
+        } => ("refused", Some(code), is_limit_reached),
+    };
+    let written = sqlx::query(
+        "INSERT INTO history.entries (id, action, person, result, refusal, is_limit_reached)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(action.name())
+    .bind(person.name())
+    .bind(result)
+    .bind(refusal)
+    .bind(is_limit_reached)
+    .execute(&mut **transaction)
+    .await?;
+    if written.rows_affected() == 1 {
+        Ok(())
+    } else {
+        Err(Error::NotWritten)
+    }
+}
+
+/// The operations of this module below `/api/v1`. `httpapi` closes each one that its list does not open.
+pub fn api_routes() -> Router<PgPool> {
+    Router::new().route("/history-entries", get(entries::list))
+}

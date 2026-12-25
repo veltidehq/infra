@@ -1,0 +1,206 @@
+//! What Infra gives to the History for a refused request, with planted operations and sessions and without a database.
+
+use std::sync::{Arc, Mutex};
+
+use axum::routing::post;
+use tokio::sync::Notify;
+
+use super::super::operations::{self, Access};
+use super::*;
+use crate::access::{Permission, Role};
+use crate::history::{Action, UNKNOWN};
+
+const PATH: &str = "/api/v1/planted";
+/// The action of the planted change. No other operation has it, so it surely comes from the row.
+const ACTION: Action = Action::PasswordSet;
+const SIGNED_IN: Access = needs(None, false);
+
+const fn needs(permission: Option<Permission>, needs_recent_sign_in: bool) -> Access {
+    Access::SignedIn {
+        permission,
+        needs_recent_sign_in,
+    }
+}
+
+type Kept = Arc<Mutex<Vec<Refusal>>>;
+
+/// The real API with a planted read and a planted change at `PATH`, whose handler gives `planted`.
+fn planted_api<H, T>(
+    access: Access,
+    session: Option<(Vec<Role>, bool)>,
+    planted: H,
+) -> (Router, Kept)
+where
+    H: axum::handler::Handler<T, PgPool>,
+    T: 'static,
+{
+    let kept = Kept::default();
+    let writer = kept.clone();
+    // The entry comes one turn later, so an answer that does not wait for it comes first and fails the test.
+    let record = move |refusal| {
+        let writer = writer.clone();
+        async move {
+            tokio::task::yield_now().await;
+            writer.lock().unwrap().push(refusal);
+        }
+    };
+    let find_session = move |_| {
+        let session = session.clone();
+        let session = session.map(|(roles, is_recent)| Session::planted(roles, is_recent));
+        async move { session.ok_or(access::Error::SignedOut) }
+    };
+    let rows = vec![
+        operations::read(PATH, access),
+        operations::change(Method::POST, PATH, access, ACTION),
+    ];
+    let v1 = Router::new().route("/planted", post(planted.clone()).get(planted));
+    let pool = PgPool::connect_lazy("postgres://infra@127.0.0.1:1/infra").unwrap();
+    let origin = HeaderValue::from_static(INFRA);
+    let api = api(
+        v1,
+        Vec::leak(rows),
+        find_session,
+        record,
+        pool,
+        origin,
+        TaskTracker::new(),
+    );
+    (api, kept)
+}
+
+fn administrator(is_recent: bool) -> Option<(Vec<Role>, bool)> {
+    Some((vec![Role::Administrator], is_recent))
+}
+
+fn of(person: Person, code: &'static str, is_limited: bool) -> Vec<Refusal> {
+    let action = ACTION;
+    vec![Refusal {
+        action,
+        person,
+        code,
+        is_limited,
+    }]
+}
+
+#[tokio::test]
+async fn a_refused_change_names_its_action_and_its_person() {
+    let person = Person::LocalAccount;
+    let nobody = Person::NotSignedIn;
+    let update = Some(Permission::Update);
+    for (access, session, origin, status, expected) in [
+        (
+            needs(update, false),
+            Some((vec![], true)),
+            INFRA,
+            403,
+            of(person, "forbidden", false),
+        ),
+        (
+            needs(update, true),
+            administrator(false),
+            INFRA,
+            403,
+            of(person, "sign_in_too_old", false),
+        ),
+        (SIGNED_IN, None, INFRA, 401, of(nobody, "signed_out", true)),
+        // The origin comes before the session, so nobody knows the person.
+        (
+            SIGNED_IN,
+            administrator(true),
+            "https://evil.example",
+            403,
+            of(nobody, "wrong_origin", true),
+        ),
+        (SIGNED_IN, administrator(true), INFRA, 200, vec![]),
+    ] {
+        let (api, kept) = planted_api(access, session, async || "data");
+        let request = |method| api_request(method, PATH, &[origin], None);
+        // A read writes nothing, also when it is refused.
+        for method in [Method::GET, Method::HEAD] {
+            api.clone().oneshot(request(method)).await.unwrap();
+            assert_eq!(*kept.lock().unwrap(), []);
+        }
+        let answer = api.oneshot(request(Method::POST)).await.unwrap();
+        assert_eq!(answer.status().as_u16(), status, "{expected:?}");
+        assert_eq!(*kept.lock().unwrap(), expected);
+    }
+}
+
+/// An operation of a later story can refuse in its own way. The status decides, and not a list of errors.
+#[tokio::test]
+async fn a_refusal_without_a_code_gets_an_entry_and_a_warning() {
+    for status in [401, 403, 429, 400, 404, 405, 503, 200] {
+        let status = StatusCode::from_u16(status).unwrap();
+        let is_refusal = [401, 403, 429].contains(&status.as_u16());
+        for (access, session, person, is_limited) in [
+            (SIGNED_IN, administrator(true), Person::LocalAccount, false),
+            (Access::Public, None, Person::NotSignedIn, true),
+        ] {
+            let (api, kept) = planted_api(access, session, async move || status);
+            let request = api_request(Method::POST, PATH, &[INFRA], None);
+            let log = log::Log::default();
+            let answer = {
+                let _guard = log.follow();
+                api.oneshot(request).await.unwrap()
+            };
+            assert_eq!(answer.status(), status);
+            let expected = if is_refusal {
+                of(person, UNKNOWN, is_limited)
+            } else {
+                vec![]
+            };
+            assert_eq!(*kept.lock().unwrap(), expected, "{status}");
+            let has_warning = log.text().contains("a refusal has no code for the History");
+            assert_eq!(has_warning, is_refusal, "{status}");
+        }
+    }
+}
+
+/// The count already limits a wrong password, so the limit of the History must not hide one.
+#[tokio::test]
+async fn only_a_counted_attempt_needs_no_place_in_the_limit() {
+    use access::Error::{NoPassword, SignInRefused, TooManyAttempts};
+    let nobody = Person::NotSignedIn;
+    let refuse = async |error: fn() -> access::Error| {
+        let (api, kept) = planted_api(Access::Public, None, async move || error());
+        let request = api_request(Method::POST, PATH, &[INFRA], None);
+        api.oneshot(request).await.unwrap();
+        kept.lock().unwrap().clone()
+    };
+    assert_eq!(
+        refuse(|| SignInRefused).await,
+        of(nobody, "sign_in_refused", false)
+    );
+    assert_eq!(
+        refuse(|| NoPassword).await,
+        of(nobody, "sign_in_refused", true)
+    );
+    let blocked = refuse(|| TooManyAttempts { seconds: 1 }).await;
+    assert_eq!(blocked, of(nobody, "too_many_attempts", true));
+}
+
+#[tokio::test]
+async fn a_change_ends_and_is_recorded_when_the_browser_leaves() {
+    let (begins, goes_on) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let (in_handler, wait) = (begins.clone(), goes_on.clone());
+    let slow = async move || {
+        in_handler.notify_one();
+        wait.notified().await;
+        access::Error::SignInRefused
+    };
+    let (api, kept) = planted_api(Access::Public, None, slow);
+    let request = api_request(Method::POST, PATH, &[INFRA], None);
+    tokio::select! {
+        _ = api.oneshot(request) => panic!("the operation did not wait"),
+        () = begins.notified() => {}
+    }
+    // The server dropped the request here, as it does when the connection closes.
+    assert_eq!(*kept.lock().unwrap(), []);
+    goes_on.notify_one();
+    // Each turn lets the other tasks of this thread go on. The rest of the operation waits for nothing.
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    let expected = of(Person::NotSignedIn, "sign_in_refused", false);
+    assert_eq!(*kept.lock().unwrap(), expected);
+}

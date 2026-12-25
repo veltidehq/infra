@@ -7,6 +7,7 @@ import {
 	answers,
 	countLimeButtons,
 	expect,
+	historyEntry,
 	test,
 	tooManyAttempts
 } from './built-interface';
@@ -105,6 +106,7 @@ for (const theme of ['light', 'dark']) {
 					await expect(page.locator('main')).toBeAttached();
 					await expect(page.getByRole('alert')).toHaveCount(answer === answers.ready ? 0 : 1);
 					await expect(page.locator('html')).toHaveClass(theme === 'dark' ? 'dark' : '');
+					await expect(page.locator('[aria-busy=true]')).toHaveCount(0);
 					await expectNoFailure(page, path);
 				}
 			}
@@ -136,6 +138,8 @@ for (const theme of ['light', 'dark']) {
 			for (const [path, order] of Object.entries(orders)) {
 				await page.goto(path);
 				await expect(page.getByRole('alert')).toBeVisible();
+				// The entries of the History have the last stop, and they come after the band.
+				await expect(page.locator('[aria-busy=true]')).toHaveCount(0);
 				expect(await tabThrough(page), path).toEqual(order);
 			}
 		});
@@ -177,6 +181,36 @@ for (const theme of ['light', 'dark']) {
 			await expect(page.getByRole('alert')).toBeVisible();
 			await expect(userMenu(page)).toBeFocused();
 			await expectNoFailure(page, 'a failed sign-out');
+		});
+	}
+
+	for (const { name, ...size } of windows) {
+		test(`WCAG 2.2 AA: the states of the History, ${theme}, ${name}`, async ({ page, server }) => {
+			await page.setViewportSize(size);
+			await useTheme(page, theme);
+			const list = page.locator('section#list');
+			const refused = historyEntry(
+				'2026-03-10T09:12:00.000000Z',
+				'sign_in',
+				'not_signed_in',
+				'sign_in_refused',
+				true
+			);
+			server.history = [refused];
+			await page.goto('/history');
+			await expect(list.getByRole('listitem')).toHaveCount(1);
+			await expectNoFailure(page, 'a refusal');
+			server.history = [];
+			await page.goto('/history');
+			await expect(list.getByText('There are no entries yet.')).toBeVisible();
+			await expectNoFailure(page, 'no entry');
+			await page.goto('/history?cursor=unknown');
+			await expect(page.getByRole('alert')).toBeVisible();
+			await expectNoFailure(page, 'an address that Infra refuses');
+			server.historyAnswer = answers.databaseDown;
+			await page.goto('/history');
+			await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+			await expectNoFailure(page, 'no useful answer');
 		});
 	}
 

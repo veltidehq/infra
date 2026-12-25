@@ -1,6 +1,8 @@
 //! The HTTP routes: health, readiness, the API and the web interface.
 
+mod connections;
 mod operations;
+mod refused;
 
 use std::path::Path;
 use std::time::Duration;
@@ -19,11 +21,15 @@ use serde_json::{Value, json};
 use sqlx::{ConnectOptions, PgPool};
 use tokio::sync::watch;
 use tokio::time::timeout;
+use tokio_util::task::TaskTracker;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::set_header::{SetResponseHeader, SetResponseHeaderLayer};
 
 use crate::access::{self, Session};
+use crate::history::{self, Person, Reason, Refusal};
+pub use connections::Connections;
 use operations::{OPERATIONS, Operation, close};
+use refused::record_refusals;
 
 // Together well below 3 s, the longest time that a readiness request may take.
 const READY_LIMIT: Duration = Duration::from_secs(1);
@@ -47,8 +53,8 @@ enum Error {
     MethodNotAllowed,
     /// No session, or no answer about it.
     Session(access::Error),
-    Forbidden,
-    SignInTooOld,
+    Forbidden(Person),
+    SignInTooOld(Person),
 }
 
 impl From<access::Error> for Error {
@@ -59,6 +65,10 @@ impl From<access::Error> for Error {
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
+        let person = match &self {
+            Self::Forbidden(person) | Self::SignInTooOld(person) => Some(*person),
+            _ => None,
+        };
         let (status, code, message) = match self {
             Self::NoDatabase => (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -86,19 +96,27 @@ impl IntoResponse for Error {
                 "This address does not permit this method.",
             ),
             Self::Session(error) => return error.into_response(),
-            Self::Forbidden => (
+            Self::Forbidden(_) => (
                 StatusCode::FORBIDDEN,
                 "forbidden",
                 "Your Roles do not permit this.",
             ),
-            Self::SignInTooOld => (
+            Self::SignInTooOld(_) => (
                 StatusCode::FORBIDDEN,
                 "sign_in_too_old",
                 "This needs a sign-in from the last 15 minutes.",
             ),
         };
         let body = json!({"error": {"code": code, "message": message, "details": {}}});
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        response.extensions_mut().insert(Reason {
+            code,
+            is_counted_attempt: false,
+        });
+        if let Some(person) = person {
+            response.extensions_mut().insert(person);
+        }
+        response
     }
 }
 
@@ -109,11 +127,13 @@ struct Database {
 }
 
 /// `origin` is the `Origin` that a browser sends for a request from a page of Infra.
+/// `changes` gets each change that still runs, also when its browser left. Wait for them before the program ends.
 pub fn router(
     pool: PgPool,
     has_lock: watch::Receiver<bool>,
     origin: HeaderValue,
     web: &Path,
+    changes: TaskTracker,
 ) -> Router {
     let files = |folder| ServeDir::new(web.join(folder)).append_index_html_on_directories(false);
     let immutable = files("_app/immutable");
@@ -125,12 +145,17 @@ pub fn router(
 
     let session_pool = pool.clone();
     let find_session = move |headers| access::find_session(session_pool.clone(), headers);
+    let (history_pool, limit) = (pool.clone(), history::Limit::default());
+    let record_refusal =
+        move |refusal| history::record_refusal(history_pool.clone(), limit.clone(), refusal);
     let api = api(
-        access::api_routes(),
+        access::api_routes().merge(history::api_routes()),
         &OPERATIONS,
         find_session,
+        record_refusal,
         pool.clone(),
         origin,
+        changes,
     );
     let router = Router::new()
         .route("/healthz", get(healthz))
@@ -160,16 +185,20 @@ fn cache_of_asset<B>(answer: &http::Response<B>) -> Option<HeaderValue> {
 }
 
 /// All of `/api`, closed to other sites. Each route of `v1` is closed here, so that no caller can forget it.
-fn api<F, S>(
+fn api<F, S, W, E>(
     v1: Router<PgPool>,
     operations: &'static [Operation],
     find_session: F,
+    record_refusal: W,
     pool: PgPool,
     origin: HeaderValue,
+    changes: TaskTracker,
 ) -> Router
 where
     F: Fn(HeaderMap) -> S + Clone + Send + Sync + 'static,
     S: Future<Output = Result<Session, access::Error>> + Send,
+    W: Fn(Refusal) -> E + Clone + Send + Sync + 'static,
+    E: Future<Output = ()> + Send,
 {
     // NOTE: the 405 comes after `close`, so that it goes around the check for a session.
     let v1 = close(v1, operations, find_session)
@@ -179,7 +208,9 @@ where
         .nest("/v1", v1)
         .fallback(async || Error::NotFound)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .layer(middleware::from_fn_with_state(origin, require_own_origin))
+        .layer(middleware::from_fn_with_state(origin, require_own_origin));
+    // Outside each check, so that it sees each refusal.
+    let api = record_refusals(api, operations, record_refusal, changes)
         .layer(SetResponseHeaderLayer::overriding(CACHE_CONTROL, no_store))
         .with_state(pool);
     Router::new()

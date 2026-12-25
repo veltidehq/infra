@@ -6,6 +6,7 @@ use uuid::Uuid;
 use super::password::{self, Hash};
 use super::sessions::{self, Session};
 use super::{Error, in_time};
+use crate::history::{self, Action, Outcome, Person};
 
 /// Counts the attempt before the check of its password, so that parallel requests cannot go around the limit.
 /// NOTE: after failure 10 and its block, the same statement starts the count again.
@@ -64,7 +65,7 @@ async fn count_attempt(pool: &PgPool) -> sqlx::Result<Result<Attempt, Error>> {
         .await?;
     Ok(Err(match seconds_left {
         Some(seconds) => Error::TooManyAttempts { seconds },
-        None => Error::SignInRefused,
+        None => Error::NoPassword,
     }))
 }
 
@@ -75,7 +76,7 @@ async fn start_session(
     checked: &Hash,
     secret: &str,
     session_before: Option<&str>,
-) -> sqlx::Result<Option<Session>> {
+) -> Result<Option<Session>, Error> {
     let mut transaction = pool.begin().await?;
     // NOTE: first, because `save` changes this row before it ends the sessions. So one of the two waits.
     let unblocked = sqlx::query(
@@ -90,6 +91,8 @@ async fn start_session(
         return Ok(None);
     }
     let session = sessions::replace(&mut transaction, account, secret, session_before).await?;
+    let person = session.person();
+    history::record(&mut transaction, Action::SignIn, person, Outcome::Done).await?;
     transaction.commit().await?;
     Ok(Some(session))
 }
@@ -102,7 +105,7 @@ pub async fn set_password(connection: &mut PgConnection) -> Result<String, Error
     Ok(password)
 }
 
-async fn save(connection: &mut PgConnection, hash: &Hash) -> sqlx::Result<()> {
+async fn save(connection: &mut PgConnection, hash: &Hash) -> Result<(), Error> {
     let mut transaction = connection.begin().await?;
     let account: Uuid = sqlx::query_scalar(
         "INSERT INTO access.local_accounts (id, password_salt, password_hash) VALUES ($1, $2, $3)
@@ -120,5 +123,7 @@ async fn save(connection: &mut PgConnection, hash: &Hash) -> sqlx::Result<()> {
         .bind(account)
         .execute(&mut *transaction)
         .await?;
-    transaction.commit().await
+    let person = Person::HostCommand;
+    history::record(&mut transaction, Action::PasswordSet, person, Outcome::Done).await?;
+    Ok(transaction.commit().await?)
 }

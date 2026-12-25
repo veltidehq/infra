@@ -14,11 +14,23 @@
 		/** Only on the address of a detail: a narrow window then shows the detail in place of the list. */
 		back?: { path: Path; label: string };
 		list?: Snippet;
+		/** The rows open nothing, so a narrow window shows the list and then the detail. */
+		hasClosedRows?: boolean;
+		listWidth?: 'lg:w-list' | 'lg:w-list-history';
 		children: Snippet;
 	}
-	let { title, summary, detailTitle, back, list, children }: Props = $props();
+	let {
+		title,
+		summary,
+		detailTitle,
+		back,
+		list,
+		hasClosedRows = false,
+		listWidth = 'lg:w-list',
+		children
+	}: Props = $props();
 	// Without rows, no link leads to the detail, so a narrow window shows it below the summary.
-	const isStacked = $derived(!back && !list);
+	const isStacked = $derived(!back && (!list || hasClosedRows));
 </script>
 
 <svelte:head>
@@ -32,7 +44,8 @@
 		aria-labelledby={PAGE_TITLE}
 		data-wide-only={back ? '' : undefined}
 		class={[
-			'min-w-0 border-rule bg-paper -outline-offset-2 lg:w-list lg:shrink-0 lg:border-r',
+			'min-w-0 border-rule bg-paper -outline-offset-2 lg:shrink-0 lg:border-r',
+			listWidth,
 			!isStacked && 'max-lg:flex-1'
 		]}
 	>

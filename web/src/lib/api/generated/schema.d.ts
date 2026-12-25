@@ -62,6 +62,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/history-entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The History, the newest entry first
+         * @description At most 25 entries. Entries with the same time are in the order of their IDs, the larger one first. An entry that comes later moves nothing between two pages.
+         */
+        get: operations["listHistoryEntries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -83,6 +103,37 @@ export interface components {
             /** @description Whether the password entry was in the last 15 minutes, by the clock of the database. */
             is_recent: boolean;
         };
+        /**
+         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, so no operation has it.
+         * @enum {string}
+         */
+        HistoryAction: "sign_in" | "sign_out" | "password_set";
+        HistoryEntry: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description The time in UTC with microseconds, by the clock of the database.
+             */
+            occurred_at: string;
+            action: components["schemas"]["HistoryAction"];
+            /**
+             * @description `host_command` is a command on the host of the Server.
+             * @enum {string}
+             */
+            person: "local_account" | "host_command" | "not_signed_in";
+            /** @enum {string} */
+            result: "done" | "refused";
+            /** @description The error code of the refusal, or `unknown` when it had none. `null` when the change was done. */
+            refusal: string | null;
+            /** @description Whether more refusals with this code can follow without an entry, until 10 minutes after the first one. */
+            is_limit_reached: boolean;
+        };
+        HistoryPage: {
+            history_entries: components["schemas"]["HistoryEntry"][];
+            /** @description The `cursor` of the next page. `null` on the last page. */
+            next_cursor: string | null;
+        };
         Error: {
             error: {
                 /** @description Also `not_found` and `method_not_allowed`, for an address or a method that does not exist, and `forbidden` and `sign_in_too_old`, for an operation that needs a permission or a recent sign-in. */
@@ -95,7 +146,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description `invalid_request`: Infra cannot read the body. */
+        /** @description `invalid_request`: Infra cannot read the body or a parameter, or the cursor is the ID of no entry. */
         InvalidRequest: {
             headers: {
                 [name: string]: unknown;
@@ -106,6 +157,15 @@ export interface components {
         };
         /** @description `signed_out`: there is no session, or it ended. */
         SignedOut: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `forbidden`: the Roles of the person do not permit this. */
+        Forbidden: {
             headers: {
                 [name: string]: unknown;
             };
@@ -258,6 +318,34 @@ export interface operations {
             };
             401: components["responses"]["SignedOut"];
             403: components["responses"]["WrongOrigin"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listHistoryEntries: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. Without it, the page has the newest entries. Another parameter is refused. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of entries. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryPage"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["Unavailable"];
         };
     };

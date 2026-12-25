@@ -15,6 +15,7 @@ serde.workspace = true
 serde_json.workspace = true
 sqlx = { version = "=0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-aws-lc-rs", "uuid"] }
 tokio.workspace = true
+tokio-util = { version = "=0.7.20", features = ["rt"] }
 tower-http = { version = "=0.7.1", features = ["fs", "set-header"] }
 tracing = "=0.1.45"
 tracing-subscriber = { version = "=0.3.24", features = ["env-filter", "json"] }

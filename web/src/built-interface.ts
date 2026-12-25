@@ -1,6 +1,7 @@
 // Opens the built interface with a pretend server, for the browser tests.
 import { type Locator, type Page, type Route, expect, test as base } from '@playwright/test';
 import type { components } from '#lib/api/generated/schema.js';
+import { done, refusals } from './server-answers';
 
 export { expect };
 
@@ -22,17 +23,8 @@ export const administrator: Session = {
 	is_recent: true
 };
 
-// TODO: Build takes this type from the contract (`Schemas`), as the other ones, when the contract has it.
 /** One entry of `GET /api/v1/history-entries`. */
-export type HistoryEntry = {
-	id: string;
-	occurred_at: string;
-	action: 'sign_in' | 'sign_out' | 'password_set';
-	person: 'local_account' | 'host_command' | 'not_signed_in';
-	result: 'done' | 'refused';
-	refusal: string | null;
-	is_limit_reached: boolean;
-};
+export type HistoryEntry = Schemas['HistoryEntry'];
 const PAGE_SIZE = 25;
 
 /** An entry at `time`, which is in UTC with microseconds, as the real server gives it. With a `refusal`, the request was refused. */
@@ -59,14 +51,19 @@ export function historyEntries(count: number): HistoryEntry[] {
 
 const noStore = { 'cache-control': 'no-store' };
 
-const refusal = (status: number, code: string, message: string): Answer => {
+/** The page must show its own sentence, so the message is not for a person. */
+const refusal = (
+	{ status, code }: { status: number; code: string },
+	headers: Record<string, string> = {}
+): Answer => {
+	const message = 'message-of-the-server';
 	const json = { error: { code, message, details: {} } } satisfies Schemas['Error'];
-	return (route) => route.fulfill({ status, json });
+	return (route) => route.fulfill({ status, json, headers });
 };
 
 export const answers = {
 	ready: (route) => route.fulfill({ json: { status: 'ready' } }),
-	databaseDown: refusal(503, 'not_ready', 'The database does not answer.'),
+	databaseDown: refusal(refusals.databaseDown),
 	otherProgram: (route) => route.fulfill({ status: 503, json: { error: { code: 'busy' } } }),
 	badGateway: (route) =>
 		route.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Bad Gateway</h1>' }),
@@ -76,12 +73,11 @@ export const answers = {
 	proxyRefusal: (route) =>
 		route.fulfill({ status: 401, contentType: 'text/html', body: '<h1>Sign in</h1>' }),
 	silence: () => Promise.resolve(),
-	signedOut: refusal(401, 'signed_out', 'Sign in to use Infra.'),
-	// The page must show its own sentence, so this one is not for a person.
-	signInRefused: refusal(401, 'sign_in_refused', 'message-of-the-server'),
-	wrongOrigin: refusal(403, 'wrong_origin', 'message-of-the-server'),
-	invalidRequest: refusal(400, 'invalid_request', 'message-of-the-server'),
-	notFound: refusal(404, 'not_found', 'This address does not exist.')
+	signedOut: refusal(refusals.signedOut),
+	signInRefused: refusal(refusals.signInRefused),
+	wrongOrigin: refusal(refusals.wrongOrigin),
+	invalidRequest: refusal(refusals.invalidRequest),
+	notFound: refusal({ status: 404, code: 'not_found' })
 } satisfies Record<string, Answer>;
 
 /** Keeps `answer` back until `release`. */
@@ -98,10 +94,16 @@ export function hold(answer: Answer) {
 /** A person can see and read it. `toBeVisible` also passes for a box of 1 px, and below another element. */
 export async function expectSeen(locator: Locator) {
 	await expect(locator).toBeVisible();
+	// An ancestor with `opacity: 0` hides it too.
 	const isSeen = (element: Element) => {
 		const { x, y, width, height } = element.getBoundingClientRect();
 		const top = document.elementFromPoint(x + width / 2, y + height / 2);
-		return width >= 20 && height >= 10 && element.contains(top);
+		return (
+			width >= 20 &&
+			height >= 10 &&
+			element.contains(top) &&
+			element.checkVisibility({ opacityProperty: true })
+		);
 	};
 	await expect.poll(() => locator.evaluate(isSeen), `a person sees ${locator}`).toBe(true);
 }
@@ -119,9 +121,8 @@ export async function countLimeButtons(page: Page): Promise<number> {
 
 /** The refusal during a block, with the seconds that the real server puts in `Retry-After`. A proxy can remove them. */
 export function tooManyAttempts(seconds?: number): Answer {
-	const error = { code: 'too_many_attempts', message: 'message-of-the-server', details: {} };
 	const headers = seconds === undefined ? noStore : { ...noStore, 'retry-after': String(seconds) };
-	return (route) => route.fulfill({ status: 429, json: { error }, headers });
+	return refusal(refusals.tooManyAttempts, headers);
 }
 
 /**
@@ -195,7 +196,7 @@ export class Server {
 				if (this.signOutAnswer) return this.signOutAnswer(route);
 				if (!session) return answers.signedOut(route);
 				this.session = undefined;
-				return route.fulfill({ status: 204 });
+				return route.fulfill({ status: done['DELETE /api/v1/sessions/current'] });
 			case 'GET /api/v1/history-entries':
 				return this.#history(route, session);
 			default:
@@ -217,7 +218,8 @@ export class Server {
 		const history_entries = this.history.slice(start, start + PAGE_SIZE);
 		const isLast = start + PAGE_SIZE >= this.history.length;
 		const next_cursor = isLast ? null : (history_entries.at(-1)?.id ?? null);
-		return route.fulfill({ json: { history_entries, next_cursor }, headers: noStore });
+		const json = { history_entries, next_cursor } satisfies Schemas['HistoryPage'];
+		return route.fulfill({ json, headers: noStore });
 	}
 
 	#signIn(route: Route): Promise<void> {
@@ -232,7 +234,8 @@ export class Server {
 		if (this.signInAnswer) return this.signInAnswer(route);
 		if (this.localAccount !== 'on' || password !== PASSWORD) return answers.signInRefused(route);
 		this.session = { ...administrator };
-		return route.fulfill({ status: 201, json: this.session, headers: noStore });
+		const status = done['POST /api/v1/sessions'];
+		return route.fulfill({ status, json: this.session, headers: noStore });
 	}
 }
 

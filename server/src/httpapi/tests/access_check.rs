@@ -5,19 +5,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::routing::get;
 
-use super::super::operations::{Access, Operation};
+use super::super::operations::{self, Access, Operation};
 use super::*;
 use crate::access::{Permission, Role, Session};
 
 const PATH: &str = "/api/v1/planted";
-
-fn row(path: &'static str, access: Access) -> Operation {
-    Operation {
-        method: Method::GET,
-        path,
-        access,
-    }
-}
 
 /// How many times the planted operation ran, and how many times somebody asked for the session.
 #[derive(Clone, Default)]
@@ -55,7 +47,16 @@ async fn call(
     };
     let planted = access::api_routes().route("/planted", get(operation.clone()).post(operation));
     let origin = HeaderValue::from_static(INFRA);
-    let api = api(planted, Vec::leak(operations), find_session, pool, origin);
+    let operations = Vec::leak(operations);
+    let api = api(
+        planted,
+        operations,
+        find_session,
+        async |_| {},
+        pool,
+        origin,
+        TaskTracker::new(),
+    );
     let request = api_request(method, PATH, &[INFRA], None);
     api.oneshot(request).await.unwrap()
 }
@@ -70,7 +71,7 @@ async fn assert_closed(
     (status, code): (u16, &str),
 ) {
     let calls = Calls::default();
-    let operations = || vec![row(PATH, access)];
+    let operations = || vec![operations::read(PATH, access)];
     let answer = call(operations(), session.clone(), Method::GET, &calls).await;
     assert_eq!(refusal(answer).await, refused(status, code), "{access:?}");
     // The router answers HEAD with the same operation, so it needs the same access.
@@ -81,7 +82,13 @@ async fn assert_closed(
 
 async fn assert_open(access: Access, session: Option<(Vec<Role>, bool)>) {
     let calls = Calls::default();
-    let answer = call(vec![row(PATH, access)], session, Method::GET, &calls).await;
+    let answer = call(
+        vec![operations::read(PATH, access)],
+        session,
+        Method::GET,
+        &calls,
+    )
+    .await;
     let expected = (StatusCode::OK, "data".to_owned());
     assert_eq!(read(answer).await, expected, "{access:?}");
     assert_eq!(calls.count().0, 1);
@@ -123,7 +130,7 @@ async fn an_old_sign_in_is_refused_after_the_permission() {
 #[tokio::test]
 async fn a_public_operation_asks_for_no_session() {
     let calls = Calls::default();
-    let operations = vec![row(PATH, Access::Public)];
+    let operations = vec![operations::read(PATH, Access::Public)];
     let answer = call(operations, None, Method::GET, &calls).await;
     assert_eq!(answer.status(), StatusCode::OK);
     assert_eq!(calls.count(), (1, 0));
@@ -134,9 +141,9 @@ async fn a_route_without_a_row_is_closed_to_the_administrator_too() {
     let other = "/api/v1/planted/more";
     for (operations, method) in [
         (vec![], Method::GET),
-        (vec![row(other, Access::Public)], Method::GET),
+        (vec![operations::read(other, Access::Public)], Method::GET),
         // The row of GET opens no other method of the same address.
-        (vec![row(PATH, Access::Public)], Method::POST),
+        (vec![operations::read(PATH, Access::Public)], Method::POST),
     ] {
         let calls = Calls::default();
         let answer = call(operations, administrator(true), method, &calls).await;

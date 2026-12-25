@@ -18,6 +18,7 @@
 
 	const items = [
 		{ path: '/', icon: 'home', label: text.home.title },
+		{ path: '/history', icon: 'clock', label: text.history.title },
 		{ path: '/settings', icon: 'settings', label: text.settings.title }
 	] as const;
 

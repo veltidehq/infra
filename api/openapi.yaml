@@ -7,6 +7,9 @@
 #     export_history, view_script_output, manage_machines, manage_tags, manage_scripts, manage_roles, manage_settings, operate_server.
 #   limited_to_machines: `true` when the operation reaches only the Machines of the person. The Server cannot enforce it yet, so only `false` passes.
 #   recent_sign_in: `true` when the password entry must be in the last 15 minutes. Never together with `public`.
+#
+# Each operation that is not a GET has `x-history` with one value of `HistoryAction`: the action of the entry that the change, or its
+# refusal, gets in the History. A GET has none, because it changes nothing. `OPERATIONS` has the same value, and the same test compares the two.
 openapi: 3.1.0
 info:
   title: Infra
@@ -48,6 +51,7 @@ paths:
         permission: public
         limited_to_machines: false
         recent_sign_in: false
+      x-history: sign_in
       security: []
       requestBody:
         required: true
@@ -126,6 +130,7 @@ paths:
         permission: signed_in
         limited_to_machines: false
         recent_sign_in: false
+      x-history: sign_out
       responses:
         "204":
           description: The session is deleted and its cookie is cleared.
@@ -139,6 +144,42 @@ paths:
           $ref: "#/components/responses/SignedOut"
         "403":
           $ref: "#/components/responses/WrongOrigin"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/history-entries:
+    get:
+      operationId: listHistoryEntries
+      summary: The History, the newest entry first
+      description: >-
+        At most 25 entries. Entries with the same time are in the order of their IDs, the larger one first. An entry that
+        comes later moves nothing between two pages.
+      x-access:
+        permission: view
+        limited_to_machines: false
+        recent_sign_in: false
+      parameters:
+        - name: cursor
+          in: query
+          description: The `next_cursor` of the page before. Without it, the page has the newest entries. Another parameter is refused.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: One page of entries.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HistoryPage"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/Unavailable"
 components:
@@ -155,13 +196,19 @@ components:
       description: Set at the sign-in. It ends 12 hours later. Page scripts cannot read it.
   responses:
     InvalidRequest:
-      description: "`invalid_request`: Infra cannot read the body."
+      description: "`invalid_request`: Infra cannot read the body or a parameter, or the cursor is the ID of no entry."
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
     SignedOut:
       description: "`signed_out`: there is no session, or it ended."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: "`forbidden`: the Roles of the person do not permit this."
       content:
         application/json:
           schema:
@@ -209,6 +256,48 @@ components:
         is_recent:
           type: boolean
           description: Whether the password entry was in the last 15 minutes, by the clock of the database.
+    HistoryAction:
+      type: string
+      enum: [sign_in, sign_out, password_set]
+      description: >-
+        Each type of change that Infra records. `password_set` is the command `infra-server set-password`, so no operation has it.
+    HistoryEntry:
+      type: object
+      required: [id, occurred_at, action, person, result, refusal, is_limit_reached]
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurred_at:
+          type: string
+          format: date-time
+          description: The time in UTC with microseconds, by the clock of the database.
+        action:
+          $ref: "#/components/schemas/HistoryAction"
+        person:
+          type: string
+          enum: [local_account, host_command, not_signed_in]
+          description: "`host_command` is a command on the host of the Server."
+        result:
+          type: string
+          enum: [done, refused]
+        refusal:
+          type: [string, "null"]
+          description: The error code of the refusal, or `unknown` when it had none. `null` when the change was done.
+        is_limit_reached:
+          type: boolean
+          description: Whether more refusals with this code can follow without an entry, until 10 minutes after the first one.
+    HistoryPage:
+      type: object
+      required: [history_entries, next_cursor]
+      properties:
+        history_entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/HistoryEntry"
+        next_cursor:
+          type: [string, "null"]
+          description: The `cursor` of the next page. `null` on the last page.
     Error:
       type: object
       required: [error]

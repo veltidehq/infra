@@ -3,9 +3,27 @@
 use super::contract::openapi;
 use super::*;
 
+const SCHEMAS: &str = "#/components/schemas/";
+
 /// Says where `value` is not what `schema` says. It knows only the parts of a schema that the contract uses.
-fn compare(schema: &Value, value: &Value, place: &str) -> Result<(), String> {
-    let has_type = match schema["type"].as_str() {
+/// `schemas` has the ones that a `$ref` names.
+fn compare(schemas: &Value, schema: &Value, value: &Value, place: &str) -> Result<(), String> {
+    if let Some(address) = schema["$ref"].as_str() {
+        let name = address.strip_prefix(SCHEMAS).unwrap_or_default();
+        let schema = schemas.get(name).ok_or(format!("no schema {address}"))?;
+        return compare(schemas, schema, value, place);
+    }
+    // `[string, "null"]` is a text that can be absent.
+    let types = schema["type"].as_array();
+    let can_be_null = types.is_some_and(|types| types.contains(&json!("null")));
+    if can_be_null && value.is_null() {
+        return Ok(());
+    }
+    let one_type = match types.map(Vec::as_slice) {
+        Some([one, null]) if can_be_null && *null == json!("null") => one,
+        _ => &schema["type"],
+    };
+    let has_type = match one_type.as_str() {
         Some("object") => value.is_object(),
         Some("array") => value.is_array(),
         Some("string") => value.is_string(),
@@ -23,7 +41,7 @@ fn compare(schema: &Value, value: &Value, place: &str) -> Result<(), String> {
         return Err(format!("{place} is {value}"));
     }
     for item in value.as_array().into_iter().flatten() {
-        compare(&schema["items"], item, &format!("{place}[]"))?;
+        compare(schemas, &schema["items"], item, &format!("{place}[]"))?;
     }
     let (Some(declared), Some(fields)) = (schema["properties"].as_object(), value.as_object())
     else {
@@ -38,7 +56,7 @@ fn compare(schema: &Value, value: &Value, place: &str) -> Result<(), String> {
     }
     for (name, schema) in declared {
         let field = fields.get(name).ok_or(format!("{place} has no {name}"))?;
-        compare(schema, field, &format!("{place}.{name}"))?;
+        compare(schemas, schema, field, &format!("{place}.{name}"))?;
     }
     Ok(())
 }
@@ -52,38 +70,68 @@ fn is_name_of(declared: &serde_json::Map<String, Value>, name: &Value) -> bool {
 fn a_required_name_that_is_no_field_fails_the_comparison() {
     let schema = |required: Value| json!({"type": "object", "required": required, "properties": {"code": {"type": "string"}}});
     let value = json!({"code": "a-code"});
-    compare(&schema(json!(["code"])), &value, "Planted").unwrap();
-    let problem = compare(&schema(json!(["cod"])), &value, "Planted").unwrap_err();
+    let none = json!({});
+    compare(&none, &schema(json!(["code"])), &value, "Planted").unwrap();
+    let problem = compare(&none, &schema(json!(["cod"])), &value, "Planted").unwrap_err();
     assert_eq!(problem, "Planted requires \"cod\", which is no field");
+}
+
+#[test]
+fn only_a_field_that_can_be_null_accepts_null() {
+    let schemas = json!({"Word": {"type": "string", "enum": ["one"]}});
+    let check = |schema: Value, value: Value| compare(&schemas, &schema, &value, "Planted").is_ok();
+    let optional = json!({"type": ["string", "null"]});
+    assert!(check(optional.clone(), json!(null)));
+    assert!(check(optional.clone(), json!("a text")));
+    assert!(!check(optional, json!(true)));
+    assert!(!check(json!({"type": "string"}), json!(null)));
+    let named = json!({"$ref": "#/components/schemas/Word"});
+    assert!(check(named.clone(), json!("one")));
+    assert!(!check(named, json!("two")));
+    assert!(!check(
+        json!({"$ref": "#/components/schemas/Wrd"}),
+        json!("one")
+    ));
 }
 
 #[tokio::test]
 async fn each_answer_has_the_fields_of_its_schema() {
     let contract: Value = serde_yaml::from_str(&openapi::file().unwrap()).unwrap();
     let schemas = &contract["components"]["schemas"];
-    for (name, example) in access::answer_examples() {
-        compare(&schemas[name], &example, name).unwrap();
+    let examples = access::answer_examples().into_iter();
+    for (name, example) in examples.chain(history::answer_examples()) {
+        compare(schemas, &schemas[name], &example, name).unwrap();
     }
-    for error in [
+    let errors = [
         Error::NoDatabase,
         Error::NoLock,
         Error::WrongOrigin,
         Error::NotFound,
         Error::MethodNotAllowed,
-        Error::Forbidden,
-        Error::SignInTooOld,
+        Error::Forbidden(Person::LocalAccount),
+        Error::SignInTooOld(Person::LocalAccount),
         Error::Session(access::Error::InvalidRequest),
         Error::Session(access::Error::SignedOut),
         Error::Session(access::Error::SignInRefused),
+        Error::Session(access::Error::NoPassword),
         Error::Session(access::Error::TooManyAttempts { seconds: 1 }),
         Error::Session(access::Error::Database("a cause for the log".to_owned())),
         Error::Session(access::Error::NoTables),
         Error::Session(access::Error::Random),
         Error::Session(access::Error::Hashing),
-    ] {
-        let (_, body) = read(error.into_response()).await;
+        Error::Session(access::Error::History(history::Error::NotWritten)),
+    ]
+    .map(Error::into_response);
+    let of_the_history = [
+        history::Error::InvalidRequest,
+        history::Error::NoTables,
+        history::Error::Database("a cause for the log".to_owned()),
+    ]
+    .map(history::Error::into_response);
+    for answer in errors.into_iter().chain(of_the_history) {
+        let (_, body) = read(answer).await;
         assert!(!body.contains("a cause for the log"), "{body}");
         let body = serde_json::from_str(&body).unwrap();
-        compare(&schemas["Error"], &body, "Error").unwrap();
+        compare(schemas, &schemas["Error"], &body, "Error").unwrap();
     }
 }

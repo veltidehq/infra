@@ -114,23 +114,30 @@ async fn container_the_database_refuses_to_change_an_entry() -> TestResult {
 }
 
 /// An entry that the page or a later export cannot explain: a value that Infra does not know, or half a refusal.
-const WITHOUT_MEANING: [(&str, &str); 5] = [
+const WITHOUT_MEANING: [(&str, &str); 6] = [
     (
         "an unknown action",
-        "'machine_added', 'local_account', 'done', NULL",
+        "'machine_added', 'local_account', 'done', NULL, false",
     ),
-    ("an unknown person", "'sign_in', 'root', 'done', NULL"),
+    (
+        "an unknown person",
+        "'sign_in', 'root', 'done', NULL, false",
+    ),
     (
         "an unknown result",
-        "'sign_in', 'local_account', 'maybe', NULL",
+        "'sign_in', 'local_account', 'maybe', NULL, false",
     ),
     (
         "a change with a refusal",
-        "'sign_in', 'local_account', 'done', 'forbidden'",
+        "'sign_in', 'local_account', 'done', 'forbidden', false",
     ),
     (
         "a refusal without its code",
-        "'sign_in', 'not_signed_in', 'refused', NULL",
+        "'sign_in', 'not_signed_in', 'refused', NULL, false",
+    ),
+    (
+        "a change at the limit of refusals",
+        "'sign_in', 'local_account', 'done', NULL, true",
     ),
 ];
 
@@ -139,14 +146,18 @@ async fn container_the_database_refuses_an_entry_without_meaning() -> TestResult
     let infra = Infra::start("meaning").await?;
     let pool = &infra.database.pool;
     let insert = |values: &str| {
-        let columns = "(id, action, person, result, refusal)";
+        let columns = "(id, action, person, result, refusal, is_limit_reached)";
         format!("INSERT INTO {TABLE} {columns} VALUES (gen_random_uuid(), {values})")
     };
     // These two have a meaning, so each refusal below is for the values and not for the statement.
-    run(pool, insert("'sign_in', 'local_account', 'done', NULL")).await?;
     run(
         pool,
-        insert("'sign_out', 'not_signed_in', 'refused', 'wrong_origin'"),
+        insert("'sign_in', 'local_account', 'done', NULL, false"),
+    )
+    .await?;
+    run(
+        pool,
+        insert("'sign_out', 'not_signed_in', 'refused', 'wrong_origin', false"),
     )
     .await?;
     for (name, values) in WITHOUT_MEANING {

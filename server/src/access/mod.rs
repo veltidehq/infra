@@ -21,6 +21,8 @@ use serde_json::json;
 use sqlx::PgPool;
 use tokio::time::timeout;
 
+use crate::history::{self, Reason};
+
 pub use local_account::set_password;
 pub use permissions::Permission;
 #[cfg(test)]
@@ -38,8 +40,10 @@ const UNDEFINED_TABLE: &str = "42P01";
 pub enum Error {
     InvalidRequest,
     SignedOut,
-    /// Always the same answer, so that nobody learns what was wrong.
+    /// A wrong password, which counted as an attempt.
     SignInRefused,
+    /// No password is set. Always the same answer as `SignInRefused`, so that nobody learns it.
+    NoPassword,
     TooManyAttempts {
         seconds: i64,
     },
@@ -48,6 +52,8 @@ pub enum Error {
     Database(String),
     Random,
     Hashing,
+    /// The entry of a change failed, so the change is not saved.
+    History(history::Error),
 }
 
 impl fmt::Display for Error {
@@ -56,6 +62,7 @@ impl fmt::Display for Error {
             Self::InvalidRequest => formatter.write_str("the request is not readable"),
             Self::SignedOut => formatter.write_str("no valid session"),
             Self::SignInRefused => formatter.write_str("the sign-in is refused"),
+            Self::NoPassword => formatter.write_str("no password is set"),
             Self::TooManyAttempts { seconds } => {
                 write!(formatter, "no attempt is possible for {seconds} s")
             }
@@ -64,11 +71,31 @@ impl fmt::Display for Error {
             Self::Database(cause) => write!(formatter, "the database failed: {cause}"),
             Self::Random => formatter.write_str("the system gave no random numbers"),
             Self::Hashing => formatter.write_str("the hash of the password did not end"),
+            Self::History(error) => error.fmt(formatter),
         }
     }
 }
 
 impl std::error::Error for Error {}
+
+/// Keeps the SQLSTATE and not the text of an error, because that text can have data of a person.
+impl From<sqlx::Error> for Error {
+    fn from(error: sqlx::Error) -> Self {
+        let sqlx::Error::Database(error) = error else {
+            return Self::Database("the connection failed".to_owned());
+        };
+        match error.code().unwrap_or_default() {
+            state if state == UNDEFINED_TABLE => Self::NoTables,
+            state => Self::Database(format!("SQLSTATE {state}")),
+        }
+    }
+}
+
+impl From<history::Error> for Error {
+    fn from(error: history::Error) -> Self {
+        Self::History(error)
+    }
+}
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
@@ -83,7 +110,7 @@ impl IntoResponse for Error {
                 "signed_out",
                 "Sign in to use Infra.",
             ),
-            Self::SignInRefused => (
+            Self::SignInRefused | Self::NoPassword => (
                 StatusCode::UNAUTHORIZED,
                 "sign_in_refused",
                 "Infra did not accept this sign-in.",
@@ -94,7 +121,11 @@ impl IntoResponse for Error {
                 "There were too many attempts. Wait before the next one.",
             ),
             // No catch-all here, so that a new error cannot answer as a database that is away.
-            error @ (Self::NoTables | Self::Database(_) | Self::Random | Self::Hashing) => {
+            error @ (Self::NoTables
+            | Self::Database(_)
+            | Self::Random
+            | Self::Hashing
+            | Self::History(_)) => {
                 tracing::warn!(cause = %error, "a request to the API failed");
                 (
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -108,22 +139,20 @@ impl IntoResponse for Error {
         if let Self::TooManyAttempts { seconds } = self {
             response.headers_mut().insert(RETRY_AFTER, seconds.into());
         }
+        response.extensions_mut().insert(Reason {
+            code,
+            is_counted_attempt: matches!(self, Self::SignInRefused),
+        });
         response
     }
 }
 
-/// Keeps the SQLSTATE and not the text of an error, because that text can have data of a person.
-async fn in_time<T>(answer: impl Future<Output = sqlx::Result<T>>) -> Result<T, Error> {
+async fn in_time<T, E>(answer: impl Future<Output = Result<T, E>>) -> Result<T, Error>
+where
+    Error: From<E>,
+{
     match timeout(ANSWER_LIMIT, answer).await {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(sqlx::Error::Database(error))) => {
-            let state = error.code().unwrap_or_default();
-            if state == UNDEFINED_TABLE {
-                return Err(Error::NoTables);
-            }
-            Err(Error::Database(format!("SQLSTATE {state}")))
-        }
-        Ok(Err(_)) => Err(Error::Database("the connection failed".to_owned())),
+        Ok(answer) => Ok(answer?),
         Err(_) => Err(Error::Database("no answer in time".to_owned())),
     }
 }

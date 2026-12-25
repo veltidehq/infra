@@ -4,9 +4,10 @@
 pub mod openapi;
 
 use openapi::Access;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::super::operations::{self, OPERATIONS};
+use crate::history::{Action, Person};
 
 const DECLARED: &str = "      x-access:\n        permission: manage_machines\n        limited_to_machines: false\n        recent_sign_in: true\n";
 
@@ -137,7 +138,9 @@ fn the_server_enforces_what_the_contract_declares() {
                 }
             };
             let access = access(&permission, recent_sign_in);
-            (row.method.to_string(), row.path.to_owned(), access)
+            let action = row.action().map(|action| action.name().to_owned());
+            let address = (row.path.to_owned(), row.method().to_string());
+            (address, access, action)
         })
         .collect();
     let mut declared = Vec::new();
@@ -145,6 +148,7 @@ fn the_server_enforces_what_the_contract_declares() {
         // Each refusal is also an answer of the operation, so a reader of the contract sees it.
         let access = &operation.access;
         let is_sign_in = (&*operation.method, &*operation.path) == ("POST", "/api/v1/sessions");
+        let is_list = operation.path == "/api/v1/history-entries";
         let needs_permission = openapi::PERMISSIONS.contains(&&*access.permission);
         for (is_possible, status, code) in [
             (true, 503, "not_ready"),
@@ -152,18 +156,18 @@ fn the_server_enforces_what_the_contract_declares() {
             (needs_permission, 403, "forbidden"),
             (access.recent_sign_in, 403, "sign_in_too_old"),
             (operation.method != "GET", 403, "wrong_origin"),
-            (is_sign_in, 400, "invalid_request"),
+            (is_sign_in || is_list, 400, "invalid_request"),
             (is_sign_in, 401, "sign_in_refused"),
             (is_sign_in, 429, "too_many_attempts"),
         ] {
             let is_named = !is_possible || operation.declares(status, code);
             assert!(is_named, "{} {}: {code}", operation.method, operation.path);
         }
-        declared.push((operation.method, operation.path, operation.access));
+        let address = (operation.path, operation.method);
+        declared.push((address, operation.access, operation.history));
     }
-    let by_address = |one: &(String, String, Access)| (one.1.clone(), one.0.clone());
-    enforced.sort_by_key(by_address);
-    declared.sort_by_key(by_address);
+    enforced.sort_by_key(|(address, ..)| address.clone());
+    declared.sort_by_key(|(address, ..)| address.clone());
     assert_eq!(enforced, declared, "OPERATIONS, then api/openapi.yaml");
 }
 
@@ -275,4 +279,15 @@ fn a_wrong_declaration_fails_the_same_check() {
 fn the_reader_and_the_server_name_the_same_permissions() {
     let of_the_server = crate::access::Role::Administrator.permissions();
     assert_eq!(json!(of_the_server), json!(openapi::PERMISSIONS));
+}
+
+/// The database refuses a word that only the Server knows, and the interface has no words for it.
+#[test]
+fn the_contract_and_the_server_name_the_same_actions_and_persons() {
+    let file = openapi::file().unwrap();
+    let declared = openapi::history_actions(&file).unwrap();
+    assert_eq!(Action::ALL.map(Action::name).to_vec(), declared);
+    let contract: Value = serde_yaml::from_str(&file).unwrap();
+    let person = &contract["components"]["schemas"]["HistoryEntry"]["properties"]["person"];
+    assert_eq!(json!(Person::ALL.map(Person::name)), person["enum"]);
 }

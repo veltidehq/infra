@@ -4,7 +4,10 @@
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-use super::{SESSION_ROWS, TestResult, refusal, refused, secrets, signed_in_browser};
+use super::{
+    CURRENT, FAILURES, SESSION_ROWS, TestResult, administrator, refusal, refused, secrets,
+    signed_in_browser,
+};
 use crate::running_infra::{Database, Infra, PASSWORD_LENGTH, command};
 
 /// Refuses to start or to end a session when the same transaction did not change the account before.
@@ -115,6 +118,8 @@ async fn container_a_sign_in_ends_in_time_when_the_database_answers_late_after_t
     // NOTE: no message shows the header, because its value would be the secret of a session.
     assert!(answer.headers("set-cookie").is_empty(), "a cookie");
     assert_eq!(infra.database.number(SESSION_ROWS).await?, 0);
+    let failures = infra.database.number(FAILURES).await?;
+    assert_eq!(failures, 1, "the count is saved before the check");
 
     // The change waits until the late answer is over, so the next sign-in also shows that nothing stays behind.
     sqlx::raw_sql("DROP TRIGGER answer_late ON access.local_accounts")
@@ -122,6 +127,48 @@ async fn container_a_sign_in_ends_in_time_when_the_database_answers_late_after_t
         .await?;
     let browser = signed_in_browser(&infra, &password).await?;
     assert_eq!(infra.database.number(SESSION_ROWS).await?, 1);
+    let secrets = secrets(&[&password], &[&browser]);
+    infra.stop_without_a_secret_in_the_log(&secrets).await
+}
+
+/// The command does not wait for a late answer, and the change that it gave up is not saved.
+#[tokio::test]
+async fn container_the_command_ends_in_time_when_the_database_answers_late() -> TestResult {
+    let infra = Infra::start("late_command").await?;
+    let password = infra.set_password()?;
+    sqlx::raw_sql(LATE_SESSION)
+        .execute(&infra.database.pool)
+        .await?;
+    let begin = Instant::now();
+    let output = command(&infra.database.url, &["set-password"])?;
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(begin.elapsed() < Duration::from_secs(4), "too late: {said}");
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(said.contains("no answer in time"), "{said}");
+    assert!(output.stdout.is_empty(), "the command showed text");
+
+    sqlx::raw_sql("DROP TRIGGER answer_late ON access.local_accounts")
+        .execute(&infra.database.pool)
+        .await?;
+    let browser = signed_in_browser(&infra, &password).await?;
+    let secrets = secrets(&[&password], &[&browser]);
+    infra.stop_without_a_secret_in_the_log(&secrets).await
+}
+
+const LAST_MINUTE: &str = "UPDATE access.sessions SET
+    signed_in_at = now() - interval '11 hours 59 minutes', expires_at = now() + interval '1 minute'";
+
+#[tokio::test]
+async fn container_a_session_works_until_its_last_minute() -> TestResult {
+    let infra = Infra::start("last_minute").await?;
+    let password = infra.set_password()?;
+    let mut browser = signed_in_browser(&infra, &password).await?;
+    infra.database.change(LAST_MINUTE).await?;
+    let current = browser.get(CURRENT).await?;
+    assert_eq!(current.status, 200, "{current:?}");
+    let mut expected = administrator();
+    expected["is_recent"] = false.into();
+    assert_eq!(current.json()?, expected);
     let secrets = secrets(&[&password], &[&browser]);
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }

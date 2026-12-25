@@ -4,7 +4,7 @@
 	import { tick } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { ServerStatus } from '#lib/server-status.svelte.js';
-	import { SessionStatus } from '#lib/session.svelte.js';
+	import { SessionStatus, setSessionStatus } from '#lib/session.svelte.js';
 	import ServerBand from '#lib/shell/ServerBand.svelte';
 	import Sidebar from '#lib/shell/Sidebar.svelte';
 	import SignIn from '#lib/shell/SignIn.svelte';
@@ -16,6 +16,7 @@
 	let { children } = $props();
 	const server = new ServerStatus();
 	const session = new SessionStatus();
+	setSessionStatus(session);
 	let hasShownShell = $state(false);
 	let signOutFailures = $state(0);
 	const skipLinks = [

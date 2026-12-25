@@ -50,6 +50,7 @@ reason for each check.
   database code. `modules.json` lists the crates that it may use.
 - `server/`: the Rust server. `src/<module>/`, `migrations/<number>_<module>_<what>.sql`, and `tests/` for
   tests of the whole program. `access` has the local account, sessions and permissions. `httpapi` has the routes and the access list.
+- `server/src/history/`: the entries of the History, the limit of refusals and the list. `history::record` is the only function that writes an entry.
 - `agent/`: the program on each Machine, which runs as root. Now it only prints its name and version.
 - `web/`: the SvelteKit interface. The server sends the static files of `web/build/`.
   `src/app.css` has the design tokens, `src/lib/text.ts` all UI text, `src/lib/shell/` the layout and the sign-in page, `src/lib/api/` the client and `src/lib/ui/` the shadcn components.
@@ -75,6 +76,12 @@ reason for each check.
   and no table alias with the name of another module.
 - **A new API operation** needs `x-access` in `api/openapi.yaml` and the same row in `OPERATIONS` in
   `server/src/httpapi/operations.rs`. Without the row, the Server answers `not_found` to everybody. A test compares the two.
+- **A change gets its History entry in the same transaction:** call `history::record` with the open transaction, after the change.
+  Two checks fail without it. (1) An operation that is not a `GET` needs `x-history` in `api/openapi.yaml` and the same action in `OPERATIONS`.
+  (2) `server/tests/running_infra/guard.rs` watches each table in each `container_` test with `Infra`, and names the table and the change.
+  A new action or person also goes in the contract, `history::Action` or `history::Person`, the check of the table (a new migration), `text.ts` and `client.ts`.
+- A table for data that is no change by a person, for example the reports of an Agent, needs a named exception with its reason in `EXCEPTIONS` of `guard.rs`.
+- A refusal (401, 403 or 429) of a change gets its entry from the layer in `httpapi/refused.rs`. Give a new error its code with `history::Reason` in the `into_response` of its error enum, or the entry says `unknown`.
 - A `GET` writes nothing to the database, because another site can start it.
 - A result that must go the other way is a River job, not a call.
 - `main.rs` does all the wiring. No global state. `anyhow` only in `main.rs`; each module has one

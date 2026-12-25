@@ -41,6 +41,21 @@ A browser sends a cookie to each port of an address. So other programs that you 
 - After three wrong passwords in a row, Infra refuses the next attempt for 1 second, and this time doubles after each further one. After ten, it is 15 minutes.
 - **A blocked account:** the limit is for the account, not for each computer. So a person who can open the address can block new sign-ins for everybody. Open sessions continue. The command removes the block, but it ends the sessions too, and it does not help while the attempts continue. Then limit who can open the address, for example in the proxy or the firewall.
 
+### The History
+
+The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, and so has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
+
+What the History does not show:
+
+- **Reads:** a request that only reads has no entry, also when Infra refuses it.
+- **All refusals of a flood:** without a session, Infra keeps ten refusals of each kind in ten minutes, so that nobody can fill the disk. The tenth entry says that more can follow. Each wrong password that Infra checked has its entry.
+- **A sign-in that Infra could not finish:** when the database fails after the count of the attempt, the attempt counts, but it has no entry.
+- **A question of the browser before a request:** when a page of another address wants to send a sign-out or a sign-in in JSON, the browser asks first. Infra refuses, and the request itself never comes.
+- **A refusal that the database cannot save:** the log then has a warning with the action and the code.
+- **A change directly in the database:** only Infra writes entries. The owner of the database can also remove the protection of the entries, so limit who can use this account.
+
+This version removes no entry, also after one year.
+
 ### Other computers
 
 Put a proxy with HTTPS before Infra, and set `INFRA_URL` to its address, for example `INFRA_URL=https://infra.example`. The Compose file passes this setting on. Infra accepts a sign-in and each other change only from this address, and a browser keeps the session cookie only with HTTPS or on the same machine. The proxy must not change the header `Origin`.

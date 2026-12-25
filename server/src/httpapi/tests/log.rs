@@ -10,7 +10,23 @@ use super::*;
 
 /// The log of this test in memory.
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
+pub struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Log {
+    /// Writes each line of this thread here until the guard goes away. A test runs all its requests in one thread.
+    pub fn follow(&self) -> tracing::subscriber::DefaultGuard {
+        let writer = self.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(LevelFilter::TRACE)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::set_default(subscriber)
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
 
 impl Write for Log {
     fn write(&mut self, text: &[u8]) -> io::Result<usize> {
@@ -26,17 +42,13 @@ impl Write for Log {
 #[tokio::test(start_paused = true)]
 async fn no_log_and_no_answer_has_a_secret_of_a_request() {
     let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(LevelFilter::TRACE)
-        .with_writer(move || writer.clone())
-        .finish();
-    // Only for this thread, which runs each request of this test.
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let _guard = log.follow();
 
     let secret = || Uuid::now_v7().simple().to_string();
     let (password, text, field, cookie) = (secret(), secret(), secret(), secret());
     let number = Uuid::now_v7().as_u64_pair().1.to_string();
+    // Also with the sign-in, because a browser with a session sends it there too.
+    let header = format!("__Host-infra-session={cookie}");
     let mut answers = String::new();
     for (body, status) in [
         (json!({ "password": password }).to_string(), 503),
@@ -45,11 +57,13 @@ async fn no_log_and_no_answer_has_a_secret_of_a_request() {
         (json!({ field.as_str(): "" }).to_string(), 400),
         (format!(r#"{{"password":{number}}}"#), 400),
     ] {
-        let answer = read_answer("log", 1, sign_in_with(JSON, body)).await;
+        let mut request = sign_in_with(JSON, body);
+        let value = HeaderValue::from_str(&header).unwrap();
+        request.headers_mut().insert(COOKIE, value);
+        let answer = read_answer("log", 1, request).await;
         assert_eq!(answer.0.as_u16(), status);
         answers += &answer.1;
     }
-    let header = format!("__Host-infra-session={cookie}");
     for method in [Method::GET, Method::DELETE] {
         let request = api_request(method, CURRENT, &[INFRA], Some(&header));
         let answer = read_answer("log", 1, request).await;
@@ -57,7 +71,7 @@ async fn no_log_and_no_answer_has_a_secret_of_a_request() {
         assert_not_ready(answer);
     }
 
-    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let log = log.text();
     let failures = log.matches("a request to the API failed").count();
     assert_eq!(failures, 3, "the log is not complete");
     // The messages give only the position, because CodeQL refuses a secret in the output of a test too.

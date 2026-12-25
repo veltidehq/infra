@@ -9,6 +9,7 @@ use sqlx::PgPool;
 
 use super::Error;
 use crate::access::{self, Permission, Session};
+use crate::history::Action;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Access {
@@ -21,16 +22,52 @@ pub enum Access {
     },
 }
 
+/// NOTE: a change cannot be declared without the action of its History entry.
+pub enum Effect {
+    /// A GET, which changes nothing.
+    Read,
+    Change(Method, Action),
+}
+
 pub struct Operation {
-    pub method: Method,
+    pub effect: Effect,
     /// The whole template of the address, as `api/openapi.yaml` has it.
     pub path: &'static str,
     pub access: Access,
 }
 
-const fn operation(method: Method, path: &'static str, access: Access) -> Operation {
+impl Operation {
+    pub fn method(&self) -> &Method {
+        match &self.effect {
+            Effect::Read => &Method::GET,
+            Effect::Change(method, _) => method,
+        }
+    }
+
+    pub fn action(&self) -> Option<Action> {
+        match self.effect {
+            Effect::Read => None,
+            Effect::Change(_, action) => Some(action),
+        }
+    }
+}
+
+pub const fn read(path: &'static str, access: Access) -> Operation {
     Operation {
-        method,
+        effect: Effect::Read,
+        path,
+        access,
+    }
+}
+
+pub const fn change(
+    method: Method,
+    path: &'static str,
+    access: Access,
+    action: Action,
+) -> Operation {
+    Operation {
+        effect: Effect::Change(method, action),
         path,
         access,
     }
@@ -40,14 +77,29 @@ const SIGNED_IN: Access = Access::SignedIn {
     permission: None,
     needs_recent_sign_in: false,
 };
+const VIEW: Access = Access::SignedIn {
+    permission: Some(Permission::View),
+    needs_recent_sign_in: false,
+};
 
-/// Each operation of `api/openapi.yaml` with the same access. A test compares the two.
+/// Each operation of `api/openapi.yaml` with the same access and the same action. A test compares the two.
 /// NOTE: a route without a row here answers `not_found` to everybody.
-pub static OPERATIONS: [Operation; 4] = [
-    operation(Method::GET, "/api/v1/sign-in-methods", Access::Public),
-    operation(Method::POST, "/api/v1/sessions", Access::Public),
-    operation(Method::GET, "/api/v1/sessions/current", SIGNED_IN),
-    operation(Method::DELETE, "/api/v1/sessions/current", SIGNED_IN),
+pub static OPERATIONS: [Operation; 5] = [
+    read("/api/v1/sign-in-methods", Access::Public),
+    change(
+        Method::POST,
+        "/api/v1/sessions",
+        Access::Public,
+        Action::SignIn,
+    ),
+    read("/api/v1/sessions/current", SIGNED_IN),
+    change(
+        Method::DELETE,
+        "/api/v1/sessions/current",
+        SIGNED_IN,
+        Action::SignOut,
+    ),
+    read("/api/v1/history-entries", VIEW),
 ];
 
 /// Lets a request pass only when its row in `operations` permits it. Asks for a session only when the row needs one.
@@ -64,35 +116,44 @@ where
     let check = move |mut request: Request, next: Next| {
         let find_session = find_session.clone();
         async move {
-            if let Access::SignedIn {
+            let row = operation_of(operations, &request).ok_or(Error::NotFound)?;
+            let Access::SignedIn {
                 permission,
                 needs_recent_sign_in,
-            } = access_of(operations, &request)?
-            {
-                let session = find_session(request.headers().clone()).await?;
-                if permission.is_some_and(|permission| !session.permits(permission)) {
-                    return Err(Error::Forbidden);
-                }
-                if needs_recent_sign_in && !session.is_recent() {
-                    return Err(Error::SignInTooOld);
-                }
-                request.extensions_mut().insert(session);
+            } = row.access
+            else {
+                return Ok::<Response, Error>(next.run(request).await);
+            };
+            let session = find_session(request.headers().clone()).await?;
+            let person = session.person();
+            if permission.is_some_and(|permission| !session.permits(permission)) {
+                return Err(Error::Forbidden(person));
             }
-            Ok::<Response, Error>(next.run(request).await)
+            if needs_recent_sign_in && !session.is_recent() {
+                return Err(Error::SignInTooOld(person));
+            }
+            request.extensions_mut().insert(session);
+            let mut answer = next.run(request).await;
+            // For the entry of a refusal that the operation itself gives.
+            answer.extensions_mut().insert(person);
+            Ok(answer)
         }
     };
     v1.route_layer(middleware::from_fn(check))
 }
 
-fn access_of(operations: &[Operation], request: &Request) -> Result<Access, Error> {
+/// The row of the request. `None` for an address or a method that is no operation.
+pub fn operation_of(
+    operations: &'static [Operation],
+    request: &Request,
+) -> Option<&'static Operation> {
     // The router answers HEAD with the operation of GET.
     let method = match request.method() {
         &Method::HEAD => &Method::GET,
         method => method,
     };
     let path = request.extensions().get::<MatchedPath>();
-    let path = path.map(MatchedPath::as_str).ok_or(Error::NotFound)?;
-    let is_same = |one: &&Operation| one.method == *method && one.path == path;
-    let row = operations.iter().find(is_same);
-    row.map(|row| row.access).ok_or(Error::NotFound)
+    let path = path.map(MatchedPath::as_str)?;
+    let is_same = |one: &&Operation| one.method() == method && one.path == path;
+    operations.iter().find(is_same)
 }

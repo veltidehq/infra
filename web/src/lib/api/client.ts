@@ -4,6 +4,8 @@ import type { components, paths } from './generated/schema.js';
 
 export type Session = components['schemas']['Session'];
 export type SignInMethods = components['schemas']['SignInMethods'];
+export type HistoryEntry = components['schemas']['HistoryEntry'];
+export type HistoryPage = components['schemas']['HistoryPage'];
 
 const ANSWER_LIMIT_MS = 5000;
 
@@ -50,6 +52,38 @@ const isSession = (data: unknown): data is Session =>
 const isSignInMethods = (data: unknown): data is SignInMethods =>
 	isObject(data) && (data.local_account === 'on' || data.local_account === 'no_password');
 
+// Records, so that the types of the contract refuse a word that is missing here.
+const actions: Record<HistoryEntry['action'], true> = {
+	sign_in: true,
+	sign_out: true,
+	password_set: true
+};
+const people: Record<HistoryEntry['person'], true> = {
+	local_account: true,
+	host_command: true,
+	not_signed_in: true
+};
+const isWordOf = (words: Record<string, true>, data: unknown) =>
+	typeof data === 'string' && Object.hasOwn(words, data);
+const isTextOrNull = (data: unknown) => data === null || typeof data === 'string';
+
+const isHistoryEntry = (data: unknown): data is HistoryEntry =>
+	isObject(data) &&
+	typeof data.id === 'string' &&
+	typeof data.occurred_at === 'string' &&
+	!Number.isNaN(Date.parse(data.occurred_at)) &&
+	isWordOf(actions, data.action) &&
+	isWordOf(people, data.person) &&
+	(data.result === 'done' || data.result === 'refused') &&
+	isTextOrNull(data.refusal) &&
+	typeof data.is_limit_reached === 'boolean';
+
+const isHistoryPage = (data: unknown): data is HistoryPage =>
+	isObject(data) &&
+	Array.isArray(data.history_entries) &&
+	data.history_entries.every(isHistoryEntry) &&
+	isTextOrNull(data.next_cursor);
+
 export function getSession(): Promise<Answer<Session>> {
 	return ask((signal) => client.GET('/api/v1/sessions/current', { signal }), isSession);
 }
@@ -61,6 +95,12 @@ export function getSignInMethods(): Promise<Answer<SignInMethods>> {
 export function signIn(password: string): Promise<Answer<Session>> {
 	const body = { password };
 	return ask((signal) => client.POST('/api/v1/sessions', { body, signal }), isSession);
+}
+
+/** The entries after the one with the ID `cursor`. `null` asks for the newest ones. */
+export function getHistoryPage(cursor: string | null): Promise<Answer<HistoryPage>> {
+	const params = { query: cursor === null ? {} : { cursor } };
+	return ask((signal) => client.GET('/api/v1/history-entries', { params, signal }), isHistoryPage);
 }
 
 /** Says whether the session is over, also when it already was. */

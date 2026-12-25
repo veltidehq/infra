@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use super::permissions::{Permission, Role};
 use super::{Error, in_time};
+use crate::history::{self, Action, Outcome, Person};
 
 /// The session of a request, as the API shows it.
 #[derive(Clone, Serialize)]
@@ -33,6 +34,13 @@ impl Session {
             roles: vec![Role::Administrator],
             is_recent,
             token_hash,
+        }
+    }
+
+    /// This person, as an entry of the History names it.
+    pub fn person(&self) -> Person {
+        match self.account {
+            Account::Local => Person::LocalAccount,
         }
     }
 
@@ -106,31 +114,42 @@ pub async fn find(pool: &PgPool, secret: &str) -> Result<Option<Session>, Error>
 }
 
 pub async fn end(pool: &PgPool, session: &Session) -> Result<(), Error> {
-    let delete = sqlx::query("DELETE FROM access.sessions WHERE token_hash = $1")
+    in_time(delete(pool, session)).await
+}
+
+/// Without a row, another request ended the session a moment before, and that one has the entry.
+async fn delete(pool: &PgPool, session: &Session) -> Result<(), Error> {
+    let mut transaction = pool.begin().await?;
+    let ended = sqlx::query("DELETE FROM access.sessions WHERE token_hash = $1")
         .bind(&session.token_hash)
-        .execute(pool);
-    in_time(delete).await?;
-    Ok(())
+        .execute(&mut *transaction)
+        .await?;
+    if ended.rows_affected() > 0 {
+        let person = session.person();
+        history::record(&mut transaction, Action::SignOut, person, Outcome::Done).await?;
+    }
+    Ok(transaction.commit().await?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::collections::BTreeSet;
 
     #[test]
     fn a_secret_has_256_random_bits() {
-        let mut seen = vec![BTreeSet::new(); 32];
+        // Each bit that was 1 one time, and each bit that was 0 one time.
+        let (mut ones, mut zeros) = ([0_u8; 32], [0_u8; 32]);
         for _ in 0..100 {
             let secret = URL_SAFE_NO_PAD.decode(new_secret().unwrap()).unwrap();
             assert_eq!(secret.len(), 32);
             for (place, byte) in secret.into_iter().enumerate() {
-                seen[place].insert(byte);
+                ones[place] |= byte;
+                zeros[place] |= !byte;
             }
         }
-        // A byte that is not random has the same value each time.
-        assert!(seen.iter().all(|bytes| bytes.len() > 1));
+        // A bit that is not random has the same value each time.
+        assert_eq!((ones, zeros), ([0xff; 32], [0xff; 32]));
     }
 
     #[test]

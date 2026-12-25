@@ -25,7 +25,7 @@ const EXCEPTIONS: [Exception; 1] = [Exception {
     table: "access.local_accounts",
     change: "UPDATE",
     columns: &["failed_attempts", "blocked_until"],
-    reason: "the count of a sign-in attempt, because the refusal or the sign-in has the entry",
+    reason: "the count of an attempt: its refusal or its sign-in has the entry, and a failed check of it (503) decides nothing",
 }];
 
 // An entry notes its transaction. At the commit, each changed row of each table asks for the note.

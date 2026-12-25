@@ -245,11 +245,8 @@ async fn container_a_flood_keeps_ten_entries() -> TestResult {
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }
 
-/// A browser that leaves before the answer must not hide the attempt that Infra counted.
-#[tokio::test]
-async fn container_a_closed_connection_hides_nothing() -> TestResult {
-    let infra = Infra::start("closed_connection").await?;
-    let password = infra.set_password()?;
+/// Sends a wrong password and closes the connection directly after it, without a wait for the answer.
+async fn try_and_leave(infra: &Infra) -> TestResult {
     let address = infra.url.trim_start_matches("http://");
     let body = json!({ "password": wrong_password() }).to_string();
     let head = format!(
@@ -260,8 +257,15 @@ async fn container_a_closed_connection_hides_nothing() -> TestResult {
     let request =
         format!("POST {SESSIONS} HTTP/1.1\r\n{head}\r\nContent-Length: {length}\r\n\r\n{body}");
     let mut stream = TcpStream::connect(address).await?;
-    stream.write_all(request.as_bytes()).await?;
-    drop(stream);
+    Ok(stream.write_all(request.as_bytes()).await?)
+}
+
+/// A browser that leaves before the answer must not hide the attempt that Infra counted.
+#[tokio::test]
+async fn container_a_closed_connection_hides_nothing() -> TestResult {
+    let infra = Infra::start("closed_connection").await?;
+    let password = infra.set_password()?;
+    try_and_leave(&infra).await?;
 
     let begin = Instant::now();
     let kept = loop {
@@ -271,10 +275,27 @@ async fn container_a_closed_connection_hides_nothing() -> TestResult {
         }
         sleep(Duration::from_millis(50)).await;
     };
-    assert_eq!(
-        kept,
-        [PASSWORD_SET.to_owned(), entry("sign_in", "sign_in_refused")]
-    );
+    let expected = [PASSWORD_SET.to_owned(), entry("sign_in", "sign_in_refused")];
+    assert_eq!(kept, expected);
     assert_eq!(infra.database.number(FAILURES).await?, 1);
     infra.stop_without_a_secret_in_the_log(&[password]).await
+}
+
+/// No connection is open any more, so the Server must wait for the attempt itself before it stops.
+#[tokio::test]
+async fn container_a_stop_waits_for_the_entry_of_a_closed_connection() -> TestResult {
+    let mut infra = Infra::start("stop_waits").await?;
+    let password = infra.set_password()?;
+    try_and_leave(&infra).await?;
+    let begin = Instant::now();
+    // From the count to the entry, the Server checks the password.
+    while infra.database.number(FAILURES).await? == 0 {
+        assert!(begin.elapsed() < Duration::from_secs(10), "no attempt");
+        sleep(Duration::from_millis(5)).await;
+    }
+    let log = infra.stop_program()?;
+    let expected = [PASSWORD_SET.to_owned(), entry("sign_in", "sign_in_refused")];
+    assert_eq!(entries(&infra).await?, expected);
+    assert!(!log.contains(&password), "the log has the password");
+    infra.database.remove().await
 }

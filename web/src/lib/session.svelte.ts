@@ -1,4 +1,5 @@
 // Who uses the page, and whether the session is open.
+import { createContext } from 'svelte';
 import { getSession, type Session, signIn, signOut } from '#lib/api/client.js';
 import type { Cause } from '#lib/server-status.svelte.js';
 
@@ -12,6 +13,9 @@ export type SignInProblem =
 export function causeOf(refusal: string | undefined): Cause {
 	return refusal === 'not_ready' ? 'database' : 'unreachable';
 }
+
+/** The layout gives it to each page, so that a refused answer can close the page. */
+export const [getSessionStatus, setSessionStatus] = createContext<SessionStatus>();
 
 /** Knows who uses the page. The server decides again at each request what this person may do. */
 export class SessionStatus {

@@ -123,8 +123,13 @@ test('each refusal has its reason in words', async ({ page, server }) => {
 	server.history = codes.map((code, number) =>
 		entry(`2026-03-10T09:${59 - number}:00.000000Z`, 'sign_in', 'not_signed_in', code)
 	);
+	// The page has no words for this code, for example during an upgrade.
+	server.history.push(
+		entry('2026-03-10T08:00:00.000000Z', 'sign_in', 'not_signed_in', 'a_later_code')
+	);
 	await page.goto('/history');
-	await expect(rows(page)).toHaveCount(codes.length);
+	await expect(rows(page)).toHaveCount(codes.length + 1);
+	await expectReadable(rows(page).last().getByText(REASONS.unknown, { exact: true }));
 	for (const [number, reason] of Object.values(REASONS).entries()) {
 		await expectReadable(rows(page).nth(number).getByText(reason, { exact: true }));
 	}
@@ -219,6 +224,8 @@ for (const { name, answer } of [
 		await tryAgain(page).click();
 		await expect(rows(page)).toHaveCount(25);
 		await expect(page.getByRole('alert')).toHaveCount(0);
+		// The button with the focus went away.
+		await expect(title(page)).toBeFocused();
 		expect(server.historyAsked).toEqual([null, null]);
 	});
 }

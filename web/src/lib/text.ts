@@ -15,6 +15,45 @@ export const text = {
 		detail:
 			'This version of Infra cannot add a Machine. So it finds no vulnerabilities and updates nothing.'
 	},
+	history: {
+		title: 'History',
+		summary: 'Nobody can edit or delete an entry. Entries stay for one year.',
+		detailTitle: 'What the History keeps',
+		detail: [
+			'Each sign-in, each sign-out and each new password has an entry. A request to change something that Infra refused has one too.',
+			'Without a session, Infra keeps ten refusals of one kind in ten minutes. So nobody can fill the History from outside.',
+			'The days and the times are in the time zone of this browser.'
+		],
+		none: 'There are no entries yet.',
+		failed: 'Infra cannot show the entries.',
+		notReadable: 'Infra does not know the entry in this address.',
+		tryAgain: 'Try again',
+		trying: 'Trying…',
+		pages: 'Pages of the History',
+		older: 'Older entries',
+		newest: 'Newest entries',
+		actions: {
+			sign_in: { done: 'Signed in', refused: 'Sign-in refused' },
+			sign_out: { done: 'Signed out', refused: 'Sign-out refused' },
+			password_set: { done: 'New password set', refused: 'New password refused' }
+		},
+		people: {
+			local_account: 'Local account',
+			host_command: 'Command on the host',
+			not_signed_in: 'Not signed in'
+		},
+		/** For a code that is not here, the page uses `unknown`. */
+		refusals: {
+			sign_in_refused: 'The password was wrong, or no password was set.',
+			too_many_attempts: 'There were too many attempts.',
+			wrong_origin: 'The request came from another address.',
+			signed_out: 'There was no session.',
+			forbidden: 'The Roles did not permit this.',
+			sign_in_too_old: 'The sign-in was older than 15 minutes.',
+			unknown: 'Infra did not record the reason.'
+		},
+		moreCanFollow: 'More refusals of this kind can follow without an entry.'
+	},
 	settings: {
 		title: 'Settings',
 		summary: 'Your own settings are here.'
@@ -87,10 +126,23 @@ function waitInWords(seconds: number): string {
 }
 
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+const fullDay = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long' });
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 
 /** "09:12" for a time of today, "23 Dec, 09:12" for an earlier day. */
 export function timeInWords(time: number, now: number): string {
 	const isToday = new Date(time).toDateString() === new Date(now).toDateString();
 	return isToday ? clock.format(time) : `${day.format(time)}, ${clock.format(time)}`;
+}
+
+/** "10 March 2026" and "09:12", in the time zone of the browser. */
+export function dayAndTimeInWords(time: string): { day: string; time: string } {
+	const date = new Date(time);
+	return { day: fullDay.format(date), time: clock.format(date) };
+}
+
+/** The reason of a refusal, from its code in the History. */
+export function refusalInWords(code: string): string {
+	const { refusals } = text.history;
+	return Object.hasOwn(refusals, code) ? refusals[code as keyof typeof refusals] : refusals.unknown;
 }

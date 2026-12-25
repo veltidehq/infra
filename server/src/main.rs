@@ -1,6 +1,7 @@
 //! Starts Infra: reads the settings, opens the database and connects the modules.
 
 mod access;
+mod history;
 mod httpapi;
 
 use std::env;
@@ -18,6 +19,7 @@ use tokio::net::TcpListener;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::{oneshot, watch};
 use tokio::time::{sleep, timeout};
+use tokio_util::task::TaskTracker;
 use tracing_subscriber::EnvFilter;
 use url::{Host, Url};
 use uuid::Uuid;
@@ -171,13 +173,18 @@ async fn run() -> Result<()> {
         .with_context(|| format!("cannot listen on {}", config.listen))?;
     tracing::info!(address = %listener.local_addr()?, "Infra listens");
     let (begin_stop, stop_begins) = oneshot::channel::<()>();
+    let changes = TaskTracker::new();
+    let router = httpapi::router(
+        pool.clone(),
+        has_lock,
+        config.origin,
+        &config.web,
+        changes.clone(),
+    );
     let mut server = pin!(
-        axum::serve(
-            listener,
-            httpapi::router(pool.clone(), has_lock, config.origin, &config.web)
-        )
-        .with_graceful_shutdown(async { stop_begins.await.unwrap_or_default() })
-        .into_future()
+        axum::serve(httpapi::Connections(listener), router)
+            .with_graceful_shutdown(async { stop_begins.await.unwrap_or_default() })
+            .into_future()
     );
     tokio::select! {
         ended = &mut server => return Ok(ended?),
@@ -187,6 +194,9 @@ async fn run() -> Result<()> {
     drop(begin_stop);
     let finish = async {
         server.await?;
+        // A change whose browser left has no connection any more.
+        changes.close();
+        changes.wait().await;
         pool.close().await;
         anyhow::Ok(())
     };

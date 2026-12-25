@@ -4,6 +4,7 @@ mod access_check;
 mod answers;
 mod contract;
 mod log;
+mod refusals;
 
 use super::*;
 use axum::body::{Body, to_bytes};
@@ -28,7 +29,13 @@ async fn send(test: &str, port: u16, request: Request) -> Response {
     let url = format!("postgres://infra:hidden@127.0.0.1:{port}/infra");
     let (_state, has_lock) = watch::channel(true);
     let pool = PgPool::connect_lazy(&url).unwrap();
-    let router = router(pool, has_lock, HeaderValue::from_static(INFRA), &web);
+    let router = router(
+        pool,
+        has_lock,
+        HeaderValue::from_static(INFRA),
+        &web,
+        TaskTracker::new(),
+    );
     let response = router.oneshot(request).await.unwrap();
     std::fs::remove_dir_all(web).unwrap();
     response
@@ -209,7 +216,8 @@ async fn each_answer_has_the_protection_headers() {
     }
 }
 
-#[tokio::test]
+/// The clock jumps over the time that the entry of each refusal waits for the database, which is away.
+#[tokio::test(start_paused = true)]
 async fn only_the_own_origin_can_change_something() {
     let wrong: [&[&str]; 9] = [
         &[],
@@ -321,10 +329,10 @@ async fn a_body_has_at_most_16_kib() {
 #[tokio::test(start_paused = true)]
 async fn each_row_of_the_access_list_has_a_route() {
     for row in &OPERATIONS {
-        let request = api_request(row.method.clone(), row.path, &[INFRA], None);
+        let request = api_request(row.method().clone(), row.path, &[INFRA], None);
         let status = send("rows", 1, request).await.status().as_u16();
         let has_route = ![404, 405].contains(&status);
-        assert!(has_route, "{} {}: {status}", row.method, row.path);
+        assert!(has_route, "{} {}: {status}", row.method(), row.path);
     }
 }
 
@@ -366,9 +374,9 @@ async fn a_refusal_ends_in_time_when_the_database_is_away_or_silent() {
     }
 }
 
-/// The session is planted, so the only question to the database is the one that ends it.
+/// The session is planted, so the only question to the database is the one of the operation itself.
 #[tokio::test(start_paused = true)]
-async fn a_sign_out_ends_in_time_when_the_database_goes_silent_after_the_session_check() {
+async fn an_operation_ends_in_time_when_the_database_goes_silent_after_the_session_check() {
     let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("postgres://infra@{}/infra", silent.local_addr().unwrap());
     let pool = PgPool::connect_lazy(&url).unwrap();
@@ -376,16 +384,23 @@ async fn a_sign_out_ends_in_time_when_the_database_goes_silent_after_the_session
     let find_session = move |_| async move { Ok(administrator()) };
     let origin = HeaderValue::from_static(INFRA);
     let api = api(
-        access::api_routes(),
+        access::api_routes().merge(history::api_routes()),
         &OPERATIONS,
         find_session,
+        async |_| {},
         pool,
         origin,
+        TaskTracker::new(),
     );
-    let start = tokio::time::Instant::now();
-    let request = api_request(Method::DELETE, CURRENT, &[INFRA], None);
-    assert_not_ready(read(api.oneshot(request).await.unwrap()).await);
-    assert!(start.elapsed() < Duration::from_millis(2400));
+    for (method, path) in [
+        (Method::DELETE, CURRENT),
+        (Method::GET, "/api/v1/history-entries"),
+    ] {
+        let start = tokio::time::Instant::now();
+        let request = api_request(method, path, &[INFRA], None);
+        assert_not_ready(read(api.clone().oneshot(request).await.unwrap()).await);
+        assert!(start.elapsed() < Duration::from_millis(2400), "{path}");
+    }
 }
 
 async fn read_answer(test: &str, port: u16, request: Request) -> (StatusCode, String) {

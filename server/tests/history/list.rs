@@ -23,6 +23,11 @@ const OLDER_REFUSALS: &str = "
         'sign_out', 'not_signed_in', 'refused', 'wrong_origin', number % 10 = 9
     FROM generate_series(1, 47, 2) AS number";
 
+/// The time of another zone, so the answer shows whether the API gives UTC.
+const OLD_ENTRY: &str = "
+    INSERT INTO history.entries (id, occurred_at, action, person, result)
+    VALUES (gen_random_uuid(), '2026-01-01 12:30:05.000123+13', 'sign_out', 'local_account', 'done')";
+
 /// Each entry as the API shows it, the newest first. With the same time, the larger ID is first.
 const EXPECTED: &str = "
     SELECT jsonb_build_object('id', id, 'action', action, 'person', person, 'result', result,
@@ -86,14 +91,15 @@ async fn container_a_bad_cursor_is_refused() -> TestResult {
     let infra = Infra::start("cursor").await?;
     let password = infra.set_password()?;
     let mut browser = signed_in_browser(&infra, &password).await?;
+    infra.database.change(OLD_ENTRY).await?;
     let known = "SELECT id::text FROM history.entries ORDER BY occurred_at DESC LIMIT 1";
     let known = infra.database.text(known).await?;
     let good = browser.get(&format!("{LIST}?cursor={known}")).await?;
     assert_eq!(good.status, 200, "{good:?}");
-    assert_eq!(
-        good.json()?["history_entries"].as_array().map(Vec::len),
-        Some(1)
-    );
+    let good = good.json()?;
+    let older = good["history_entries"].as_array().ok_or("no entries")?;
+    assert_eq!(older.len(), 2, "the password and the old entry");
+    assert_eq!(older[1]["occurred_at"], "2025-12-31T23:30:05.000123Z");
 
     let unknown = Uuid::now_v7();
     for (name, query) in [

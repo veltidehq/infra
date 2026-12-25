@@ -127,11 +127,15 @@ async fn assert_only_the_hash_is_stored(infra: &Infra, password: &str) -> TestRe
     Ok(salt.clone())
 }
 
-/// The cookie values of the browsers, for the check that the log has no secret.
+/// The cookie values of the browsers and the hash of each, for the check that the log has no secret.
 fn secrets(passwords: &[&str], browsers: &[&Browser]) -> Vec<String> {
     let mut secrets: Vec<_> = passwords.iter().map(|&one| one.to_owned()).collect();
     for browser in browsers {
-        secrets.extend(browser.cookie_values.iter().cloned());
+        for value in &browser.cookie_values {
+            let hash = digest::digest(&digest::SHA256, value.as_bytes());
+            secrets.extend(forms_in_a_log(hash.as_ref()));
+            secrets.push(value.clone());
+        }
     }
     secrets
 }
@@ -273,10 +277,10 @@ async fn container_the_administrator_signs_in() -> TestResult {
     // The first sign changes, because the last one of 43 has bits that are not part of the 256.
     let first_sign = if secret.starts_with('A') { "B" } else { "A" };
     let changed = format!("{first_sign}{}", &secret[1..]);
-    for unknown in [changed.as_str(), "A", "not-base64url!"] {
+    for unknown in [changed.as_str(), "AAAAA", "not-base64url!"] {
         let current = browser_with(&infra, unknown).get(CURRENT).await?;
         assert_eq!(refusal(&current), refused(401, "signed_out"));
-        let repeats_it = current.body.contains(&changed);
+        let repeats_it = current.body.contains(unknown);
         assert!(!repeats_it, "the answer has the cookie value");
     }
 
@@ -296,7 +300,6 @@ async fn container_the_administrator_signs_in() -> TestResult {
     assert_eq!(rows, 1, "a sign-in removes each ended session");
 
     let mut secrets = secrets(&[&password], &[&browser, &other]);
-    secrets.extend(forms_in_a_log(hash.as_ref()));
     let password_hash: Vec<u8> = sqlx::query_scalar(PASSWORD_HASH)
         .fetch_one(&infra.database.pool)
         .await?;
@@ -384,7 +387,7 @@ async fn container_a_read_changes_nothing() -> TestResult {
     let is_read = |operation: &&contract::Operation| operation.method == "GET";
     let reads: Vec<_> = operations.iter().filter(is_read).collect();
     let reads: Vec<_> = reads.iter().map(|read| read.path.as_str()).collect();
-    for known in [METHODS, CURRENT] {
+    for known in [METHODS, CURRENT, "/api/v1/history-entries"] {
         assert!(reads.contains(&known), "{known} in {reads:?}");
     }
 
