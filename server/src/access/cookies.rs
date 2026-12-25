@@ -62,4 +62,14 @@ mod tests {
         let headers = HeaderMap::from_iter([(COOKIE, other)]);
         assert_eq!(session_value(&headers), None);
     }
+
+    /// HTTP/2 permits a browser to send its cookies in more than one header.
+    #[test]
+    fn the_session_can_be_in_the_second_cookie_header() {
+        let mut headers = HeaderMap::new();
+        headers.append(COOKIE, HeaderValue::from_static("theme=dark"));
+        let second = HeaderValue::from_static("__Host-infra-session=a-value");
+        headers.append(COOKIE, second);
+        assert_eq!(session_value(&headers), Some("a-value"));
+    }
 }

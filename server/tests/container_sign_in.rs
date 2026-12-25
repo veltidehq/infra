@@ -5,11 +5,14 @@ mod attempts;
 mod closed;
 mod contract;
 mod running_infra;
+mod tables;
 
 use std::error::Error;
 use std::num::NonZeroU32;
 
 use aws_lc_rs::{digest, pbkdf2};
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use running_infra::{Answer, Browser, Database, Infra, command};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -25,9 +28,8 @@ const SESSION_ROWS: &str = "SELECT count(*) FROM access.sessions";
 const FAILURES: &str =
     "SELECT coalesce(max(failed_attempts), -1)::bigint FROM access.local_accounts";
 const SESSION_ROW: &str = "SELECT one::text FROM access.sessions AS one";
-/// The hashes in hexadecimal digits, as a log would show them.
-const TOKEN_HASH: &str = "SELECT encode(token_hash, 'hex') FROM access.sessions";
-const PASSWORD_HASH: &str = "SELECT encode(password_hash, 'hex') FROM access.local_accounts";
+const TOKEN_HASH: &str = "SELECT token_hash FROM access.sessions";
+const PASSWORD_HASH: &str = "SELECT password_hash FROM access.local_accounts";
 const END_SESSIONS: &str = "UPDATE access.sessions SET expires_at = now() - interval '1 second'";
 const BODY_LIMIT: usize = 16 * 1024;
 
@@ -131,6 +133,16 @@ fn secrets(passwords: &[&str], browsers: &[&Browser]) -> Vec<String> {
         secrets.extend(browser.cookie_values.iter().cloned());
     }
     secrets
+}
+
+/// The forms in which a log can show a hash: hexadecimal digits, a list of numbers and base64.
+fn forms_in_a_log(hash: &[u8]) -> [String; 4] {
+    [
+        hash.iter().map(|byte| format!("{byte:02x}")).collect(),
+        format!("{hash:?}"),
+        STANDARD_NO_PAD.encode(hash),
+        URL_SAFE_NO_PAD.encode(hash),
+    ]
 }
 
 #[tokio::test]
@@ -240,13 +252,12 @@ async fn container_the_administrator_signs_in() -> TestResult {
         has_256_bits,
         "the cookie value is not 256 bits in base64url"
     );
-    let hashes: Vec<Vec<u8>> = sqlx::query_scalar("SELECT token_hash FROM access.sessions")
+    let hashes: Vec<Vec<u8>> = sqlx::query_scalar(TOKEN_HASH)
         .fetch_all(&infra.database.pool)
         .await?;
     let hash = digest::digest(&digest::SHA256, secret.as_bytes());
     let has_only_the_hash = hashes == [hash.as_ref()];
     assert!(has_only_the_hash, "the database has only the SHA-256");
-    let hash_in_log = infra.database.text(TOKEN_HASH).await?;
     let row = infra.database.text(SESSION_ROW).await?;
     assert!(!row.contains(&secret), "a column has the cookie value");
     let seconds =
@@ -264,6 +275,8 @@ async fn container_the_administrator_signs_in() -> TestResult {
     for unknown in [changed.as_str(), "A", "not-base64url!"] {
         let current = browser_with(&infra, unknown).get(CURRENT).await?;
         assert_eq!(refusal(&current), refused(401, "signed_out"));
+        let repeats_it = current.body.contains(&changed);
+        assert!(!repeats_it, "the answer has the cookie value");
     }
 
     let again = browser.sign_in(&password).await?;
@@ -282,7 +295,11 @@ async fn container_the_administrator_signs_in() -> TestResult {
     assert_eq!(rows, 1, "a sign-in removes each ended session");
 
     let mut secrets = secrets(&[&password], &[&browser, &other]);
-    secrets.extend([hash_in_log, infra.database.text(PASSWORD_HASH).await?]);
+    secrets.extend(forms_in_a_log(hash.as_ref()));
+    let password_hash: Vec<u8> = sqlx::query_scalar(PASSWORD_HASH)
+        .fetch_one(&infra.database.pool)
+        .await?;
+    secrets.extend(forms_in_a_log(&password_hash));
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }
 
@@ -297,6 +314,9 @@ async fn container_a_request_that_infra_cannot_read_is_no_attempt() -> TestResul
     let with_name = json!({"password": password, "name": "administrator"}).to_string();
     let as_form = format!("password={password}");
     let as_list = json!([password]).to_string();
+    // A JSON error repeats the password at these two places, so the log at the end must not have it.
+    let as_text = json!(password).to_string();
+    let as_field = json!({ password.as_str(): "" }).to_string();
     // The longest body that Infra reads, and one byte more.
     let padding = BODY_LIMIT - r#"{"password":""}"#.len();
     let longest = json!({"password": "x".repeat(padding)}).to_string();
@@ -311,6 +331,8 @@ async fn container_a_request_that_infra_cannot_read_is_no_attempt() -> TestResul
         ("no JSON", Some((json, as_form.as_str()))),
         ("an unknown field", Some((json, with_name.as_str()))),
         ("a list", Some((json, as_list.as_str()))),
+        ("only a text", Some((json, as_text.as_str()))),
+        ("the password as a field", Some((json, as_field.as_str()))),
         ("another Content-Type", Some(("text/plain", good.as_str()))),
         (
             "a form",
@@ -331,6 +353,8 @@ async fn container_a_request_that_infra_cannot_read_is_no_attempt() -> TestResul
             .await?;
         assert_eq!(refusal(&answer), refused(400, "invalid_request"), "{name}");
         assert_eq!(answer.headers("set-cookie"), [""; 0], "{name}");
+        let repeats_it = answer.body.contains(&password);
+        assert!(!repeats_it, "{name}: the answer has the password");
     }
     assert_eq!(infra.database.number(FAILURES).await?, 0);
     assert_eq!(infra.database.number(SESSION_ROWS).await?, 0);
@@ -375,7 +399,7 @@ async fn container_a_read_changes_nothing() -> TestResult {
                 session_status = answer.status;
             }
             let head = browser.send("HEAD", path, &[]).await?;
-            assert_eq!(head.body, "", "HEAD {path}, {state}");
+            assert_eq!(head.status, answer.status, "HEAD {path}, {state}");
         }
         let after = infra.database.text(ROWS).await?;
         let is_same = before == after;

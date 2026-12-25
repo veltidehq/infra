@@ -188,7 +188,14 @@ fn infra_url_is_https_or_this_machine_without_more() -> TestResult {
         format!("https://infra.example?x={PASSWORD}"),
         format!("https://admin:{PASSWORD}@infra.example"),
         format!("https://{PASSWORD}@infra.example"),
+        format!("https://:{PASSWORD}@infra.example"),
         format!("ftp://{PASSWORD}.example"),
+        "ftp://localhost".to_owned(),
+        // Each of these looks like this machine, but the browser would send the cookie without https.
+        format!("http://localhost.{PASSWORD}.example"),
+        "http://0.0.0.0:8080".to_owned(),
+        "http://10.1.2.3:8080".to_owned(),
+        "http://[2001:db8::1]:8080".to_owned(),
         format!("{PASSWORD}.example"),
         String::new(),
     ] {
@@ -245,6 +252,8 @@ fn set_password(address: &str) -> std::io::Result<Output> {
         .arg("set-password")
         .env_clear()
         .env("DATABASE_URL", &url)
+        // Shows a log that the command must not have.
+        .env("RUST_LOG", "trace")
         .output()
 }
 

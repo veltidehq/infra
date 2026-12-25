@@ -162,6 +162,8 @@ pub fn command(database_url: &str, arguments: &[&str]) -> std::io::Result<Output
         .args(arguments)
         .env_clear()
         .env("DATABASE_URL", database_url)
+        // Shows a log that the command must not have: a log on the standard output is no password.
+        .env("RUST_LOG", "trace")
         .output()
 }
 

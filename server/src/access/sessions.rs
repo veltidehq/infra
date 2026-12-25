@@ -112,3 +112,44 @@ pub async fn end(pool: &PgPool, session: &Session) -> Result<(), Error> {
     in_time(delete).await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn a_secret_has_256_random_bits() {
+        let mut seen = vec![BTreeSet::new(); 32];
+        for _ in 0..100 {
+            let secret = URL_SAFE_NO_PAD.decode(new_secret().unwrap()).unwrap();
+            assert_eq!(secret.len(), 32);
+            for (place, byte) in secret.into_iter().enumerate() {
+                seen[place].insert(byte);
+            }
+        }
+        // A byte that is not random has the same value each time.
+        assert!(seen.iter().all(|bytes| bytes.len() > 1));
+    }
+
+    #[test]
+    fn the_database_gets_the_sha_256_of_a_secret() {
+        // The first example of FIPS 180-4.
+        let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let hash: String = hash("abc").iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hash, expected);
+    }
+
+    #[test]
+    fn the_local_account_is_always_an_administrator() {
+        for is_recent in [true, false] {
+            let session = Session::of_the_local_account(is_recent, Vec::new());
+            let expected =
+                json!({"account": "local", "roles": ["administrator"], "is_recent": is_recent});
+            assert_eq!(json!(session), expected);
+            let permissions = Role::Administrator.permissions();
+            assert!(permissions.iter().all(|one| session.permits(*one)));
+        }
+    }
+}

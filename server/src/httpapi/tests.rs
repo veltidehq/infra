@@ -1,10 +1,11 @@
 mod access_check;
 mod answers;
 mod contract;
+mod log;
 
 use super::*;
 use axum::body::{Body, to_bytes};
-use axum::http::header::COOKIE;
+use axum::http::header::{CONTENT_TYPE, COOKIE};
 use std::time::Instant;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
@@ -70,13 +71,19 @@ fn api_request(method: Method, path: &str, origins: &[&str], cookie: Option<&str
     request.body(Body::empty()).unwrap()
 }
 
+const JSON: Option<&str> = Some("application/json");
+
 fn sign_in_request() -> Request {
+    sign_in_with(JSON, r#"{"password":"a-guess"}"#.to_owned())
+}
+
+fn sign_in_with(content_type: Option<&'static str>, body: String) -> Request {
     let mut request = api_request(Method::POST, "/api/v1/sessions", &[INFRA], None);
-    let content_type = HeaderValue::from_static("application/json");
-    request
-        .headers_mut()
-        .insert(http::header::CONTENT_TYPE, content_type);
-    *request.body_mut() = Body::from(r#"{"password":"a-guess"}"#);
+    if let Some(content_type) = content_type {
+        let content_type = HeaderValue::from_static(content_type);
+        request.headers_mut().insert(CONTENT_TYPE, content_type);
+    }
+    *request.body_mut() = Body::from(body);
     request
 }
 
@@ -218,6 +225,8 @@ async fn only_the_own_origin_can_change_something() {
         Method::PATCH,
         Method::DELETE,
         Method::OPTIONS,
+        Method::TRACE,
+        Method::CONNECT,
         // Each method that is not a read needs the own origin, also one that nobody uses.
         Method::from_bytes(b"PURGE").unwrap(),
     ];
@@ -225,9 +234,11 @@ async fn only_the_own_origin_can_change_something() {
         for method in &changes {
             for path in [CURRENT, "/api/v1/unknown", "/api"] {
                 let request = api_request(method.clone(), path, origins, COOKIE_OF_A_SESSION);
-                let answer = refusal(send("origin", 1, request).await).await;
+                let answer = send("origin", 1, request).await;
+                let name = format!("{method} {path} {origins:?}");
+                assert_eq!(answer.headers()[CACHE_CONTROL], "no-store", "{name}");
                 let expected = refused(403, "wrong_origin");
-                assert_eq!(answer, expected, "{method} {path} {origins:?}");
+                assert_eq!(refusal(answer).await, expected, "{name}");
             }
         }
     }
@@ -267,17 +278,38 @@ async fn an_unknown_address_or_method_needs_no_session() {
 /// The input comes before the database: with the database away, another order would answer `not_ready`.
 #[tokio::test]
 async fn a_body_that_infra_cannot_read_is_refused_before_the_database() {
-    for body in [
-        r#"["a-guess"]"#,
-        r#"{"password":"a-guess","name":"administrator"}"#,
-        r#"{"password":1}"#,
-        "password=a-guess",
-        "",
+    let good = r#"{"password":"a-guess"}"#;
+    let form = "application/x-www-form-urlencoded";
+    for (content_type, body) in [
+        (JSON, r#"["a-guess"]"#),
+        (JSON, r#"{"password":"a-guess","name":"administrator"}"#),
+        (JSON, r#"{"password":1}"#),
+        (JSON, "password=a-guess"),
+        (JSON, ""),
+        (None, good),
+        (Some("text/plain"), good),
+        (Some(form), good),
+        (Some(form), "password=a-guess"),
     ] {
-        let mut request = sign_in_request();
-        *request.body_mut() = Body::from(body);
+        let request = sign_in_with(content_type, body.to_owned());
         let answer = refusal(send("input", 1, request).await).await;
-        assert_eq!(answer, refused(400, "invalid_request"), "{body}");
+        let expected = refused(400, "invalid_request");
+        assert_eq!(answer, expected, "{content_type:?} {body}");
+    }
+}
+
+/// Infra reads the longest body and goes on to the database, which is away.
+#[tokio::test(start_paused = true)]
+async fn a_body_has_at_most_16_kib() {
+    let around = r#"{"password":""}"#.len();
+    for (length, expected) in [
+        (16 * 1024, refused(503, "not_ready")),
+        (16 * 1024 + 1, refused(400, "invalid_request")),
+    ] {
+        let body = json!({"password": "x".repeat(length - around)}).to_string();
+        assert_eq!(body.len(), length);
+        let answer = send("length", 1, sign_in_with(JSON, body)).await;
+        assert_eq!(refusal(answer).await, expected, "{length}");
     }
 }
 
@@ -310,6 +342,28 @@ async fn each_operation_ends_in_time_when_the_database_is_away_or_silent() {
             assert!(start.elapsed() < Duration::from_millis(2400));
         }
     }
+}
+
+/// The session is planted, so the only question to the database is the one that ends it.
+#[tokio::test(start_paused = true)]
+async fn a_sign_out_ends_in_time_when_the_database_goes_silent_after_the_session_check() {
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("postgres://infra@{}/infra", silent.local_addr().unwrap());
+    let pool = PgPool::connect_lazy(&url).unwrap();
+    let administrator = || Session::planted(vec![access::Role::Administrator], true);
+    let find_session = move |_| async move { Ok(administrator()) };
+    let origin = HeaderValue::from_static(INFRA);
+    let api = api(
+        access::api_routes(),
+        &OPERATIONS,
+        find_session,
+        pool,
+        origin,
+    );
+    let start = tokio::time::Instant::now();
+    let request = api_request(Method::DELETE, CURRENT, &[INFRA], None);
+    assert_not_ready(read(api.oneshot(request).await.unwrap()).await);
+    assert!(start.elapsed() < Duration::from_millis(2400));
 }
 
 async fn read_answer(test: &str, port: u16, request: Request) -> (StatusCode, String) {

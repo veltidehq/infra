@@ -36,14 +36,19 @@ fn docker_compose(files: &[&str], arguments: &[&str]) -> TestResult<String> {
 }
 
 fn run_compose(files: &[&str], arguments: &[&str]) -> std::io::Result<Output> {
-    Command::new("docker")
+    compose_command(files, arguments).output()
+}
+
+fn compose_command(files: &[&str], arguments: &[&str]) -> Command {
+    let mut command = Command::new("docker");
+    command
         // A project name of its own, so that the test never removes the data of a real installation.
         .args(["compose", "--project-name", "infra-test"])
         .args(files.iter().flat_map(|file| ["--file", file]))
         .args(arguments)
         .env("INFRA_DATABASE_PASSWORD", PASSWORD)
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
-        .output()
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+    command
 }
 
 /// Removes the containers and the volume, also after a failure.
@@ -410,6 +415,19 @@ fn container_compose_publishes_only_the_interface_on_this_machine() -> TestResul
     assert_eq!(ports[0]["host_ip"], "127.0.0.1");
     assert_eq!(ports[0]["published"], "8080");
     assert!(config["services"]["db"]["ports"].is_null());
+    Ok(())
+}
+
+/// Behind a proxy, Infra refuses each sign-in when the address of the operator does not arrive.
+#[test]
+fn container_compose_passes_the_address_of_infra_on() -> TestResult {
+    let address = "https://infra.example";
+    let output = compose_command(&[COMPOSE_FILE], &["config", "--format", "json"])
+        .env("INFRA_URL", address)
+        .output()?;
+    let config: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let settings = &config["services"]["server"]["environment"];
+    assert_eq!(settings["INFRA_URL"], address);
     Ok(())
 }
 

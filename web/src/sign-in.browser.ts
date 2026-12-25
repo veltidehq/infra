@@ -1,10 +1,11 @@
 import type { Page } from '@playwright/test';
 import {
-	type Answer,
 	PASSWORD,
 	administrator,
 	answers,
 	expect,
+	expectSeen,
+	hold,
 	test,
 	tooManyAttempts
 } from './built-interface';
@@ -35,14 +36,18 @@ test('without a password, the page names the command', async ({ page, server }) 
 	server.localAccount = 'no_password';
 	await page.goto('/settings/personal');
 	await expect(pageName(page, NO_PASSWORD)).toBeVisible();
-	await expect(page.getByText('infra-server set-password', { exact: true })).toBeVisible();
-	await expect(page.getByText(COMPOSE_COMMAND)).toBeVisible();
+	await expect(page).toHaveTitle(`${NO_PASSWORD} - Infra`);
+	// By their role, so that a screen reader gets them too.
+	const paragraph = page.getByRole('paragraph');
+	const command = page.getByText('infra-server set-password', { exact: true });
+	await expectSeen(paragraph.and(command));
+	await expectSeen(paragraph.and(page.getByText(COMPOSE_COMMAND)));
 	await expect(passwordField(page)).toHaveCount(0);
 	await expect(signInButton(page)).toHaveCount(0);
 	await expect(shell(page)).toHaveCount(0);
 	await expect(pageName(page, 'Settings')).toHaveCount(0);
 
-	// Somebody ran the command, and the page did not ask again by itself.
+	// Somebody ran the command. Until now, the page asked one time and not two times at once.
 	server.localAccount = 'on';
 	expect(server.methodsAsked).toBe(1);
 	await page.getByRole('button', { name: 'Check again' }).click();
@@ -84,6 +89,7 @@ test('a sign-in at /sign-in opens Home', async ({ page, server }) => {
 	await page.keyboard.press('Enter');
 	await expect(pageName(page, 'Home')).toBeVisible();
 	await expect(page).toHaveURL('/');
+	await expect(page.getByText(/sign in/i)).toHaveCount(0);
 	expect(server.signIns).toEqual([PASSWORD]);
 });
 
@@ -92,8 +98,8 @@ test('the user menu shows the local account and its Role', async ({ page, server
 	await expect(userMenu(page)).toBeVisible();
 	await userMenu(page).click();
 	const menu = page.getByRole('menu');
-	await expect(menu).toContainText(/local account/i);
-	await expect(menu).toContainText(/administrator/i);
+	await expectSeen(menu.getByText('Local account'));
+	await expectSeen(menu.getByText('Administrator'));
 	await expect(menu.getByRole('menuitem', { name: 'Sign out' })).toBeVisible();
 	expect(server.sessionAsked).toBe(1);
 	await expect(passwordField(page)).toHaveCount(0);
@@ -109,6 +115,8 @@ test('a refused sign-in does not say why', async ({ page, server }) => {
 	await expect(passwordField(page)).toHaveAttribute('aria-invalid', 'true');
 	// One sentence at the field, and not the text of the server.
 	await expect(passwordField(page)).toHaveAccessibleDescription(/^[^.!?]+[.!?]$/);
+	await expect(page.getByRole('alert')).toHaveText('Infra did not accept this password.');
+	await expectSeen(page.getByRole('alert'));
 	await expect(page.getByText('message-of-the-server')).toHaveCount(0);
 	await expect(shell(page)).toHaveCount(0);
 	expect(server.signIns).toEqual(['not-the-password']);
@@ -135,7 +143,8 @@ for (const { seconds, wait } of [
 		await expect(passwordField(page)).toBeVisible();
 		await passwordField(page).fill(PASSWORD);
 		await signInButton(page).click();
-		await expect(page.getByText(wait).first()).toBeVisible();
+		await expect(page.getByRole('alert')).toHaveText(wait);
+		await expectSeen(page.getByRole('alert'));
 		await expect(page.getByText('message-of-the-server')).toHaveCount(0);
 		await expect(shell(page)).toHaveCount(0);
 		expect(server.signIns).toEqual([PASSWORD]);
@@ -193,8 +202,8 @@ test('the form accepts a pasted password and has no puzzle', async ({ page, cont
 	await expect(form.getByRole('button')).toHaveText(['Sign in']);
 	await expect(page.locator('iframe, canvas')).toHaveCount(0);
 
-	// Longer than each password of the command: the form must not cut it.
-	const long = `${PASSWORD}-${'x'.repeat(200)}`;
+	// Much longer than each password of the command: the form must not cut it.
+	const long = `${PASSWORD}-${'x'.repeat(2000)}`;
 	await paste(page, long);
 	await expect(field).toHaveValue(long);
 	await signInButton(page).click();
@@ -216,7 +225,7 @@ test('Sign out ends the session and shows the sign-in page', async ({ page, serv
 	await expect(passwordField(page)).toBeVisible();
 	expect(server.signOuts).toBe(1);
 	expect(server.session).toBeUndefined();
-	await expect(page.getByText(/signed out/i)).toBeVisible();
+	await expectSeen(page.getByText('You signed out.'));
 	await expect(page.getByText(/session ended/i)).toHaveCount(0);
 	await expect(shell(page)).toHaveCount(0);
 	await expect(pageName(page, 'Settings')).toHaveCount(0);
@@ -230,7 +239,9 @@ test('a session that ended asks for the password, then opens the same address', 
 	await expect(userMenu(page)).toBeVisible();
 	server.session = undefined;
 	await shell(page).getByRole('link', { name: 'Settings' }).click();
-	await expect(page.getByText(/session ended/i)).toBeVisible();
+	await expectSeen(page.getByText('Your session ended.'));
+	await expect(pageName(page, 'Sign in')).toBeFocused();
+	await expect(page).toHaveTitle('Sign in - Infra');
 	await expect(shell(page)).toHaveCount(0);
 	await expect(pageName(page, 'Settings')).toHaveCount(0);
 
@@ -253,6 +264,7 @@ for (const { name, answer, sentence } of noState) {
 		await passwordField(page).fill(PASSWORD);
 		await signInButton(page).click();
 		await expect(page.getByRole('alert')).toHaveText(sentence);
+		await expectSeen(page.getByRole('alert'));
 		await expect(passwordField(page)).toHaveValue(PASSWORD);
 		await expect(passwordField(page)).not.toHaveAttribute('aria-invalid', 'true');
 		await expect(shell(page)).toHaveCount(0);
@@ -271,7 +283,10 @@ test('a sign-in from another address names the setting INFRA_URL', async ({ page
 	await expect(passwordField(page)).toBeVisible();
 	await passwordField(page).fill(PASSWORD);
 	await signInButton(page).click();
-	await expect(page.getByText(/INFRA_URL/).first()).toBeVisible();
+	await expect(page.getByRole('alert')).toHaveText(
+		'Infra accepts a sign-in only at its own address. Open the address in its setting INFRA_URL.'
+	);
+	await expectSeen(page.getByRole('alert'));
 	await expect(page.getByText('message-of-the-server')).toHaveCount(0);
 	await expect(shell(page)).toHaveCount(0);
 });
@@ -297,7 +312,8 @@ for (const { name, answer, sentence } of noState) {
 	});
 }
 
-for (const { name, answer } of noState) {
+const noSignOut = [...noState, { name: 'a 401 of a proxy', answer: answers.proxyRefusal }];
+for (const { name, answer } of noSignOut) {
 	test(`a sign-out that fails (${name}) says so, and the page stays`, async ({ page, server }) => {
 		server.signOutAnswer = answer;
 		await page.goto('/settings');
@@ -307,6 +323,11 @@ for (const { name, answer } of noState) {
 		};
 		await signOut();
 		await expect(page.getByRole('alert')).toHaveText('Infra did not sign you out. Try again.');
+		const announced = await page.getByRole('alert').elementHandle();
+		await signOut();
+		// A screen reader says an alert again only when it is a new element.
+		await expect.poll(() => announced?.evaluate((element) => element.isConnected)).toBe(false);
+		await expectSeen(page.getByRole('alert'));
 		await expect(pageName(page, 'Settings')).toBeVisible();
 		await expect(passwordField(page)).toHaveCount(0);
 		// The alert is about the try on this page, so a page change removes it.
@@ -318,7 +339,7 @@ for (const { name, answer } of noState) {
 		await signOut();
 		await expect(passwordField(page)).toBeVisible();
 		await expect(page.getByRole('alert')).toHaveCount(0);
-		expect(server.signOuts).toBe(2);
+		expect(server.signOuts).toBe(3);
 	});
 }
 
@@ -331,6 +352,7 @@ test('the focus goes to the name of the page that takes the place of another one
 	server.localAccount = 'no_password';
 	await page.getByRole('menuitem', { name: 'Sign out' }).click();
 	await expect(pageName(page, NO_PASSWORD)).toBeFocused();
+	await expectSeen(page.getByText('You signed out.'));
 	await page.getByRole('button', { name: 'Check again' }).click();
 	await expect(page.getByRole('status')).toHaveText('There is still no password.');
 	await expect(page.getByRole('button', { name: 'Check again' })).toBeFocused();
@@ -385,16 +407,7 @@ test('a page change without an answer about the session keeps the shell', async 
 	await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-/** Holds each answer about the session until `release`, which gives the session of the administrator. */
-function holdSession() {
-	let release = () => {};
-	const released = new Promise<void>((resolve) => (release = resolve));
-	const answer: Answer = async (route) => {
-		await released;
-		await route.fulfill({ json: administrator });
-	};
-	return { answer, release };
-}
+const holdSession = () => hold((route) => route.fulfill({ json: administrator }));
 
 test('the page shows nothing before it knows who uses it', async ({ page, server }) => {
 	const held = holdSession();

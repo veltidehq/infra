@@ -10,11 +10,13 @@ use super::super::operations::{self, OPERATIONS};
 
 const DECLARED: &str = "      x-access:\n        permission: manage_machines\n        limited_to_machines: false\n        recent_sign_in: true\n";
 
+const SECURITY: &str = "security:\n  - session: []\n";
+
 /// A contract with one operation, whose `x-access` is the text of `access`.
 fn planted(access: &str) -> String {
     let answers =
         "responses:\n        \"403\":\n          description: \"`forbidden`: no permission.\"";
-    format!("paths:\n  /api/v1/machines:\n    post:\n{access}      {answers}\n")
+    format!("{SECURITY}paths:\n  /api/v1/machines:\n    post:\n{access}      {answers}\n")
 }
 
 fn access(permission: &str, recent_sign_in: bool) -> Access {
@@ -67,6 +69,7 @@ fn the_server_enforces_what_the_contract_declares() {
     for operation in openapi::read(&openapi::file().unwrap()).unwrap() {
         // Each refusal is also an answer of the operation, so a reader of the contract sees it.
         let access = &operation.access;
+        let is_sign_in = (&*operation.method, &*operation.path) == ("POST", "/api/v1/sessions");
         let needs_permission = openapi::PERMISSIONS.contains(&&*access.permission);
         for (is_possible, status, code) in [
             (true, 503, "not_ready"),
@@ -74,6 +77,9 @@ fn the_server_enforces_what_the_contract_declares() {
             (needs_permission, 403, "forbidden"),
             (access.recent_sign_in, 403, "sign_in_too_old"),
             (operation.method != "GET", 403, "wrong_origin"),
+            (is_sign_in, 400, "invalid_request"),
+            (is_sign_in, 401, "sign_in_refused"),
+            (is_sign_in, 429, "too_many_attempts"),
         ] {
             let is_named = !is_possible || operation.declares(status, code);
             assert!(is_named, "{} {}: {code}", operation.method, operation.path);
@@ -154,6 +160,10 @@ fn a_wrong_declaration_fails_the_same_check() {
             DECLARED.to_owned() + no_session,
             "`security: []` is only for a public operation",
         ),
+        (
+            DECLARED.to_owned() + "      security:\n        - {}\n",
+            "an operation can only have `security: []`",
+        ),
     ];
     for (declared, expected) in wrong {
         assert_ne!(declared, DECLARED, "{expected}");
@@ -167,7 +177,20 @@ fn a_wrong_declaration_fails_the_same_check() {
     let problem = openapi::read(&(planted(DECLARED) + later)).unwrap_err();
     assert_eq!(problem, "GET /api/v1/later: no x-access");
     assert_eq!(
-        openapi::read("paths: {}").unwrap_err(),
+        openapi::read(&format!("{SECURITY}paths: {{}}")).unwrap_err(),
         "the contract has no operations"
     );
+    // `{}` beside the session, or in its place, says that a request without a session is good too.
+    for security in [
+        "",
+        "security:\n  - {}\n",
+        "security:\n  - session: []\n  - {}\n",
+    ] {
+        let open = planted(DECLARED).replace(SECURITY, security);
+        let problem = openapi::read(&open).unwrap_err();
+        assert_eq!(
+            problem,
+            "the contract does not ask for a session by default"
+        );
+    }
 }

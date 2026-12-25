@@ -62,13 +62,17 @@ test('an open page asks each 30 s, and the band has the time of the last answer'
 	await openAt0912(page);
 	await page.clock.runFor(29_000);
 	expect(server.asked).toBe(1);
+	const second = page.waitForResponse('**/readyz');
 	await page.clock.runFor(1000);
-	await expect.poll(() => server.asked).toBe(2);
-	// The page asks for the session only at a page change, not in the background.
-	expect(server.sessionAsked).toBe(1);
-	const answered = page.waitForResponse('**/readyz');
+	await (await second).finished();
+	expect(server.asked).toBe(2);
+	const third = page.waitForResponse('**/readyz');
 	await page.clock.fastForward('10:00');
-	await (await answered).finished();
+	await (await third).finished();
+	expect(server.asked).toBe(3);
+	// The page asks for the session only at a page change, not in the background.
+	// NOTE: read after the third question, because one that came with the second can be late.
+	expect(server.sessionAsked).toBe(1);
 	await expect(returned(page)).toHaveCount(0);
 	server.answer = answers.networkError;
 	await page.clock.fastForward(30_000);
@@ -206,6 +210,8 @@ test('Try again keeps the focus until the server answers, then moves it to the d
 	await tryAgain(page).click();
 	await expect(band(page)).toHaveCount(0);
 	await expect(detailTitle(page)).toBeFocused();
+	// The session can be over since the failure, also when the page shows one.
+	await expect.poll(() => server.sessionAsked).toBe(2);
 });
 
 test('a disabled button looks disabled', async ({ page, server }) => {
@@ -245,4 +251,6 @@ test('a hidden tab does not ask, and asks at once when it is visible again', asy
 	expect(server.asked).toBe(1);
 	await setVisibility('visible');
 	await expect.poll(() => server.asked).toBe(2);
+	// A question from the moment when the tab was hidden is at the server by now.
+	expect(server.sessionAsked).toBe(1);
 });

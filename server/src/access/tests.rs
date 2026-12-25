@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::error::Error as StdError;
 use std::fmt;
 
+use axum::body::to_bytes;
 use sqlx::error::{DatabaseError, ErrorKind};
 
 use super::*;
@@ -72,4 +73,29 @@ fn a_block_says_how_long_to_wait() {
     assert_eq!(answer.headers()[RETRY_AFTER], "64");
     let refused = Error::SignInRefused.into_response();
     assert!(!refused.headers().contains_key(RETRY_AFTER));
+}
+
+#[tokio::test]
+async fn each_error_has_its_status_and_code() {
+    for (error, status, code) in [
+        (Error::InvalidRequest, 400, "invalid_request"),
+        (Error::SignedOut, 401, "signed_out"),
+        (Error::SignInRefused, 401, "sign_in_refused"),
+        (
+            Error::TooManyAttempts { seconds: 1 },
+            429,
+            "too_many_attempts",
+        ),
+        (Error::NoTables, 503, "not_ready"),
+        (Error::Database("a cause".to_owned()), 503, "not_ready"),
+        (Error::Random, 503, "not_ready"),
+        (Error::Hashing, 503, "not_ready"),
+    ] {
+        let name = error.to_string();
+        let answer = error.into_response();
+        assert_eq!(answer.status().as_u16(), status, "{name}");
+        let body = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"]["code"], code, "{name}");
+    }
 }

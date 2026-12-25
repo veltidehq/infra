@@ -1,7 +1,5 @@
 //! Wrong passwords: the wait that doubles, the block, and each way in which the count starts again.
 
-use std::ops::RangeInclusive;
-
 use tokio::task::JoinSet;
 
 use super::{
@@ -18,8 +16,9 @@ const NOW: &str = "SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint
 const BLOCK_END: &str = "SELECT (extract(epoch FROM max(blocked_until)) * 1000)::bigint \
     FROM access.local_accounts";
 // The test moves the end of a block, so that it waits for none and a short block is surely not over.
+// The half second shows that `Retry-After` is rounded up, and not to the nearest second.
 const EXTEND_BLOCK: &str =
-    "UPDATE access.local_accounts SET blocked_until = now() + interval '40 seconds'";
+    "UPDATE access.local_accounts SET blocked_until = now() + interval '39.5 seconds'";
 const END_BLOCK: &str =
     "UPDATE access.local_accounts SET blocked_until = now() - interval '1 second'";
 /// The two clock readings are whole milliseconds.
@@ -47,21 +46,26 @@ async fn assert_failures(infra: &Infra, expected: i64, state: &str) -> TestResul
     Ok(())
 }
 
-/// During a block, Infra refuses each password with the time that is left, and sets no cookie.
-async fn assert_blocked(
-    infra: &Infra,
-    passwords: &[&str],
-    seconds_left: RangeInclusive<i64>,
-) -> TestResult {
+/// During a block, Infra refuses each password with the time that is left, rounded up, and sets no cookie.
+async fn assert_blocked(infra: &Infra, passwords: &[&str]) -> TestResult {
+    let block_end = infra.database.number_if_set(BLOCK_END).await?;
+    let block_end = block_end.ok_or("no block")?;
     for (position, password) in passwords.iter().enumerate() {
+        let before = infra.database.number(NOW).await?;
         let answer = infra.browser().sign_in(password).await?;
+        let after = infra.database.number(NOW).await?;
         let expected = refused(429, "too_many_attempts");
         assert_eq!(refusal(&answer), expected, "password {position}");
         assert_eq!(answer.headers("set-cookie"), [""; 0]);
+        let repeats_it = answer.body.contains(password);
+        assert!(!repeats_it, "the answer has password {position}");
         let wait = answer.header("retry-after").ok_or("no Retry-After")?;
         let wait: i64 = wait.parse()?;
-        let is_time_left = seconds_left.contains(&wait);
-        assert!(is_time_left, "Retry-After {wait}, not {seconds_left:?}");
+        let rounded_up = |milliseconds: i64| (milliseconds + 999).div_euclid(1000);
+        let least = rounded_up(block_end - after - ROUNDING);
+        let most = rounded_up(block_end - before + ROUNDING);
+        let is_time_left = (least..=most).contains(&wait);
+        assert!(is_time_left, "Retry-After {wait}, not {least} to {most}");
     }
     Ok(())
 }
@@ -114,19 +118,20 @@ async fn container_wrong_passwords_slow_down_and_then_block() -> TestResult {
             "failure {failure}: not {wait} s, but from {least} to {most} ms"
         );
 
-        let seconds_left = if wait < 40 {
+        if wait < 40 {
             infra.database.change(EXTEND_BLOCK).await?;
-            39..=40
-        } else {
-            wait - 10..=wait
-        };
+        }
         // Also the correct password, or a block would tell an attacker that a guess was correct.
-        assert_blocked(&infra, &[&wrong_password(), &password], seconds_left).await?;
+        assert_blocked(&infra, &[&wrong_password(), &password]).await?;
         assert_failures(&infra, failure, "a refused attempt does not count").await?;
         infra.database.change(END_BLOCK).await?;
     }
     refusals.dedup();
     assert_eq!(refusals.len(), 1, "each refusal has the same body");
+    // Each wrong password begins with this text.
+    let wrong = "a-wrong-password";
+    let repeats_it = refusals[0].contains(wrong);
+    assert!(!repeats_it, "the refusal has the password");
 
     let after_the_block = wrong_attempts(&infra, 1).await?;
     assert_eq!(
@@ -149,14 +154,12 @@ async fn container_wrong_passwords_slow_down_and_then_block() -> TestResult {
         assert_failures(&infra, failure, "before the command").await?;
     }
     infra.database.change(EXTEND_BLOCK).await?;
-    assert_blocked(&infra, &[&password], 39..=40).await?;
+    assert_blocked(&infra, &[&password]).await?;
     let newer = infra.set_password()?;
     assert_failures(&infra, 0, "the command starts the count again").await?;
     assert_not_blocked(&infra, "after the command").await?;
     let third = signed_in_browser(&infra, &newer).await?;
 
-    // Each wrong password begins with this text.
-    let wrong = "a-wrong-password";
     let secrets = secrets(&[&password, &newer, wrong], &[&first, &second, &third]);
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }
@@ -183,5 +186,30 @@ async fn container_a_password_that_changes_during_its_check_starts_no_session() 
     assert_eq!(answer.headers("set-cookie"), [""; 0]);
     assert_eq!(infra.database.number(SESSION_ROWS).await?, 0);
     assert_failures(&infra, 1, "the old password does not start the count again").await?;
+    infra.stop_without_a_secret_in_the_log(&[password]).await
+}
+
+/// The block ends directly after Infra refused the attempt, so before Infra reads the time that is left.
+/// NOTE: the condition keeps the change of the function itself from starting it again.
+const END_BLOCK_AFTER_THE_REFUSAL: &str = "
+    CREATE FUNCTION access.end_block() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        UPDATE access.local_accounts SET blocked_until = now() - interval '1 minute';
+        RETURN NULL;
+    END $$;
+    CREATE TRIGGER end_block AFTER UPDATE ON access.local_accounts
+        FOR EACH STATEMENT WHEN (pg_trigger_depth() = 0)
+        EXECUTE FUNCTION access.end_block();";
+
+#[tokio::test]
+async fn container_a_block_that_just_ended_gives_1_second() -> TestResult {
+    let infra = Infra::start("just_ended").await?;
+    let password = infra.set_password()?;
+    infra.database.change(EXTEND_BLOCK).await?;
+    sqlx::raw_sql(END_BLOCK_AFTER_THE_REFUSAL)
+        .execute(&infra.database.pool)
+        .await?;
+    let answer = infra.browser().sign_in(&password).await?;
+    assert_eq!(refusal(&answer), refused(429, "too_many_attempts"));
+    assert_eq!(answer.header("retry-after"), Some("1"));
     infra.stop_without_a_secret_in_the_log(&[password]).await
 }

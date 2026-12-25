@@ -1,4 +1,4 @@
-import { type Page, type Route, expect, test as base } from '@playwright/test';
+import { type Locator, type Page, type Route, expect, test as base } from '@playwright/test';
 import type { components } from '#lib/api/generated/schema.js';
 
 export { expect };
@@ -36,6 +36,9 @@ export const answers = {
 		route.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Bad Gateway</h1>' }),
 	proxyPage: (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Sign in</h1>' }),
 	networkError: (route) => route.abort('connectionrefused'),
+	/** A proxy with a sign-in of its own. Its 401 says nothing about the session of Infra. */
+	proxyRefusal: (route) =>
+		route.fulfill({ status: 401, contentType: 'text/html', body: '<h1>Sign in</h1>' }),
 	silence: () => Promise.resolve(),
 	signedOut: refusal(401, 'signed_out', 'Sign in to use Infra.'),
 	// The page must show its own sentence, so this one is not for a person.
@@ -44,6 +47,28 @@ export const answers = {
 	invalidRequest: refusal(400, 'invalid_request', 'message-of-the-server'),
 	notFound: refusal(404, 'not_found', 'This address does not exist.')
 } satisfies Record<string, Answer>;
+
+/** Keeps `answer` back until `release`. */
+export function hold(answer: Answer) {
+	let release = () => {};
+	const released = new Promise<void>((resolve) => (release = resolve));
+	const held: Answer = async (route) => {
+		await released;
+		await answer(route);
+	};
+	return { answer: held, release };
+}
+
+/** A person can see and read it. `toBeVisible` also passes for a box of 1 px, and below another element. */
+export async function expectSeen(locator: Locator) {
+	await expect(locator).toBeVisible();
+	const isSeen = (element: Element) => {
+		const { x, y, width, height } = element.getBoundingClientRect();
+		const top = document.elementFromPoint(x + width / 2, y + height / 2);
+		return width >= 20 && height >= 10 && element.contains(top);
+	};
+	await expect.poll(() => locator.evaluate(isSeen), `a person sees ${locator}`).toBe(true);
+}
 
 /** The refusal during a block, with the seconds that the real server puts in `Retry-After`. A proxy can remove them. */
 export function tooManyAttempts(seconds?: number): Answer {

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 /// The contract of this repository.
 const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../api/openapi.yaml");
@@ -65,6 +65,9 @@ pub fn file() -> Result<String, String> {
 pub fn read(contract: &str) -> Result<Vec<Operation>, String> {
     let contract: Value = serde_yaml::from_str(contract)
         .map_err(|error| format!("the contract is not YAML: {error}"))?;
+    if contract["security"] != json!([{"session": []}]) {
+        return Err("the contract does not ask for a session by default".to_owned());
+    }
     let paths = contract["paths"]
         .as_object()
         .ok_or("the contract has no paths")?;
@@ -127,7 +130,11 @@ fn access(declared: &Value) -> Result<Access, String> {
 
 /// `security: []` says "no session" to each other reader of the contract, so it must agree with `x-access`.
 fn security(operation: &Value, access: &Access) -> Result<(), String> {
-    let is_open = operation["security"].as_array().is_some_and(Vec::is_empty);
+    let is_open = match operation.get("security") {
+        None => false,
+        Some(security) if *security == json!([]) => true,
+        Some(_) => return Err("an operation can only have `security: []`".to_owned()),
+    };
     match (access.permission == "public", is_open) {
         (true, false) => Err("a public operation needs `security: []`".to_owned()),
         (false, true) => Err("`security: []` is only for a public operation".to_owned()),

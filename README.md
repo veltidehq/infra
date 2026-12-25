@@ -26,6 +26,7 @@ docker compose -f deploy/compose.yaml exec server /infra-server set-password
 
 Open <http://127.0.0.1:8080> and sign in with this password. Only your own machine can open this address.
 Safari needs HTTPS, because it does not keep the session cookie from an `http` address.
+A browser sends a cookie to each port of an address. So other programs that you open at `127.0.0.1` also get the session cookie of Infra. When you do not trust them, use Infra through a proxy with a name of its own ("Other computers").
 
 - The database password is `INFRA_DATABASE_PASSWORD`, with the default `infra`. Set it before the first start: PostgreSQL keeps the first password. The port of the database is not published.
 - `GET /healthz` answers when the Server runs. `GET /readyz` answers 200 only when the database answers too and this Server has the database lock.

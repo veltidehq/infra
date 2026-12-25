@@ -60,14 +60,40 @@ mod tests {
     fn a_password_has_130_random_bits() {
         assert_eq!(SIGNS.iter().collect::<BTreeSet<_>>().len(), 32);
         assert!(SIGNS.iter().all(u8::is_ascii_alphanumeric));
-        let mut seen = BTreeSet::new();
-        for _ in 0..200 {
+        let mut seen = vec![BTreeSet::new(); 26];
+        for _ in 0..2000 {
             let password = random().unwrap();
             assert_eq!(password.len(), 26);
-            seen.extend(password.into_bytes());
+            for (place, sign) in password.bytes().enumerate() {
+                seen[place].insert(sign);
+            }
         }
-        // Each sign is missing in 5200 random ones with a chance of 1 to 10^71.
-        assert_eq!(seen, SIGNS.iter().copied().collect());
+        // A random sign is missing at one of the 26 places with a chance below 1 to 10^24.
+        let each_sign: BTreeSet<_> = SIGNS.iter().copied().collect();
+        for (place, signs) in seen.iter().enumerate() {
+            assert_eq!(*signs, each_sign, "place {place}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_hash_is_pbkdf2_with_600_000_rounds_and_a_salt_of_its_own() {
+        let password = random().unwrap();
+        let first = hash(password.clone()).await.unwrap();
+        let second = hash(password.clone()).await.unwrap();
+        assert_eq!((first.salt.len(), second.salt.len()), (16, 16));
+        assert!(first.salt != second.salt, "two hashes with the same salt");
+        let rounds = NonZeroU32::new(600_000).unwrap();
+        let algorithm = pbkdf2::PBKDF2_HMAC_SHA256;
+        let mut expected = [0; 32];
+        pbkdf2::derive(
+            algorithm,
+            rounds,
+            &first.salt,
+            password.as_bytes(),
+            &mut expected,
+        );
+        // NOTE: no message shows the hash, because CodeQL refuses a secret in the output of a test too.
+        assert!(first.hash == expected, "not PBKDF2 with 600,000 rounds");
     }
 
     #[tokio::test]

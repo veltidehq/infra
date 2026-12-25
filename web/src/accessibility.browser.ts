@@ -50,6 +50,16 @@ const signInStates = [
 		order: ['Check again']
 	},
 	{
+		name: 'still no password',
+		prepare: (server: Server) => (server.localAccount = 'no_password'),
+		show: async (page: Page) => {
+			// With a key, because a button below the mouse has another colour.
+			await page.getByRole('button', { name: 'Check again' }).focus();
+			await page.keyboard.press('Enter');
+			await expect(page.getByRole('status')).toHaveText('There is still no password.');
+		}
+	},
+	{
 		name: 'no answer',
 		prepare: (server: Server) => (server.methodsAnswer = answers.networkError),
 		show: async (page: Page) => expect(page.getByRole('alert')).toBeVisible(),
