@@ -10,20 +10,18 @@ const LIST: &str = "/api/v1/history-entries";
 const PAGE: usize = 25;
 
 // 48 older entries, so that the second page is full and the last one. Three in a row have the same time.
-const OLDER_CHANGES: &str = "
-    INSERT INTO history.entries (id, occurred_at, action, person, result)
-    SELECT gen_random_uuid(),
-        date_trunc('second', now()) - interval '1 hour' - interval '1 minute' * (number / 3),
-        'sign_in', 'local_account', 'done'
-    FROM generate_series(0, 46, 2) AS number";
-const OLDER_REFUSALS: &str = "
+// NOTE: one statement, because `now()` of a second one can be in the next second, and then no times are equal.
+const OLDER: &str = "
     INSERT INTO history.entries (id, occurred_at, action, person, result, refusal, is_limit_reached)
     SELECT gen_random_uuid(),
         date_trunc('second', now()) - interval '1 hour' - interval '1 minute' * (number / 3),
-        'sign_out', 'not_signed_in', 'refused', 'wrong_origin', number % 10 = 9
-    FROM generate_series(1, 47, 2) AS number";
+        kind.action, kind.person, kind.result, kind.refusal, number % 10 = 9
+    FROM generate_series(0, 47) AS number
+    JOIN (VALUES (0, 'sign_in', 'local_account', 'done', NULL),
+            (1, 'sign_out', 'not_signed_in', 'refused', 'wrong_origin'))
+        AS kind (remainder, action, person, result, refusal) ON kind.remainder = number % 2";
 
-/// The time of another zone, so the answer shows whether the API gives UTC.
+/// A fixed time, so the answer shows the exact text of the API, with its microseconds and `Z`.
 const OLD_ENTRY: &str = "
     INSERT INTO history.entries (id, occurred_at, action, person, result)
     VALUES (gen_random_uuid(), '2026-01-01 12:30:05.000123+13', 'sign_out', 'local_account', 'done')";
@@ -48,9 +46,7 @@ async fn container_the_list_has_pages_of_25() -> TestResult {
     let infra = Infra::start("list").await?;
     let password = infra.set_password()?;
     let mut browser = signed_in_browser(&infra, &password).await?;
-    for older in [OLDER_CHANGES, OLDER_REFUSALS] {
-        infra.database.change(older).await?;
-    }
+    infra.database.change(OLDER).await?;
     let expected = expected(&infra).await?;
     assert_eq!(expected.len(), 2 * PAGE, "48, the password and the sign-in");
     let same_time = |one: usize| expected[one]["occurred_at"] == expected[one + 1]["occurred_at"];

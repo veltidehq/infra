@@ -181,16 +181,19 @@ export class Server {
 			case 'GET /api/v1/sign-in-methods': {
 				this.methodsAsked += 1;
 				const state = { local_account: this.localAccount } satisfies Schemas['SignInMethods'];
-				const answer: Answer = (route) => route.fulfill({ json: state, headers: noStore });
+				const status = done['GET /api/v1/sign-in-methods'];
+				const answer: Answer = (route) => route.fulfill({ status, json: state, headers: noStore });
 				return (this.methodsAnswer ?? answer)(route);
 			}
 			case 'POST /api/v1/sessions':
 				return this.#signIn(route);
-			case 'GET /api/v1/sessions/current':
+			case 'GET /api/v1/sessions/current': {
 				this.sessionAsked += 1;
 				if (this.sessionAnswer) return this.sessionAnswer(route);
 				if (!session) return answers.signedOut(route);
-				return route.fulfill({ json: session, headers: noStore });
+				const status = done['GET /api/v1/sessions/current'];
+				return route.fulfill({ status, json: session, headers: noStore });
+			}
 			case 'DELETE /api/v1/sessions/current':
 				this.signOuts += 1;
 				if (this.signOutAnswer) return this.signOutAnswer(route);
@@ -219,7 +222,8 @@ export class Server {
 		const isLast = start + PAGE_SIZE >= this.history.length;
 		const next_cursor = isLast ? null : (history_entries.at(-1)?.id ?? null);
 		const json = { history_entries, next_cursor } satisfies Schemas['HistoryPage'];
-		return route.fulfill({ json, headers: noStore });
+		const status = done['GET /api/v1/history-entries'];
+		return route.fulfill({ status, json, headers: noStore });
 	}
 
 	#signIn(route: Route): Promise<void> {

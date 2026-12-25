@@ -18,6 +18,8 @@ impl Log {
         let writer = self.clone();
         let subscriber = tracing_subscriber::fmt()
             .with_max_level(LevelFilter::TRACE)
+            // Without colours, a test can look for `name="value"`.
+            .with_ansi(false)
             .with_writer(move || writer.clone())
             .finish();
         tracing::subscriber::set_default(subscriber)
@@ -70,8 +72,16 @@ async fn no_log_and_no_answer_has_a_secret_of_a_request() {
         answers += &answer.1;
         assert_not_ready(answer);
     }
+    // A refused change goes through the code that writes its entry, which fails here.
+    let foreign = ["https://evil.example"];
+    let request = api_request(Method::DELETE, CURRENT, &foreign, Some(&header));
+    let answer = read_answer("log", 1, request).await;
+    assert_eq!(answer.0, StatusCode::FORBIDDEN);
+    answers += &answer.1;
 
     let log = log.text();
+    let unsaved = log.matches("a refusal has no History entry").count();
+    assert_eq!(unsaved, 1, "the log is not complete");
     let failures = log.matches("a request to the API failed").count();
     assert_eq!(failures, 3, "the log is not complete");
     // The messages give only the position, because CodeQL refuses a secret in the output of a test too.

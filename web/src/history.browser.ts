@@ -15,6 +15,8 @@ import {
 
 const SUMMARY = 'Nobody can edit or delete an entry. Entries stay for one year.';
 const NO_ENTRIES = 'There are no entries yet.';
+const FAILED = 'Infra cannot show the entries.';
+const NOT_READABLE = 'Infra does not know the entry in this address.';
 const MORE_CAN_FOLLOW = 'More refusals of this kind can follow without an entry.';
 /** Each code of a refusal that the Server can write, and what a row says for it. */
 const REASONS = {
@@ -37,6 +39,8 @@ const newest = (page: Page) => page.getByRole('link', { name: 'Newest entries' }
 const tryAgain = (page: Page) => page.getByRole('button', { name: 'Try again' });
 const busy = (page: Page) =>
 	page.locator('section#list[aria-busy=true], section#list [aria-busy=true]');
+/** The bars that stand for the entries until they come. */
+const skeleton = (page: Page) => list(page).locator('[aria-hidden=true] div:empty');
 /** The titles and the rows of the list, in the order of the page. */
 const titlesAndRows = (page: Page) => list(page).getByRole('heading').or(rows(page));
 const width = async (locator: Locator) => (await locator.boundingBox())?.width;
@@ -112,9 +116,11 @@ test('the entries are below a title for each day, the newest first, and a row sa
 		for (const text of texts) await expectSeen(row.getByText(text, { exact: true }));
 		await expectSeen(row.getByRole('time'));
 		// Only a refusal has a reason, and only the entry at the limit says that more can follow.
-		if (texts.length < 3) await expect(row).not.toContainText(/refused/i);
-		if (texts.length < 4) await expect(row).not.toContainText(MORE_CAN_FOLLOW);
+		await expect(row.getByRole('paragraph')).toHaveCount(texts.length);
 	}
+	// The row shows the minute, and the element has the full time.
+	const time = rows(page).nth(1).getByRole('time');
+	await expect(time).toHaveAttribute('datetime', '2026-03-10T08:05:30.123456Z');
 	// The words of the API are not for a person.
 	await expect(list(page)).not.toContainText('_');
 	expect(server.historyAsked).toEqual([null]);
@@ -144,11 +150,12 @@ test.describe('in a time zone that is not UTC', () => {
 		// One day in UTC, and two days 13 hours to the east.
 		server.history = [
 			entry('2026-03-09T23:30:00.000000Z', 'sign_in', 'local_account'),
+			entry('2026-03-09T11:00:00.000000Z', 'sign_in', 'local_account'),
 			entry('2026-03-09T10:59:00.000000Z', 'sign_out', 'local_account'),
 			entry('2026-03-09T09:00:00.000000Z', 'sign_in', 'local_account')
 		];
 		await page.goto('/history');
-		const days = [/10 Mar(ch)? 2026/, /12:30/, /9 Mar(ch)? 2026/, /23:59/, /22:00/];
+		const days = [/10 Mar(ch)? 2026/, /12:30/, /00:00/, /9 Mar(ch)? 2026/, /23:59/, /22:00/];
 		await expect(titlesAndRows(page)).toHaveText(['History', ...days]);
 	});
 });
@@ -157,32 +164,44 @@ test('more than 25 entries are on pages, and the page is in the address', async 
 	page,
 	server
 }) => {
-	const second = server.history[24]?.id ?? 'no entry';
+	server.history = historyEntries(55);
+	const [second, third] = [24, 49].map((last) => server.history[last]?.id ?? 'no entry');
 	await page.goto('/history');
 	await expect(rows(page)).toHaveCount(25);
 	await expect(rows(page).first()).toContainText('09:12');
 	await expect(newest(page)).toHaveCount(0);
 
 	await older(page).click();
-	await expect(rows(page)).toHaveCount(5);
 	await expect(rows(page).first()).toContainText('08:12');
+	await expect(rows(page)).toHaveCount(25);
 	// The reader starts at the top of the new entries.
 	await expect(title(page)).toBeFocused();
-	await expect(older(page)).toHaveCount(0);
+	await expect(newest(page)).toHaveCount(1);
 	await expect(page).not.toHaveURL('/history');
 	expect(server.historyAsked).toEqual([null, second]);
 
+	await older(page).click();
+	await expect(rows(page).first()).toContainText('07:12');
+	await expect(rows(page)).toHaveCount(5);
+	await expect(title(page)).toBeFocused();
+	await expect(older(page)).toHaveCount(0);
+	expect(server.historyAsked).toEqual([null, second, third]);
+
+	server.historyAsked = [];
 	await page.reload();
 	await expect(rows(page)).toHaveCount(5);
 	await page.goBack();
-	await expect(rows(page)).toHaveCount(25);
+	await expect(rows(page).first()).toContainText('08:12');
+	await page.goBack();
+	await expect(rows(page).first()).toContainText('09:12');
 	await page.goForward();
 	await expect(rows(page).first()).toContainText('08:12');
 	await newest(page).click();
+	await expect(rows(page).first()).toContainText('09:12');
 	await expect(rows(page)).toHaveCount(25);
 	await expect(page).toHaveURL('/history');
 	await expect(title(page)).toBeFocused();
-	expect(server.historyAsked).toEqual([null, second, second, null, second, null]);
+	expect(server.historyAsked).toEqual([third, second, null, second, null]);
 });
 
 test('the page shows a skeleton until the answer, and says when there is no entry', async ({
@@ -194,6 +213,8 @@ test('the page shows a skeleton until the answer, and says when there is no entr
 	server.historyAnswer = entries.answer;
 	await page.goto('/history');
 	await expect(busy(page)).toHaveCount(1);
+	await expectSeen(skeleton(page).first());
+	await expectSeen(skeleton(page).last());
 	await expectSeen(list(page).getByText(SUMMARY, { exact: true }));
 	await expect(rows(page)).toHaveCount(0);
 	await expect(page.getByText(NO_ENTRIES)).toHaveCount(0);
@@ -203,6 +224,7 @@ test('the page shows a skeleton until the answer, and says when there is no entr
 	entries.release();
 	await expectSeen(list(page).getByText(NO_ENTRIES, { exact: true }));
 	await expect(busy(page)).toHaveCount(0);
+	await expect(skeleton(page)).toHaveCount(0);
 	await expect(rows(page)).toHaveCount(0);
 	await expect(older(page).or(newest(page))).toHaveCount(0);
 });
@@ -222,7 +244,10 @@ for (const { name, answer } of [
 		await page.goto('/history');
 		// The page waits 5 s for an answer.
 		await expect(page.getByRole('alert')).toBeVisible({ timeout: 15_000 });
-		await expect(page.getByRole('alert')).not.toBeEmpty();
+		await expect(page.getByRole('alert')).toHaveText(FAILED);
+		// Try again is the only button of this page, and it is not the lime one either.
+		await expectSeen(tryAgain(page));
+		expect(await countLimeButtons(page)).toBe(0);
 		await expect(rows(page)).toHaveCount(0);
 		await expect(page.getByText(NO_ENTRIES)).toHaveCount(0);
 		server.historyAnswer = undefined;
@@ -235,6 +260,31 @@ for (const { name, answer } of [
 	});
 }
 
+test('Try again asks one time, says that it tries, and says a second failure again', async ({
+	page,
+	server
+}) => {
+	const trying = page.getByRole('button', { name: 'Trying…' });
+	server.historyAnswer = answers.databaseDown;
+	await page.goto('/history');
+	const first = await page.getByRole('alert').elementHandle();
+	const entries = hold(answers.databaseDown);
+	server.historyAnswer = entries.answer;
+	await tryAgain(page).focus();
+	await page.keyboard.press('Enter');
+	await expectSeen(trying);
+	await expect(trying).toHaveAttribute('aria-disabled', 'true');
+	await page.keyboard.press('Enter');
+
+	entries.release();
+	await expect(tryAgain(page)).toBeFocused();
+	await expect(tryAgain(page)).toHaveAttribute('aria-disabled', 'false');
+	expect(server.historyAsked).toEqual([null, null]);
+	// A screen reader says the sentence again only when the alert is a new element.
+	await expect(page.getByRole('alert')).toHaveText(FAILED);
+	expect(await first?.evaluate((alert) => alert.isConnected)).toBe(false);
+});
+
 test('an address that Infra refuses gives an alert with a link to the newest entries', async ({
 	page,
 	server
@@ -245,9 +295,9 @@ test('an address that Infra refuses gives an alert with a link to the newest ent
 	// The address stays, and Infra does not know its entry any more.
 	server.history = [entry('2026-03-11T07:00:00.000000Z', 'sign_in', 'local_account')];
 	await page.reload();
-	await expect(page.getByRole('alert')).toBeVisible();
 	// The page has its own sentence. The one of the server is not for a person.
-	await expect(page.getByRole('alert')).not.toContainText('message-of-the-server');
+	await expect(page.getByRole('alert')).toHaveText(NOT_READABLE);
+	expect(await countLimeButtons(page)).toBe(0);
 	await expect(rows(page)).toHaveCount(0);
 	await expect(tryAgain(page)).toHaveCount(0);
 	await newest(page).click();
@@ -293,8 +343,18 @@ for (const size of [
 		await page.setViewportSize(size);
 		await page.goto('/history');
 		await expect(rows(page)).toHaveCount(25);
+		await expectReadable(list(page).getByRole('heading', { name: /10 Mar(ch)? 2026/ }));
+		const first = rows(page).first();
+		for (const text of ['Sign-out refused', 'Not signed in', '10:59', MORE_CAN_FOLLOW]) {
+			await expectReadable(first.getByText(text, { exact: true }));
+		}
 		for (const reason of Object.values(REASONS)) await expectReadable(list(page).getByText(reason));
-		await expectReadable(rows(page).first().getByText(MORE_CAN_FOLLOW));
+		// `expectReadable` does not see a text that its own box cuts off.
+		const texts = rows(page).getByRole('paragraph').or(rows(page).getByRole('time'));
+		const cutOff = await texts.evaluateAll((elements) =>
+			elements.filter((one) => one.scrollWidth > one.clientWidth).map((one) => one.textContent)
+		);
+		expect(cutOff).toEqual([]);
 		await expectReadable(older(page));
 		await expectReadable(detail(page).getByRole('paragraph').first());
 		const above = await list(page).boundingBox();

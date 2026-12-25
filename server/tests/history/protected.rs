@@ -114,7 +114,11 @@ async fn container_the_database_refuses_to_change_an_entry() -> TestResult {
 }
 
 /// An entry that the page or a later export cannot explain: a value that Infra does not know, or half a refusal.
-const WITHOUT_MEANING: [(&str, &str); 6] = [
+const WITHOUT_MEANING: [(&str, &str); 9] = [
+    // NOTE: `CHECK (action IN (...))` accepts NULL, so each of these three needs `NOT NULL` too.
+    ("no action", "NULL, 'local_account', 'done', NULL, false"),
+    ("no person", "'sign_in', NULL, 'done', NULL, false"),
+    ("no result", "'sign_in', 'local_account', NULL, NULL, false"),
     (
         "an unknown action",
         "'machine_added', 'local_account', 'done', NULL, false",

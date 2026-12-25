@@ -136,9 +136,11 @@ const COUNT: &str = "UPDATE access.local_accounts SET failed_attempts = 3, block
 const COUNT_AND_MORE: &str =
     "UPDATE access.local_accounts SET failed_attempts = 4, password_set_at = now()";
 const END_SESSIONS: &str = "DELETE FROM access.sessions";
+const SAME_VALUES: &str = "UPDATE access.sessions SET id = id";
+const EMPTY_SESSIONS: &str = "TRUNCATE access.sessions";
 
 /// Each transaction that a connection without the name of a test commits, and what the guard says then.
-const PLANTED: [(&[&str], &[&str]); 11] = [
+const PLANTED: [(&[&str], &[&str]); 14] = [
     (&[ACCOUNT], &["access.local_accounts INSERT"]),
     (&[SESSION], &["access.sessions INSERT"]),
     (&[NEW_HASH], &["access.local_accounts UPDATE"]),
@@ -155,7 +157,13 @@ const PLANTED: [(&[&str], &[&str]); 11] = [
         &[SESSION, NEW_HASH],
         &["access.local_accounts UPDATE", "access.sessions INSERT"],
     ),
-    (&["TRUNCATE access.sessions"], &["access.sessions TRUNCATE"]),
+    // Also a change that leaves each value as it was.
+    (&[SAME_VALUES], &["access.sessions UPDATE"]),
+    // An entry in a savepoint that stays is in the same transaction, with another `xmin`.
+    (&[SESSION, "SAVEPOINT one", ENTRY, "RELEASE one"], &[]),
+    // No code of the Server empties a table, so an entry does not permit it.
+    (&[EMPTY_SESSIONS], &["access.sessions TRUNCATE"]),
+    (&[ENTRY, EMPTY_SESSIONS], &["access.sessions TRUNCATE"]),
 ];
 
 /// The proof that the guard of each test with `Infra` can fail, and that it names the table and the change.
@@ -191,6 +199,15 @@ async fn container_the_guard_names_a_change_without_an_entry() -> TestResult {
     // A test changes rows directly to prepare a state, which is no change of the Server.
     sqlx::query(SESSION).execute(pool).await?;
     assert!(guard::changes_without_entry(pool).await?.is_empty());
+
+    // The guard got its triggers at the start, so it does not watch a table that comes later.
+    assert!(guard::tables_without_guard(pool).await?.is_empty());
+    sqlx::query("CREATE TABLE access.later ()")
+        .execute(pool)
+        .await?;
+    let unwatched = guard::tables_without_guard(pool).await?;
+    assert_eq!(unwatched, ["access.later"]);
+    sqlx::query("DROP TABLE access.later").execute(pool).await?;
 
     // After all this, the real command still passes the guard at the stop.
     unnamed.close().await?;

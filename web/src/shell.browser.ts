@@ -175,6 +175,8 @@ test('at 320px and at 400% zoom no page scrolls horizontally', async ({ page, se
 		for (const path of allPaths) {
 			await page.goto(path);
 			await expect(page.getByRole('alert')).toBeVisible();
+			// The entries of the History can be wider than their skeleton.
+			await expect(page.locator('[aria-busy=true]')).toHaveCount(0);
 			const [content, visible] = await page.evaluate(() => {
 				const root = document.documentElement;
 				return [root.scrollWidth, root.clientWidth];

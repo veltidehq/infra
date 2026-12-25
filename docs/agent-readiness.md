@@ -155,6 +155,7 @@ without each permission. Both are part of `check:rust`. `limited_to_machines: tr
   has another action. The code of the Server cannot declare a change without an action.
 - `server/tests/running_infra/guard.rs`, only in the CI job `containers`: the Server or the command changes a row, and the same transaction writes no entry.
   It is part of each `container_` test with `Infra`, also for new tables. `container_the_guard_names_a_change_without_an_entry` proves it with planted changes.
+  It does not count: one entry is sufficient for all changes of its transaction, so a review reads if two changes need two entries.
   The same check names an action or a person of an entry that the contract does not have, because the interface refuses such an entry.
 
 **D9** is complete: Infra uses Apache 2.0, as Fixes and Armoury (Daniel, 2026-12-25).

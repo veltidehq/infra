@@ -47,24 +47,32 @@ impl DatabaseError for Refusal {
     }
 }
 
+/// The History makes its own error of the same failure, and the log and the command show that text too.
 #[tokio::test]
 async fn a_failure_of_the_database_keeps_no_text_of_it() {
-    for (failure, expected) in [
+    let refusal = |state| sqlx::Error::Database(Box::new(Refusal(state)));
+    let failures: [(&dyn Fn() -> sqlx::Error, &str, &str); 3] = [
         (
-            sqlx::Error::Database(Box::new(Refusal("23505"))),
+            &|| refusal("23505"),
             "the database failed: SQLSTATE 23505",
+            "the database failed for the History: SQLSTATE 23505",
         ),
         (
-            sqlx::Error::Database(Box::new(Refusal(UNDEFINED_TABLE))),
+            &|| refusal(UNDEFINED_TABLE),
             "the database has no tables of Infra yet, start the Server first",
+            "the database has no History yet, start the Server first",
         ),
         (
-            sqlx::Error::Protocol("a-private-value".into()),
+            &|| sqlx::Error::Protocol("a-private-value".into()),
             "the database failed: the connection failed",
+            "the database failed for the History: the connection failed",
         ),
-    ] {
-        let failed = in_time(async { Err::<(), _>(failure) }).await;
+    ];
+    for (failure, expected, of_the_history) in failures {
+        let failed = in_time(async { Err::<(), _>(failure()) }).await;
         assert_eq!(failed.unwrap_err().to_string(), expected);
+        let failed = history::Error::from(failure());
+        assert_eq!(failed.to_string(), of_the_history);
     }
 }
 

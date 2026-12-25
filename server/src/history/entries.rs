@@ -88,16 +88,8 @@ async fn read(pool: &PgPool, cursor: Option<Uuid>) -> Result<HistoryPage, Error>
 #[cfg(test)]
 pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
     use super::{Action, Person};
+    use tests::entry;
 
-    let entry = |action: Action, person: Person, refusal: Option<&str>| HistoryEntry {
-        id: Uuid::now_v7().to_string(),
-        occurred_at: "2026-03-10T09:12:00.000000Z".to_owned(),
-        action: action.name().to_owned(),
-        person: person.name().to_owned(),
-        result: refusal.map_or("done", |_| "refused").to_owned(),
-        refusal: refusal.map(str::to_owned),
-        is_limit_reached: refusal.is_some(),
-    };
     let mut entries = vec![entry(
         Action::SignOut,
         Person::NotSignedIn,
@@ -109,4 +101,36 @@ pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
     [entries, more.collect()]
         .map(|entries| ("HistoryPage", serde_json::json!(HistoryPage::of(entries))))
         .to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::{Action, Person};
+
+    pub fn entry(action: Action, person: Person, refusal: Option<&str>) -> HistoryEntry {
+        HistoryEntry {
+            id: Uuid::now_v7().to_string(),
+            occurred_at: "2026-03-10T09:12:00.000000Z".to_owned(),
+            action: action.name().to_owned(),
+            person: person.name().to_owned(),
+            result: refusal.map_or("done", |_| "refused").to_owned(),
+            refusal: refusal.map(str::to_owned),
+            is_limit_reached: refusal.is_some(),
+        }
+    }
+
+    #[test]
+    fn a_page_has_25_entries_and_a_cursor_only_when_more_follow() {
+        for (found, on_page, has_cursor) in [(0, 0, false), (25, 25, false), (26, 25, true)] {
+            let entries = (0..found).map(|_| entry(Action::SignIn, Person::LocalAccount, None));
+            let entries: Vec<_> = entries.collect();
+            let ids: Vec<_> = entries.iter().map(|one| one.id.clone()).collect();
+            let page = HistoryPage::of(entries);
+            let shown: Vec<_> = page.history_entries.iter().map(|one| &one.id).collect();
+            assert_eq!(shown, Vec::from_iter(&ids[..on_page]), "{found}");
+            let expected = has_cursor.then(|| ids[on_page - 1].clone());
+            assert_eq!(page.next_cursor, expected, "{found}");
+        }
+    }
 }

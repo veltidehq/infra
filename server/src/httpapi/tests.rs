@@ -26,19 +26,18 @@ async fn send(test: &str, port: u16, request: Request) -> Response {
     std::fs::write(web.join("_app/start.js"), "start()").unwrap();
     std::fs::write(web.join("_app/immutable/a1b2.js"), "asset()").unwrap();
 
+    let response = server(&web, port).oneshot(request).await.unwrap();
+    std::fs::remove_dir_all(web).unwrap();
+    response
+}
+
+/// The routes of one Server with its own limit of refusals, and a database at `port` of this machine.
+fn server(web: &Path, port: u16) -> Router {
     let url = format!("postgres://infra:hidden@127.0.0.1:{port}/infra");
     let (_state, has_lock) = watch::channel(true);
     let pool = PgPool::connect_lazy(&url).unwrap();
-    let router = router(
-        pool,
-        has_lock,
-        HeaderValue::from_static(INFRA),
-        &web,
-        TaskTracker::new(),
-    );
-    let response = router.oneshot(request).await.unwrap();
-    std::fs::remove_dir_all(web).unwrap();
-    response
+    let origin = HeaderValue::from_static(INFRA);
+    router(pool, has_lock, origin, web, TaskTracker::new())
 }
 
 async fn respond(test: &str, port: u16, path: &str) -> Response {
@@ -374,24 +373,25 @@ async fn a_refusal_ends_in_time_when_the_database_is_away_or_silent() {
     }
 }
 
-/// The session is planted, so the only question to the database is the one of the operation itself.
+/// The session is planted, so the only question to the database at `port` is the one of the operation itself.
+fn api_for_administrator(port: u16) -> Router {
+    let url = format!("postgres://infra@127.0.0.1:{port}/infra");
+    let administrator = || Session::planted(vec![access::Role::Administrator], true);
+    api(
+        access::api_routes().merge(history::api_routes()),
+        &OPERATIONS,
+        move |_| async move { Ok(administrator()) },
+        async |_| {},
+        PgPool::connect_lazy(&url).unwrap(),
+        HeaderValue::from_static(INFRA),
+        TaskTracker::new(),
+    )
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_operation_ends_in_time_when_the_database_goes_silent_after_the_session_check() {
     let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("postgres://infra@{}/infra", silent.local_addr().unwrap());
-    let pool = PgPool::connect_lazy(&url).unwrap();
-    let administrator = || Session::planted(vec![access::Role::Administrator], true);
-    let find_session = move |_| async move { Ok(administrator()) };
-    let origin = HeaderValue::from_static(INFRA);
-    let api = api(
-        access::api_routes().merge(history::api_routes()),
-        &OPERATIONS,
-        find_session,
-        async |_| {},
-        pool,
-        origin,
-        TaskTracker::new(),
-    );
+    let api = api_for_administrator(silent.local_addr().unwrap().port());
     for (method, path) in [
         (Method::DELETE, CURRENT),
         (Method::GET, "/api/v1/history-entries"),
@@ -400,6 +400,28 @@ async fn an_operation_ends_in_time_when_the_database_goes_silent_after_the_sessi
         let request = api_request(method, path, &[INFRA], None);
         assert_not_ready(read(api.clone().oneshot(request).await.unwrap()).await);
         assert!(start.elapsed() < Duration::from_millis(2400), "{path}");
+    }
+}
+
+/// The query comes before the database: with the database away, another order would answer `not_ready`.
+#[tokio::test(start_paused = true)]
+async fn a_query_of_the_history_that_infra_cannot_read_is_refused_before_the_database() {
+    let api = api_for_administrator(1);
+    let id = uuid::Uuid::now_v7();
+    let unreadable = refused(400, "invalid_request");
+    for (query, expected) in [
+        (format!("cursor={id}"), refused(503, "not_ready")),
+        ("cursor=".to_owned(), unreadable.clone()),
+        (format!("cursor={id}&cursor={id}"), unreadable.clone()),
+        ("cursor=not-an-id".to_owned(), unreadable.clone()),
+        (format!("cursor={id}0"), unreadable.clone()),
+        ("limit=5".to_owned(), unreadable.clone()),
+        (format!("cursor={id}&page=2"), unreadable),
+    ] {
+        let path = format!("/api/v1/history-entries?{query}");
+        let request = api_request(Method::GET, &path, &[], None);
+        let answer = api.clone().oneshot(request).await.unwrap();
+        assert_eq!(refusal(answer).await, expected, "{query}");
     }
 }
 

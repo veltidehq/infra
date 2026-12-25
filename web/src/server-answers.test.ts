@@ -17,7 +17,9 @@ function readAnswers(): Map<string, string[]> {
 	let [path, method, status] = ['', '', ''];
 	for (const line of operations.split('\n')) {
 		path = /^ {2}(\/\S+):$/.exec(line)?.[1] ?? path;
-		method = /^ {4}(get|put|post|patch|delete):$/.exec(line)?.[1]?.toUpperCase() ?? method;
+		const nextMethod = /^ {4}(get|put|post|patch|delete):$/.exec(line)?.[1];
+		// Without the empty status, a description before the first answer goes to the operation before.
+		if (nextMethod) [method, status] = [nextMethod.toUpperCase(), ''];
 		status = /^ {8}"(\d{3})":$/.exec(line)?.[1] ?? status;
 		const [, key, value] = /^ {10}(\$ref|description): (.*)$/.exec(line) ?? [];
 		if (!key || !value || !status) continue;

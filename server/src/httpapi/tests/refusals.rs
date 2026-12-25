@@ -3,7 +3,10 @@
 use std::sync::{Arc, Mutex};
 
 use axum::routing::post;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio::sync::Notify;
+use tokio::time::sleep;
 
 use super::super::operations::{self, Access};
 use super::*;
@@ -203,4 +206,71 @@ async fn a_change_ends_and_is_recorded_when_the_browser_leaves() {
     }
     let expected = of(Person::NotSignedIn, "sign_in_refused", false);
     assert_eq!(*kept.lock().unwrap(), expected);
+}
+
+/// The change has a task of its own. Its panic must not look like a database that is away.
+#[tokio::test]
+async fn a_change_that_panics_gives_no_answer_and_no_entry() {
+    let fail = async || -> StatusCode { panic!("planted") };
+    let (api, kept) = planted_api(Access::Public, None, fail);
+    let request = api_request(Method::POST, PATH, &[INFRA], None);
+    let ended = tokio::spawn(api.oneshot(request)).await;
+    assert!(ended.is_err_and(|error| error.is_panic()));
+    assert_eq!(*kept.lock().unwrap(), []);
+}
+
+/// The Server finds the change and the end of its connection together. Three times, because the end can come a turn later.
+#[tokio::test]
+async fn a_change_is_recorded_when_the_connection_ends_directly_after_the_request() {
+    let refused = async || access::Error::SignInRefused;
+    let (api, kept) = planted_api(Access::Public, None, refused);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(axum::serve(Connections(listener), api).into_future());
+    let head = format!("{PATH} HTTP/1.1\r\nHost: {address}\r\nOrigin: {INFRA}\r\n");
+    for connection in 1..=3 {
+        let mut client = TcpStream::connect(address).await.unwrap();
+        // NOTE: a read first, because the Server sees the end of a new connection too late for this test.
+        let read = format!("GET {head}\r\n");
+        client.write_all(read.as_bytes()).await.unwrap();
+        assert!(client.read(&mut [0; 4096]).await.unwrap() > 0);
+        assert_eq!(*kept.lock().unwrap(), []);
+        let change = format!("POST {head}Content-Length: 0\r\n\r\n");
+        client.write_all(change.as_bytes()).await.unwrap();
+        drop(client);
+
+        let is_kept = async {
+            while kept.lock().unwrap().is_empty() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let in_time = timeout(Duration::from_secs(10), is_kept).await;
+        assert!(in_time.is_ok(), "the Server dropped change {connection}");
+        let recorded = std::mem::take(&mut *kept.lock().unwrap());
+        let expected = of(Person::NotSignedIn, "sign_in_refused", false);
+        assert_eq!(recorded, expected);
+    }
+    server.abort();
+}
+
+/// The database is away, so each refusal that got a place in the limit gives one warning in place of its entry.
+#[tokio::test(start_paused = true)]
+async fn one_limit_is_for_all_requests_of_the_server() {
+    let log = log::Log::default();
+    let _guard = log.follow();
+    let server = server(Path::new("no-web-interface"), 1);
+    for _ in 0..12 {
+        let request = api_request(Method::DELETE, CURRENT, &["https://evil.example"], None);
+        let answer = server.clone().oneshot(request).await.unwrap();
+        assert_eq!(refusal(answer).await, refused(403, "wrong_origin"));
+    }
+    let log = log.text();
+    let is_warning = |line: &&str| line.contains("a refusal has no History entry");
+    let warnings: Vec<_> = log.lines().filter(is_warning).collect();
+    assert_eq!(warnings.len(), 10, "{warnings:?}");
+    let named = r#"action="sign_out" code="wrong_origin""#;
+    assert!(
+        warnings.iter().all(|line| line.contains(named)),
+        "{warnings:?}"
+    );
 }

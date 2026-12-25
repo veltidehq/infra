@@ -49,8 +49,10 @@ What the History does not show:
 
 - **Reads:** a request that only reads has no entry, also when Infra refuses it.
 - **All refusals of a flood:** without a session, Infra keeps ten refusals of each kind in ten minutes, so that nobody can fill the disk. The tenth entry says that more can follow. Each wrong password that Infra checked has its entry.
+- **A session that ends without a sign-out:** it ends after 12 hours, at a new password, or at a new sign-in in the same browser. Only the new password and the new sign-in have an entry.
 - **A sign-in that Infra could not finish:** when the database fails after the count of the attempt, the attempt counts, but it has no entry.
 - **A question of the browser before a request:** when a page of another address wants to send a sign-out or a sign-in in JSON, the browser asks first. Infra refuses, and the request itself never comes.
+- **A request to an address that Infra does not have:** it can change nothing, so its refusal has no entry.
 - **A refusal that the database cannot save:** the log then has a warning with the action and the code.
 - **A change directly in the database:** only Infra writes entries. The owner of the database can also remove the protection of the entries, so limit who can use this account.
 

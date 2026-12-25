@@ -91,6 +91,14 @@ const GUARD: &str = "
 const WORDS: &str = "SELECT DISTINCT 'action ' || action FROM history.entries
     UNION SELECT DISTINCT 'person ' || person FROM history.entries";
 
+/// Each table that `GUARD` would watch and that has no trigger for its rows.
+const WITHOUT_GUARD: &str =
+    "SELECT format('%s.%s', one.schemaname, one.tablename) FROM pg_tables AS one
+    WHERE one.schemaname NOT IN ('pg_catalog', 'information_schema', 'test_guard')
+        AND NOT EXISTS (SELECT FROM pg_trigger WHERE tgname = 'test_guard_row'
+            AND tgrelid = format('%I.%I', one.schemaname, one.tablename)::regclass)
+    ORDER BY 1";
+
 /// Watches each table that the database has now. Call it when the Server ran its migrations.
 pub async fn install(pool: &PgPool) -> TestResult {
     assert!(GUARD.contains(&format!("'{TEST_CONNECTION}'")));
@@ -126,11 +134,18 @@ pub async fn changes_without_entry(pool: &PgPool) -> TestResult<BTreeSet<String>
     Ok(found.into_iter().collect())
 }
 
+/// Each table that came after `install`, as `access.sessions`. The guard sees no change of its rows.
+pub async fn tables_without_guard(pool: &PgPool) -> TestResult<Vec<String>> {
+    Ok(sqlx::query_scalar(WITHOUT_GUARD).fetch_all(pool).await?)
+}
+
 /// The end of each test with `Infra`: each change has its entry, and the contract has each word of each entry.
 /// NOTE: the interface refuses a page with a word that the contract does not have, and nobody can remove the entry.
 pub async fn check(pool: &PgPool) -> TestResult {
     let missing = changes_without_entry(pool).await?;
     assert!(missing.is_empty(), "no History entry for: {missing:?}");
+    let unwatched = tables_without_guard(pool).await?;
+    assert!(unwatched.is_empty(), "nobody watches: {unwatched:?}");
     let contract = contract::file()?;
     let actions = contract::history_actions(&contract)?;
     let persons = contract::history_persons(&contract)?;
