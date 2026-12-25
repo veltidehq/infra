@@ -296,6 +296,7 @@ async fn container_a_request_that_infra_cannot_read_is_no_attempt() -> TestResul
     let good = json!({ "password": password }).to_string();
     let with_name = json!({"password": password, "name": "administrator"}).to_string();
     let as_form = format!("password={password}");
+    let as_list = json!([password]).to_string();
     // The longest body that Infra reads, and one byte more.
     let padding = BODY_LIMIT - r#"{"password":""}"#.len();
     let longest = json!({"password": "x".repeat(padding)}).to_string();
@@ -309,6 +310,7 @@ async fn container_a_request_that_infra_cannot_read_is_no_attempt() -> TestResul
     let unreadable = [
         ("no JSON", Some((json, as_form.as_str()))),
         ("an unknown field", Some((json, with_name.as_str()))),
+        ("a list", Some((json, as_list.as_str()))),
         ("another Content-Type", Some(("text/plain", good.as_str()))),
         (
             "a form",

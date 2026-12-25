@@ -107,8 +107,9 @@ fn a_wrong_declaration_fails_the_same_check() {
         let read = openapi::read(&planted(&declared)).unwrap();
         assert_eq!(read[0].access, access(permission, true));
     }
-    let open = with("manage_machines", "public").replace("in: true", "in: false");
-    let open = openapi::read(&planted(&open)).unwrap();
+    let no_session = "      security: []\n";
+    let public = with("manage_machines", "public").replace("in: true", "in: false");
+    let open = openapi::read(&planted(&(public.clone() + no_session))).unwrap();
     assert_eq!(open[0].access, access("public", false));
     let signed_in = openapi::read(&planted(&with("manage_machines", "signed_in"))).unwrap();
     assert_eq!(signed_in[0].access, access("signed_in", true));
@@ -148,6 +149,11 @@ fn a_wrong_declaration_fails_the_same_check() {
             "nobody with a recent sign-in",
         ),
         (with("recent_sign_in:", "recent:"), "unknown field recent"),
+        (public, "a public operation needs `security: []`"),
+        (
+            DECLARED.to_owned() + no_session,
+            "`security: []` is only for a public operation",
+        ),
     ];
     for (declared, expected) in wrong {
         assert_ne!(declared, DECLARED, "{expected}");

@@ -29,6 +29,7 @@
 	async function signIn(password: string) {
 		const problem = await session.signIn(password);
 		if (problem) return problem;
+		signOutFailures = 0;
 		// The form had the focus, and the page of the same address takes its place.
 		await tick();
 		focusTitle(PAGE_TITLE, DETAIL_TITLE);

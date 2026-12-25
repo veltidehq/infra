@@ -33,11 +33,28 @@ fn compare(schema: &Value, value: &Value, place: &str) -> Result<(), String> {
     if fields.len() != declared.len() || required.len() != declared.len() {
         return Err(format!("{place} has other fields: {value}"));
     }
+    if let Some(unknown) = required.iter().find(|name| !is_name_of(declared, name)) {
+        return Err(format!("{place} requires {unknown}, which is no field"));
+    }
     for (name, schema) in declared {
         let field = fields.get(name).ok_or(format!("{place} has no {name}"))?;
         compare(schema, field, &format!("{place}.{name}"))?;
     }
     Ok(())
+}
+
+fn is_name_of(declared: &serde_json::Map<String, Value>, name: &Value) -> bool {
+    name.as_str()
+        .is_some_and(|name| declared.contains_key(name))
+}
+
+#[test]
+fn a_required_name_that_is_no_field_fails_the_comparison() {
+    let schema = |required: Value| json!({"type": "object", "required": required, "properties": {"code": {"type": "string"}}});
+    let value = json!({"code": "a-code"});
+    compare(&schema(json!(["code"])), &value, "Planted").unwrap();
+    let problem = compare(&schema(json!(["cod"])), &value, "Planted").unwrap_err();
+    assert_eq!(problem, "Planted requires \"cod\", which is no field");
 }
 
 #[tokio::test]
@@ -60,6 +77,9 @@ async fn each_answer_has_the_fields_of_its_schema() {
         Error::Session(access::Error::SignInRefused),
         Error::Session(access::Error::TooManyAttempts { seconds: 1 }),
         Error::Session(access::Error::Database("a cause for the log".to_owned())),
+        Error::Session(access::Error::NoTables),
+        Error::Session(access::Error::Random),
+        Error::Session(access::Error::Hashing),
     ] {
         let (_, body) = read(error.into_response()).await;
         assert!(!body.contains("a cause for the log"), "{body}");

@@ -1,4 +1,5 @@
 import { type Page, type Route, expect, test as base } from '@playwright/test';
+import type { components } from '#lib/api/generated/schema.js';
 
 export { expect };
 
@@ -10,8 +11,10 @@ export const PASSWORD = 'the-password-of-the-test';
 
 export type Answer = (route: Route) => Promise<void>;
 
+// NOTE: the types of the contract, so that a change of `api/openapi.yaml` fails the check of this fake server.
+type Schemas = components['schemas'];
 /** What `GET /api/v1/sessions/current` says about the local account. */
-type Session = { account: 'local'; roles: string[]; is_recent: boolean };
+type Session = Schemas['Session'];
 export const administrator: Session = {
 	account: 'local',
 	roles: ['administrator'],
@@ -21,7 +24,8 @@ export const administrator: Session = {
 const noStore = { 'cache-control': 'no-store' };
 
 const refusal = (status: number, code: string, message: string): Answer => {
-	return (route) => route.fulfill({ status, json: { error: { code, message, details: {} } } });
+	const json = { error: { code, message, details: {} } } satisfies Schemas['Error'];
+	return (route) => route.fulfill({ status, json });
 };
 
 export const answers = {
@@ -37,13 +41,14 @@ export const answers = {
 	// The page must show its own sentence, so this one is not for a person.
 	signInRefused: refusal(401, 'sign_in_refused', 'message-of-the-server'),
 	wrongOrigin: refusal(403, 'wrong_origin', 'message-of-the-server'),
+	invalidRequest: refusal(400, 'invalid_request', 'message-of-the-server'),
 	notFound: refusal(404, 'not_found', 'This address does not exist.')
 } satisfies Record<string, Answer>;
 
-/** The refusal during a block, with the seconds that the real server puts in `Retry-After`. */
-export function tooManyAttempts(seconds: number): Answer {
+/** The refusal during a block, with the seconds that the real server puts in `Retry-After`. A proxy can remove them. */
+export function tooManyAttempts(seconds?: number): Answer {
 	const error = { code: 'too_many_attempts', message: 'message-of-the-server', details: {} };
-	const headers = { ...noStore, 'retry-after': String(seconds) };
+	const headers = seconds === undefined ? noStore : { ...noStore, 'retry-after': String(seconds) };
 	return (route) => route.fulfill({ status: 429, json: { error }, headers });
 }
 
@@ -57,7 +62,7 @@ export class Server {
 	/** The session of the browser; without one, the server refuses as the real one does. */
 	session: Session | undefined = { ...administrator };
 	/** `no_password` until somebody ran `infra-server set-password`. */
-	localAccount: 'on' | 'no_password' = 'on';
+	localAccount: Schemas['SignInMethods']['local_account'] = 'on';
 	/** How many times the page asked for the session, and for the state of sign-in. */
 	sessionAsked = 0;
 	methodsAsked = 0;
@@ -97,7 +102,7 @@ export class Server {
 		switch (operation) {
 			case 'GET /api/v1/sign-in-methods': {
 				this.methodsAsked += 1;
-				const state = { local_account: this.localAccount };
+				const state = { local_account: this.localAccount } satisfies Schemas['SignInMethods'];
 				const answer: Answer = (route) => route.fulfill({ json: state, headers: noStore });
 				return (this.methodsAnswer ?? answer)(route);
 			}
@@ -146,10 +151,13 @@ export const test = base.extend<{ server: Server }>({
 			await context.addCookies([{ ...SESSION_COOKIE, url: ORIGIN, ...attributes }]);
 			const problems = collectProblems(page);
 			await page.route('**/*', (route) => server.handle(route));
-			await use(server);
-			expect(problems).toEqual([]);
-			// A request that comes at the end of a test would fail another test, because the page closes.
-			await page.unrouteAll({ behavior: 'ignoreErrors' });
+			try {
+				await use(server);
+				expect(problems).toEqual([]);
+			} finally {
+				// A request that comes at the end of a test would fail another test, because the page closes.
+				await page.unrouteAll({ behavior: 'ignoreErrors' });
+			}
 		},
 		{ auto: true }
 	]

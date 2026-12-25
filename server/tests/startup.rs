@@ -210,7 +210,14 @@ fn count_connections(database: TcpListener) -> std::io::Result<usize> {
 #[test]
 fn a_wrong_command_shows_the_usage_and_starts_no_server() -> TestResult {
     let web = web_folder("wrong-command")?;
-    for arguments in [&["password"][..], &["set-password", "administrator"]] {
+    // Somebody can type a password after the command, so the output must not repeat a word.
+    let wrong = [
+        &["password"][..],
+        &["set-password", "administrator"],
+        &["set-password", PASSWORD],
+        &[PASSWORD],
+    ];
+    for arguments in wrong {
         let silent = TcpListener::bind("127.0.0.1:0")?;
         let url = format!("postgres://infra:{PASSWORD}@{}/infra", silent.local_addr()?);
         let begin = Instant::now();
@@ -231,22 +238,41 @@ fn a_wrong_command_shows_the_usage_and_starts_no_server() -> TestResult {
     Ok(())
 }
 
-/// The command needs only the database setting, and says one sentence when the database is away.
-#[test]
-fn the_command_stops_without_a_password_when_the_database_is_away() -> TestResult {
-    let url = format!("postgres://infra:{PASSWORD}@127.0.0.1:1/infra?sslmode=disable");
-    let output = Command::new(env!("CARGO_BIN_EXE_infra-server"))
+/// The command with only the database setting, which is all that it needs.
+fn set_password(address: &str) -> std::io::Result<Output> {
+    let url = format!("postgres://infra:{PASSWORD}@{address}/infra?sslmode=disable");
+    Command::new(env!("CARGO_BIN_EXE_infra-server"))
         .arg("set-password")
         .env_clear()
         .env("DATABASE_URL", &url)
-        .output()?;
+        .output()
+}
+
+/// The command failed with one sentence, and showed no password and no log.
+fn assert_command_stops(output: &Output, cause: &str) {
     let shown = String::from_utf8_lossy(&output.stdout);
     let said = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{said}");
     assert_eq!(shown, "", "no password and no log on the standard output");
     assert_eq!(said.trim_end().lines().count(), 1, "one sentence: {said}");
-    assert!(said.contains("database"), "{said}");
+    assert!(said.contains(cause), "{said}");
     assert!(!said.contains("INFRA_"), "{said}");
     assert!(!said.contains(PASSWORD), "{said}");
+}
+
+#[test]
+fn the_command_stops_without_a_password_when_the_database_is_away() -> TestResult {
+    assert_command_stops(&set_password("127.0.0.1:1")?, "database");
+    Ok(())
+}
+
+/// A database that takes the connection and says nothing must not hold the command without end.
+#[test]
+fn the_command_stops_in_time_when_the_database_is_silent() -> TestResult {
+    let silent = TcpListener::bind("127.0.0.1:0")?;
+    let begin = Instant::now();
+    let output = set_password(&silent.local_addr()?.to_string())?;
+    assert_command_stops(&output, "no answer in 5 s");
+    assert!(begin.elapsed() < Duration::from_secs(11));
     Ok(())
 }

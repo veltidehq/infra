@@ -62,6 +62,8 @@ test('the form signs the administrator in and opens the page of the same address
 	await expect(nameField(page)).toHaveAttribute('readonly');
 	await expect(shell(page)).toHaveCount(0);
 	await expect(pageName(page, 'Settings')).toHaveCount(0);
+	// No page went away, so the focus stays where the browser put it.
+	await expect(page.locator('body')).toBeFocused();
 	// Nobody signed out and no session ended, so the page says neither.
 	await expect(page.getByText(/signed out|session ended/i)).toHaveCount(0);
 
@@ -119,9 +121,14 @@ test('a refused sign-in does not say why', async ({ page, server }) => {
 
 for (const { seconds, wait } of [
 	{ seconds: 1, wait: /\b1 second\b/ },
-	{ seconds: 900, wait: /\b15 minutes\b/ }
+	{ seconds: 59, wait: /\b59 seconds\b/ },
+	// The longest wait before the block. The page rounds up, so that nobody tries again too early.
+	{ seconds: 64, wait: /\b2 minutes\b/ },
+	{ seconds: 900, wait: /\b15 minutes\b/ },
+	{ seconds: undefined, wait: /\bsome minutes\b/ }
 ]) {
-	test(`too many attempts give the time to wait: ${seconds} s`, async ({ page, server }) => {
+	const time = seconds === undefined ? 'no time' : `${seconds} s`;
+	test(`too many attempts give the time to wait: ${time}`, async ({ page, server }) => {
 		server.session = undefined;
 		server.signInAnswer = tooManyAttempts(seconds);
 		await page.goto('/');
@@ -135,14 +142,21 @@ for (const { seconds, wait } of [
 	});
 }
 
+const UNREACHABLE = "Infra can't be reached.";
 const noState = [
-	{ name: 'no answer', answer: answers.networkError },
-	{ name: 'a page of a proxy', answer: answers.proxyPage },
-	{ name: 'JSON of another program', answer: answers.otherProgram },
-	{ name: 'a database that is down', answer: answers.databaseDown }
+	{ name: 'no answer', answer: answers.networkError, sentence: UNREACHABLE },
+	{ name: 'a page of a proxy', answer: answers.proxyPage, sentence: UNREACHABLE },
+	{ name: 'JSON of another program', answer: answers.otherProgram, sentence: UNREACHABLE },
+	// A 200 with JSON that the contract does not have for this operation.
+	{ name: 'JSON of another shape', answer: answers.ready, sentence: UNREACHABLE },
+	{
+		name: 'a database that is down',
+		answer: answers.databaseDown,
+		sentence: "Infra can't use its database."
+	}
 ];
 
-for (const { name, answer } of noState) {
+for (const { name, answer, sentence } of noState) {
 	test(`without the state of sign-in (${name}), the page asks to try again`, async ({
 		page,
 		server
@@ -150,7 +164,7 @@ for (const { name, answer } of noState) {
 		server.session = undefined;
 		server.methodsAnswer = answer;
 		await page.goto('/settings');
-		await expect(page.getByRole('alert')).toBeVisible();
+		await expect(page.getByRole('alert')).toHaveText(sentence);
 		// Infra does not know that no password is set, so it does not say so.
 		await expect(page.getByText(NO_PASSWORD)).toHaveCount(0);
 		await expect(passwordField(page)).toHaveCount(0);
@@ -227,22 +241,28 @@ test('a session that ended asks for the password, then opens the same address', 
 	await expect(page.getByText(/session ended/i)).toHaveCount(0);
 });
 
-test('without an answer to a sign-in, the typed password stays', async ({ page, server }) => {
-	server.session = undefined;
-	server.signInAnswer = answers.networkError;
-	await page.goto('/');
-	await expect(passwordField(page)).toBeVisible();
-	await passwordField(page).fill(PASSWORD);
-	await signInButton(page).click();
-	await expect(page.getByRole('alert')).toBeVisible();
-	await expect(passwordField(page)).toHaveValue(PASSWORD);
-	await expect(passwordField(page)).not.toHaveAttribute('aria-invalid', 'true');
+for (const { name, answer, sentence } of noState) {
+	test(`without an answer to a sign-in (${name}), the typed password stays`, async ({
+		page,
+		server
+	}) => {
+		server.session = undefined;
+		server.signInAnswer = answer;
+		await page.goto('/');
+		await expect(passwordField(page)).toBeVisible();
+		await passwordField(page).fill(PASSWORD);
+		await signInButton(page).click();
+		await expect(page.getByRole('alert')).toHaveText(sentence);
+		await expect(passwordField(page)).toHaveValue(PASSWORD);
+		await expect(passwordField(page)).not.toHaveAttribute('aria-invalid', 'true');
+		await expect(shell(page)).toHaveCount(0);
 
-	server.signInAnswer = undefined;
-	await signInButton(page).click();
-	await expect(userMenu(page)).toBeVisible();
-	expect(server.signIns).toEqual([PASSWORD, PASSWORD]);
-});
+		server.signInAnswer = undefined;
+		await signInButton(page).click();
+		await expect(userMenu(page)).toBeVisible();
+		expect(server.signIns).toEqual([PASSWORD, PASSWORD]);
+	});
+}
 
 test('a sign-in from another address names the setting INFRA_URL', async ({ page, server }) => {
 	server.session = undefined;
@@ -256,14 +276,15 @@ test('a sign-in from another address names the setting INFRA_URL', async ({ page
 	await expect(shell(page)).toHaveCount(0);
 });
 
-for (const { name, answer } of noState) {
+for (const { name, answer, sentence } of noState) {
 	test(`without an answer about the session (${name}), the shell has the band and no user menu`, async ({
 		page,
 		server
 	}) => {
 		server.sessionAnswer = answer;
 		await page.goto('/settings');
-		await expect(page.getByRole('alert')).toBeVisible();
+		// Only the sentence: the page shows no data, so the band has no time of the data.
+		await expect(page.getByRole('alert')).toHaveText(sentence);
 		await expect(shell(page)).toBeVisible();
 		await expect(userMenu(page)).toHaveCount(0);
 		await expect(passwordField(page)).toHaveCount(0);
@@ -276,24 +297,30 @@ for (const { name, answer } of noState) {
 	});
 }
 
-test('a sign-out that fails says so, and the page stays', async ({ page, server }) => {
-	server.signOutAnswer = answers.networkError;
-	await page.goto('/settings');
-	const signOut = async () => {
-		await userMenu(page).click();
-		await page.getByRole('menuitem', { name: 'Sign out' }).click();
-	};
-	await signOut();
-	await expect(page.getByRole('alert')).toHaveText('Infra did not sign you out. Try again.');
-	await expect(pageName(page, 'Settings')).toBeVisible();
-	await expect(passwordField(page)).toHaveCount(0);
+for (const { name, answer } of noState) {
+	test(`a sign-out that fails (${name}) says so, and the page stays`, async ({ page, server }) => {
+		server.signOutAnswer = answer;
+		await page.goto('/settings');
+		const signOut = async () => {
+			await userMenu(page).click();
+			await page.getByRole('menuitem', { name: 'Sign out' }).click();
+		};
+		await signOut();
+		await expect(page.getByRole('alert')).toHaveText('Infra did not sign you out. Try again.');
+		await expect(pageName(page, 'Settings')).toBeVisible();
+		await expect(passwordField(page)).toHaveCount(0);
+		// The alert is about the try on this page, so a page change removes it.
+		await shell(page).getByRole('link', { name: 'Home' }).click();
+		await expect(pageName(page, 'Home')).toBeVisible();
+		await expect(page.getByRole('alert')).toHaveCount(0);
 
-	server.signOutAnswer = undefined;
-	await signOut();
-	await expect(passwordField(page)).toBeVisible();
-	await expect(page.getByRole('alert')).toHaveCount(0);
-	expect(server.signOuts).toBe(2);
-});
+		server.signOutAnswer = undefined;
+		await signOut();
+		await expect(passwordField(page)).toBeVisible();
+		await expect(page.getByRole('alert')).toHaveCount(0);
+		expect(server.signOuts).toBe(2);
+	});
+}
 
 test('the focus goes to the name of the page that takes the place of another one', async ({
 	page,
@@ -313,6 +340,23 @@ test('the focus goes to the name of the page that takes the place of another one
 	await passwordField(page).fill(PASSWORD);
 	await page.keyboard.press('Enter');
 	await expect(pageName(page, 'Settings')).toBeFocused();
+});
+
+test('the page says "still" only after a second answer that no password is set', async ({
+	page,
+	server
+}) => {
+	server.session = undefined;
+	server.localAccount = 'no_password';
+	server.methodsAnswer = answers.networkError;
+	await page.goto('/');
+	await expect(page.getByRole('alert')).toBeVisible();
+	server.methodsAnswer = undefined;
+	await page.getByRole('button', { name: 'Try again' }).click();
+	await expect(pageName(page, NO_PASSWORD)).toBeFocused();
+	await expect(page.getByRole('status')).toHaveText('');
+	await page.getByRole('button', { name: 'Check again' }).click();
+	await expect(page.getByRole('status')).toHaveText('There is still no password.');
 });
 
 test('a sign-out after the session ended is not a failure', async ({ page, server }) => {

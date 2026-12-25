@@ -105,6 +105,40 @@ test('the band goes away and a polite message says that the server is back', asy
 	await expect(returned(page)).toHaveCount(0);
 });
 
+test('the page does not say "connected again" while nobody knows who uses it', async ({
+	page,
+	server
+}) => {
+	server.answer = answers.networkError;
+	server.sessionAnswer = answers.networkError;
+	await page.clock.install();
+	await page.goto('/');
+	await expect(band(page)).toBeVisible();
+	server.answer = answers.ready;
+	const answered = page.waitForResponse('**/readyz');
+	await page.clock.fastForward(30_000);
+	await (await answered).finished();
+	// The server answers again, but the band stays, because nothing asked for the session.
+	await page.clock.runFor(100);
+	await expect(band(page)).toHaveText("Infra can't be reached.");
+	await expect(returned(page)).toHaveCount(0);
+
+	server.sessionAnswer = undefined;
+	await tryAgain(page).click();
+	await expect(band(page)).toHaveCount(0);
+});
+
+test('a second failed question about the session is a new alert', async ({ page, server }) => {
+	server.sessionAnswer = answers.networkError;
+	await page.goto('/');
+	const announced = await band(page).elementHandle();
+	await tryAgain(page).click();
+	await expect.poll(() => server.sessionAsked).toBe(2);
+	// A screen reader says an alert again only when it is a new element.
+	await expect.poll(() => announced?.evaluate((element) => element.isConnected)).toBe(false);
+	await expect(band(page)).toBeVisible();
+});
+
 test('the focus is not lost when the server returns while Try again has it', async ({
 	page,
 	server

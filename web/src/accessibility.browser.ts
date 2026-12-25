@@ -1,6 +1,13 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { type Server, answers, expect, test, tooManyAttempts } from './built-interface';
+import {
+	type Server,
+	administrator,
+	answers,
+	expect,
+	test,
+	tooManyAttempts
+} from './built-interface';
 
 const paths = ['/', '/settings', '/settings/personal', '/nothing-here'];
 const windows = [
@@ -47,6 +54,25 @@ const signInStates = [
 		prepare: (server: Server) => (server.methodsAnswer = answers.networkError),
 		show: async (page: Page) => expect(page.getByRole('alert')).toBeVisible(),
 		order: ['Try again']
+	},
+	{
+		name: 'another address',
+		prepare: (server: Server) => (server.signInAnswer = answers.wrongOrigin),
+		show: async (page: Page) => {
+			await page.getByLabel('Password').fill('not-the-password');
+			await page.keyboard.press('Enter');
+			await expect(page.getByRole('alert')).toBeVisible();
+		}
+	},
+	{
+		name: 'the session ended',
+		prepare: (server: Server) => (server.session = { ...administrator }),
+		show: async (page: Page, server: Server) => {
+			await expect(userMenu(page)).toBeVisible();
+			server.session = undefined;
+			await page.getByRole('link', { name: 'Home' }).click();
+			await expect(page.getByText('Your session ended.')).toBeVisible();
+		}
 	}
 ];
 
@@ -109,8 +135,10 @@ for (const theme of ['light', 'dark']) {
 				server.session = undefined;
 				prepare(server);
 				await page.goto('/settings');
-				await show(page);
+				await show(page, server);
 				await expectNoFailure(page, state);
+				// One lime action: each of these pages has one thing to do.
+				await expect.poll(() => countLimeButtons(page), state).toBe(1);
 				expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
 				if (order) expect(await tabThrough(page)).toEqual(order);
 			});
@@ -241,6 +269,17 @@ async function expectNoFailure(page: Page, state: string) {
 	expect(incomplete, `${state}: rules that axe could not decide`).toEqual([]);
 	const passed = passes.map((rule) => rule.id);
 	expect(passed).toEqual(expect.arrayContaining(['color-contrast', 'target-size']));
+}
+
+/** How many buttons have the lime of the main action. */
+async function countLimeButtons(page: Page): Promise<number> {
+	return page.getByRole('button').evaluateAll((buttons) => {
+		const probe = document.body.appendChild(document.createElement('i'));
+		probe.style.backgroundColor = 'var(--lime)';
+		const lime = getComputedStyle(probe).backgroundColor;
+		probe.remove();
+		return buttons.filter((button) => getComputedStyle(button).backgroundColor === lime).length;
+	});
 }
 
 /** The names in Tab order. Each stop must have a visible ring and a target of 24px or more. */

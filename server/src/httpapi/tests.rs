@@ -158,6 +158,23 @@ async fn only_an_asset_that_exists_stays_in_the_cache() {
 }
 
 #[tokio::test]
+async fn an_asset_that_did_not_change_stays_in_the_cache() {
+    let again = Request::get("/_app/immutable/a1b2.js")
+        .header(
+            http::header::IF_MODIFIED_SINCE,
+            "Fri, 01 Jan 2100 00:00:00 GMT",
+        )
+        .body(Body::empty())
+        .unwrap();
+    let answer = send("not-modified", 1, again).await;
+    assert_eq!(answer.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        answer.headers()[CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+}
+
+#[tokio::test]
 async fn each_answer_has_the_protection_headers() {
     let paths = [
         "/",
@@ -244,6 +261,34 @@ async fn an_unknown_address_or_method_needs_no_session() {
         let answer = send("method", 1, api_request(method, path, &[INFRA], None)).await;
         assert_eq!(answer.headers()[CACHE_CONTROL], "no-store");
         assert_eq!(refusal(answer).await, refused(405, "method_not_allowed"));
+    }
+}
+
+/// The input comes before the database: with the database away, another order would answer `not_ready`.
+#[tokio::test]
+async fn a_body_that_infra_cannot_read_is_refused_before_the_database() {
+    for body in [
+        r#"["a-guess"]"#,
+        r#"{"password":"a-guess","name":"administrator"}"#,
+        r#"{"password":1}"#,
+        "password=a-guess",
+        "",
+    ] {
+        let mut request = sign_in_request();
+        *request.body_mut() = Body::from(body);
+        let answer = refusal(send("input", 1, request).await).await;
+        assert_eq!(answer, refused(400, "invalid_request"), "{body}");
+    }
+}
+
+/// A row without a route answers `not_found` to everybody, and without this test only CI shows it.
+#[tokio::test(start_paused = true)]
+async fn each_row_of_the_access_list_has_a_route() {
+    for row in &OPERATIONS {
+        let request = api_request(row.method.clone(), row.path, &[INFRA], None);
+        let status = send("rows", 1, request).await.status().as_u16();
+        let has_route = ![404, 405].contains(&status);
+        assert!(has_route, "{} {}: {status}", row.method, row.path);
     }
 }
 

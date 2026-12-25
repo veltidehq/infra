@@ -20,6 +20,8 @@
 	let known = $state<SignInMethods['local_account'] | Cause>();
 	let isAsking = $state(false);
 	let answers = $state(0);
+	/** A second answer in a row that no password is set. */
+	let isStillWithout = $state(false);
 	const words = $derived(known === 'no_password' ? text.noPassword : text.signIn);
 
 	async function ask(): Promise<void> {
@@ -34,6 +36,7 @@
 	async function askAgain() {
 		const before = known;
 		await ask();
+		isStillWithout = before === 'no_password' && known === 'no_password';
 		await tick();
 		// The button with the focus went away with the old state.
 		if (known !== before) focusTitle(PAGE_TITLE);
@@ -71,7 +74,7 @@
 				{isAsking ? text.noPassword.checking : text.noPassword.checkAgain}
 			</Button>
 			<p role="status" class="mt-3 text-second-line text-text-2">
-				{answers > 1 && !isAsking ? text.noPassword.still : ''}
+				{isStillWithout && !isAsking ? text.noPassword.still : ''}
 			</p>
 		{:else}
 			<!-- A new element makes a screen reader say the sentence again after a try that failed. -->

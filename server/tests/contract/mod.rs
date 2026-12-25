@@ -77,8 +77,10 @@ pub fn read(contract: &str) -> Result<Vec<Operation>, String> {
         for (method, operation) in methods {
             let method = method.to_ascii_uppercase();
             let in_operation = |problem| format!("{method} {path}: {problem}");
+            let access = access(&operation["x-access"]).map_err(in_operation)?;
+            security(operation, &access).map_err(in_operation)?;
             operations.push(Operation {
-                access: access(&operation["x-access"]).map_err(in_operation)?,
+                access,
                 answers: answers(&contract, operation).map_err(in_operation)?,
                 path: path.clone(),
                 method,
@@ -121,6 +123,16 @@ fn access(declared: &Value) -> Result<Access, String> {
         limited_to_machines,
         recent_sign_in,
     })
+}
+
+/// `security: []` says "no session" to each other reader of the contract, so it must agree with `x-access`.
+fn security(operation: &Value, access: &Access) -> Result<(), String> {
+    let is_open = operation["security"].as_array().is_some_and(Vec::is_empty);
+    match (access.permission == "public", is_open) {
+        (true, false) => Err("a public operation needs `security: []`".to_owned()),
+        (false, true) => Err("`security: []` is only for a public operation".to_owned()),
+        _ => Ok(()),
+    }
 }
 
 fn truth(declared: &Map<String, Value>, name: &str) -> Result<bool, String> {
