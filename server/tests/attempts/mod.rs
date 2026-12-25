@@ -6,6 +6,7 @@ use super::{
     FAILURES, SESSION_ROWS, TestResult, refusal, refused, secrets, signed_in_browser,
     wrong_password,
 };
+use crate::running_infra::guard::{self, Exception};
 use crate::running_infra::{Answer, Infra};
 
 /// The seconds for which Infra refuses after the failures 3 to 10 in a row.
@@ -174,6 +175,13 @@ const REPLACE_AFTER_THE_COUNT: &str = "
         FOR EACH ROW WHEN (new.failed_attempts > old.failed_attempts)
         EXECUTE FUNCTION access.replace_password();";
 
+const PLANTED_REPLACEMENT: Exception = Exception {
+    table: "access.local_accounts",
+    change: "UPDATE",
+    columns: &["password_hash"],
+    reason: "the trigger of this test replaces the hash on the connection of the Server",
+};
+
 #[tokio::test]
 async fn container_a_password_that_changes_during_its_check_starts_no_session() -> TestResult {
     let infra = Infra::start("replaced").await?;
@@ -181,6 +189,7 @@ async fn container_a_password_that_changes_during_its_check_starts_no_session() 
     sqlx::raw_sql(REPLACE_AFTER_THE_COUNT)
         .execute(&infra.database.pool)
         .await?;
+    guard::permit(&infra.database.pool, &PLANTED_REPLACEMENT).await?;
     let answer = infra.browser().sign_in(&password).await?;
     assert_eq!(refusal(&answer), refused(401, "sign_in_refused"));
     assert_eq!(answer.headers("set-cookie"), [""; 0]);

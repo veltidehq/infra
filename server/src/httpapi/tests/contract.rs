@@ -1,4 +1,4 @@
-//! `api/openapi.yaml` declares the access of each operation. No test here needs a database.
+//! `api/openapi.yaml` declares the access of each operation and the action of each change. No test here needs a database.
 
 #[path = "../../../tests/contract/mod.rs"]
 pub mod openapi;
@@ -12,11 +12,22 @@ const DECLARED: &str = "      x-access:\n        permission: manage_machines\n  
 
 const SECURITY: &str = "security:\n  - session: []\n";
 
+const ACTIONS: &str =
+    "components:\n  schemas:\n    HistoryAction:\n      enum: [sign_in, sign_out, password_set]\n";
+
+const RECORDED: &str = "      x-history: sign_in\n";
+
 /// A contract with one operation, whose `x-access` is the text of `access`.
 fn planted(access: &str) -> String {
+    planted_change(access, RECORDED)
+}
+
+/// A contract with one change, whose `x-history` is the text of `history`.
+fn planted_change(access: &str, history: &str) -> String {
     let answers =
         "responses:\n        \"403\":\n          description: \"`forbidden`: no permission.\"";
-    format!("{SECURITY}paths:\n  /api/v1/machines:\n    post:\n{access}      {answers}\n")
+    let change = format!("  /api/v1/machines:\n    post:\n{access}{history}      {answers}\n");
+    format!("{SECURITY}{ACTIONS}paths:\n{change}")
 }
 
 fn access(permission: &str, recent_sign_in: bool) -> Access {
@@ -39,10 +50,74 @@ fn each_operation_declares_its_access() {
         ("POST", "/api/v1/sessions", "public"),
         ("GET", "/api/v1/sessions/current", "signed_in"),
         ("DELETE", "/api/v1/sessions/current", "signed_in"),
+        ("GET", "/api/v1/history-entries", "view"),
     ] {
         let expected = (method, path, &access(permission, false));
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
+}
+
+#[test]
+fn each_change_declares_its_action() {
+    let contract = openapi::file().unwrap();
+    let operations = openapi::read(&contract).unwrap();
+    let declared: Vec<_> = operations
+        .iter()
+        .map(|one| (&*one.method, &*one.path, one.history.as_deref()))
+        .collect();
+    for expected in [
+        ("GET", "/api/v1/sign-in-methods", None),
+        ("POST", "/api/v1/sessions", Some("sign_in")),
+        ("GET", "/api/v1/sessions/current", None),
+        ("DELETE", "/api/v1/sessions/current", Some("sign_out")),
+        ("GET", "/api/v1/history-entries", None),
+    ] {
+        assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
+    }
+    // The command on the host sets the password, so no operation has the third action.
+    let actions = openapi::history_actions(&contract).unwrap();
+    assert_eq!(actions, ["sign_in", "sign_out", "password_set"]);
+}
+
+#[test]
+fn a_change_without_an_action_fails_the_same_check() {
+    let action = |action: &str| format!("      x-history: {action}\n");
+    for known in ["sign_in", "sign_out", "password_set"] {
+        let read = openapi::read(&planted_change(DECLARED, &action(known))).unwrap();
+        assert_eq!(read[0].history.as_deref(), Some(known));
+    }
+    let wrong = [
+        (String::new(), "no x-history"),
+        (action("machine_added"), "unknown action machine_added"),
+        (action("Sign in"), "unknown action Sign in"),
+        // No word says "this change needs no entry".
+        (action("none"), "unknown action none"),
+        (action("[sign_in, sign_out]"), "x-history is not one word"),
+        (action("true"), "x-history is not one word"),
+        (action(""), "x-history is not one word"),
+    ];
+    for (history, expected) in wrong {
+        let problem = openapi::read(&planted_change(DECLARED, &history)).unwrap_err();
+        let names_both =
+            problem.starts_with("POST /api/v1/machines: ") && problem.contains(expected);
+        assert!(names_both, "{expected}: {problem}");
+    }
+
+    // A read changes nothing, so an action there is a mistake.
+    let as_read = |contract: String| contract.replace("    post:", "    get:");
+    let read = openapi::read(&as_read(planted_change(DECLARED, ""))).unwrap();
+    assert_eq!((&*read[0].method, &read[0].history), ("GET", &None));
+    let problem = openapi::read(&as_read(planted(DECLARED))).unwrap_err();
+    assert_eq!(problem, "GET /api/v1/machines: a GET has no x-history");
+
+    let without_list = planted(DECLARED).replace(ACTIONS, "");
+    let problem = openapi::read(&without_list).unwrap_err();
+    let expected = "POST /api/v1/machines: the contract has no HistoryAction";
+    assert_eq!(problem, expected);
+    // The check reads each operation, not only the first one.
+    let later = format!("  /api/v1/later:\n    delete:\n{DECLARED}      responses: {{}}\n");
+    let problem = openapi::read(&(planted(DECLARED) + &later)).unwrap_err();
+    assert_eq!(problem, "DELETE /api/v1/later: no x-history");
 }
 
 #[test]

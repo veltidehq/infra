@@ -1,15 +1,18 @@
 //! Starts the real program with a database of its own, and talks to it as a browser does.
 
+pub mod guard;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs::File;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output};
+use std::str::FromStr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use sqlx::postgres::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPool};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -90,6 +93,7 @@ fn free_port() -> TestResult<u16> {
 pub struct Database {
     /// The `DATABASE_URL` of this database.
     pub url: String,
+    /// The connections of the test, which have a name that the guard ignores.
     pub pool: PgPool,
     name: String,
     /// The first database of the server, in which this test made its own one.
@@ -113,8 +117,10 @@ impl Database {
         connection.close().await?;
         let mut url = Url::parse(&made_in)?;
         url.set_path(&name);
+        let as_test = PgConnectOptions::from_str(url.as_str())?;
+        let as_test = as_test.application_name(guard::TEST_CONNECTION);
         Ok(Self {
-            pool: PgPool::connect_lazy(url.as_str())?,
+            pool: PgPool::connect_lazy_with(as_test),
             url: url.into(),
             name,
             made_in,
@@ -205,7 +211,13 @@ impl Infra {
             database,
         };
         infra.wait_until_ready().await?;
+        guard::install(&infra.database.pool).await?;
         Ok(infra)
+    }
+
+    /// The log of the program until now.
+    pub fn log(&self) -> std::io::Result<String> {
+        std::fs::read_to_string(&self.log)
     }
 
     async fn wait_until_ready(&mut self) -> TestResult {
@@ -269,6 +281,7 @@ impl Infra {
     }
 
     /// Stops the program and gives its log. Removes the database, which a test that fails keeps for the search.
+    /// Fails when the program or the command changed a row without a History entry in the same transaction.
     async fn stop(mut self) -> TestResult<String> {
         let sent = Command::new("kill")
             .arg(self.program.id().to_string())
@@ -277,6 +290,8 @@ impl Infra {
         self.program.wait()?;
         let log = std::fs::read_to_string(&self.log)?;
         assert!(log.contains("Infra listens"), "the log is not complete");
+        let missing = guard::changes_without_entry(&self.database.pool).await?;
+        assert!(missing.is_empty(), "no History entry for: {missing:?}");
         self.database.remove().await?;
         Ok(log)
     }

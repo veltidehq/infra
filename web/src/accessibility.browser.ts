@@ -5,12 +5,13 @@ import {
 	type Server,
 	administrator,
 	answers,
+	countLimeButtons,
 	expect,
 	test,
 	tooManyAttempts
 } from './built-interface';
 
-const paths = ['/', '/settings', '/settings/personal', '/nothing-here'];
+const paths = ['/', '/history', '/settings', '/settings/personal', '/nothing-here'];
 const windows = [
 	{ name: 'wide', width: 1440, height: 900 },
 	{ name: 'rail', width: 1279, height: 900 },
@@ -117,11 +118,13 @@ for (const theme of ['light', 'dark']) {
 			await useTheme(page, theme);
 			server.answer = answers.networkError;
 			const isOneColumn = size.width < 1024;
-			const start = ['Home', 'Settings', 'Local account Administrator', 'Try again'];
+			const start = ['Home', 'History', 'Settings', 'Local account Administrator', 'Try again'];
 			const bothLinks = ['Skip to the list', 'Skip to the detail'];
 			const themes = ['Light', 'Dark'];
 			const orders = {
 				'/': [...bothLinks, ...start],
+				// A narrow window shows the entries and then the detail, so both links have a target.
+				'/history': [...bothLinks, ...start, 'Older entries'],
 				'/settings': isOneColumn
 					? ['Skip to the list', ...start, 'Personal Theme']
 					: [...bothLinks, ...start, 'Personal Theme', ...themes],
@@ -280,17 +283,6 @@ async function expectNoFailure(page: Page, state: string) {
 	expect(incomplete, `${state}: rules that axe could not decide`).toEqual([]);
 	const passed = passes.map((rule) => rule.id);
 	expect(passed).toEqual(expect.arrayContaining(['color-contrast', 'target-size']));
-}
-
-/** How many buttons have the lime of the main action. */
-async function countLimeButtons(page: Page): Promise<number> {
-	return page.getByRole('button').evaluateAll((buttons) => {
-		const probe = document.body.appendChild(document.createElement('i'));
-		probe.style.backgroundColor = 'var(--lime)';
-		const lime = getComputedStyle(probe).backgroundColor;
-		probe.remove();
-		return buttons.filter((button) => getComputedStyle(button).backgroundColor === lime).length;
-	});
 }
 
 /** The names in Tab order. Each stop must have a visible ring and a target of 24px or more. */

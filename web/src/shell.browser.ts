@@ -4,9 +4,14 @@ import { answers, expect, test } from './built-interface';
 
 const pages = [
 	{ path: '/', name: 'Home', summary: 'Infra has no Machines yet.' },
+	{
+		path: '/history',
+		name: 'History',
+		summary: 'Nobody can edit or delete an entry. Entries stay for one year.'
+	},
 	{ path: '/settings', name: 'Settings', summary: 'Your own settings are here.' }
 ];
-const allPaths = ['/', '/settings', '/settings/personal', '/nothing-here'];
+const allPaths = ['/', '/history', '/settings', '/settings/personal', '/nothing-here'];
 
 const width = async (locator: Locator) => (await locator.boundingBox())?.width;
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Main' });
@@ -28,7 +33,8 @@ test('each page has its sidebar name as the title and one summary sentence', asy
 		await expect(page).toHaveTitle(`${name} - Infra`);
 		const region = page.getByRole('region', { name });
 		await expect(region.getByRole('heading', { level: 1, name })).toBeVisible();
-		await expect(region.getByRole('paragraph')).toHaveText([summary]);
+		// In the header, because the list of History has more text below its summary.
+		await expect(region.locator('header').getByRole('paragraph')).toHaveText([summary]);
 		await expect(detail(page).getByRole('heading', { level: 2 })).toBeVisible();
 		await expect(link).toHaveAttribute('aria-current', 'page');
 	}
@@ -75,7 +81,7 @@ test('below 1280px the sidebar is an icon rail with tooltips', async ({ page }) 
 	await expect(tooltip).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(tooltip).toHaveCount(0);
-	await sidebar(page).getByRole('link', { name: 'Home' }).focus();
+	await sidebar(page).getByRole('link', { name: 'History' }).focus();
 	await page.keyboard.press('Tab');
 	await expect(link).toBeFocused();
 	await expect(tooltip).toBeVisible();

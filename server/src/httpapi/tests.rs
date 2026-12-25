@@ -337,6 +337,7 @@ async fn each_operation_ends_in_time_when_the_database_is_away_or_silent() {
         for request in [
             read("/api/v1/sign-in-methods"),
             read(CURRENT),
+            read("/api/v1/history-entries"),
             api_request(Method::DELETE, CURRENT, &[INFRA], COOKIE_OF_A_SESSION),
             sign_in_request(),
         ] {
@@ -344,6 +345,23 @@ async fn each_operation_ends_in_time_when_the_database_is_away_or_silent() {
             assert_not_ready(read_answer("away", port, request).await);
             // Each operation asks at most two times, and the page waits 5 s.
             assert!(start.elapsed() < Duration::from_millis(2400));
+        }
+    }
+}
+
+/// The entry of a refusal waits for the database, and the page waits 5 s for the refusal.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_ends_in_time_when_the_database_is_away_or_silent() {
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    for port in [1, silent.local_addr().unwrap().port()] {
+        for request in [
+            api_request(Method::POST, SESSIONS, &["https://evil.example"], None),
+            api_request(Method::DELETE, CURRENT, &[], COOKIE_OF_A_SESSION),
+        ] {
+            let start = tokio::time::Instant::now();
+            let answer = send("refusal-away", port, request).await;
+            assert_eq!(refusal(answer).await, refused(403, "wrong_origin"));
+            assert!(start.elapsed() < Duration::from_secs(5));
         }
     }
 }

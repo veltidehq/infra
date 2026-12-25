@@ -1,9 +1,10 @@
-//! Sign-in with the real program and PostgreSQL.
+//! Sign-in and the History with the real program and PostgreSQL.
 //! It runs in CI, and on a workstation with a PostgreSQL server in `INFRA_TEST_DATABASE_URL`.
 
 mod attempts;
 mod closed;
 mod contract;
+mod history;
 mod running_infra;
 mod tables;
 

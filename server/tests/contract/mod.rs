@@ -1,4 +1,4 @@
-//! Reads `api/openapi.yaml`: each operation, the access that it declares and the refusals that it names.
+//! Reads `api/openapi.yaml`: each operation, its access, the action of its History entry and the refusals that it names.
 
 use std::collections::BTreeMap;
 
@@ -44,6 +44,8 @@ pub struct Operation {
     /// The template of the address, for example `/api/v1/sessions/current`.
     pub path: String,
     pub access: Access,
+    /// The `x-history` of a change: the action of its History entry. A `GET` has none.
+    pub history: Option<String>,
     /// The description of each answer, which names its codes between backticks.
     answers: BTreeMap<u16, String>,
 }
@@ -84,6 +86,7 @@ pub fn read(contract: &str) -> Result<Vec<Operation>, String> {
             security(operation, &access).map_err(in_operation)?;
             operations.push(Operation {
                 access,
+                history: history(&contract, &method, operation).map_err(in_operation)?,
                 answers: answers(&contract, operation).map_err(in_operation)?,
                 path: path.clone(),
                 method,
@@ -140,6 +143,36 @@ fn security(operation: &Value, access: &Access) -> Result<(), String> {
         (false, true) => Err("`security: []` is only for a public operation".to_owned()),
         _ => Ok(()),
     }
+}
+
+/// Each value of `HistoryAction`: the changes that Infra records, also the ones that are no operation.
+pub fn history_actions(contract: &str) -> Result<Vec<String>, String> {
+    let contract: Value = serde_yaml::from_str(contract)
+        .map_err(|error| format!("the contract is not YAML: {error}"))?;
+    let actions = actions(&contract)?;
+    Ok(actions.into_iter().map(str::to_owned).collect())
+}
+
+fn actions(contract: &Value) -> Result<Vec<&str>, String> {
+    let actions = contract["components"]["schemas"]["HistoryAction"]["enum"].as_array();
+    let actions = actions.filter(|actions| !actions.is_empty());
+    let actions = actions.ok_or("the contract has no HistoryAction")?;
+    let words: Option<Vec<&str>> = actions.iter().map(Value::as_str).collect();
+    words.ok_or("an action is not a word".to_owned())
+}
+
+/// Each operation that is not a `GET` changes something, so it names the action of its entry. A `GET` names none.
+fn history(contract: &Value, method: &str, operation: &Value) -> Result<Option<String>, String> {
+    let declared = operation.get("x-history");
+    if method == "GET" {
+        return declared.map_or(Ok(None), |_| Err("a GET has no x-history".to_owned()));
+    }
+    let action = declared.ok_or("no x-history")?;
+    let action = action.as_str().ok_or("x-history is not one word")?;
+    if !actions(contract)?.contains(&action) {
+        return Err(format!("x-history has the unknown action {action}"));
+    }
+    Ok(Some(action.to_owned()))
 }
 
 fn truth(declared: &Map<String, Value>, name: &str) -> Result<bool, String> {

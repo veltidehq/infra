@@ -22,6 +22,41 @@ export const administrator: Session = {
 	is_recent: true
 };
 
+// TODO: Build takes this type from the contract (`Schemas`), as the other ones, when the contract has it.
+/** One entry of `GET /api/v1/history-entries`. */
+export type HistoryEntry = {
+	id: string;
+	occurred_at: string;
+	action: 'sign_in' | 'sign_out' | 'password_set';
+	person: 'local_account' | 'host_command' | 'not_signed_in';
+	result: 'done' | 'refused';
+	refusal: string | null;
+	is_limit_reached: boolean;
+};
+const PAGE_SIZE = 25;
+
+/** An entry at `time`, which is in UTC with microseconds, as the real server gives it. With a `refusal`, the request was refused. */
+export function historyEntry(
+	time: string,
+	action: HistoryEntry['action'],
+	person: HistoryEntry['person'],
+	refusal: string | null = null,
+	is_limit_reached = false
+): HistoryEntry {
+	const id = `019b5000-0000-7000-8000-${time.replace(/\D/g, '').slice(0, 12)}`;
+	const result = refusal === null ? 'done' : 'refused';
+	return { id, occurred_at: time, action, person, result, refusal, is_limit_reached };
+}
+
+/** `count` sign-ins, the newest first: one for each hour back from 10 March 2026, 09:12 UTC. */
+export function historyEntries(count: number): HistoryEntry[] {
+	const newest = Date.UTC(2026, 2, 10, 9, 12);
+	const time = (number: number) => new Date(newest - number * 3_600_000).toISOString();
+	return Array.from({ length: count }, (_, number) =>
+		historyEntry(time(number).replace('Z', '000Z'), 'sign_in', 'local_account')
+	);
+}
+
 const noStore = { 'cache-control': 'no-store' };
 
 const refusal = (status: number, code: string, message: string): Answer => {
@@ -71,6 +106,17 @@ export async function expectSeen(locator: Locator) {
 	await expect.poll(() => locator.evaluate(isSeen), `a person sees ${locator}`).toBe(true);
 }
 
+/** How many buttons have the lime of the main action. */
+export async function countLimeButtons(page: Page): Promise<number> {
+	return page.getByRole('button').evaluateAll((buttons) => {
+		const probe = document.body.appendChild(document.createElement('i'));
+		probe.style.backgroundColor = 'var(--lime)';
+		const lime = getComputedStyle(probe).backgroundColor;
+		probe.remove();
+		return buttons.filter((button) => getComputedStyle(button).backgroundColor === lime).length;
+	});
+}
+
 /** The refusal during a block, with the seconds that the real server puts in `Retry-After`. A proxy can remove them. */
 export function tooManyAttempts(seconds?: number): Answer {
 	const error = { code: 'too_many_attempts', message: 'message-of-the-server', details: {} };
@@ -101,6 +147,11 @@ export class Server {
 	methodsAnswer: Answer | undefined;
 	signInAnswer: Answer | undefined;
 	signOutAnswer: Answer | undefined;
+	historyAnswer: Answer | undefined;
+	/** The entries of the History, the newest first. More than one page, so each test sees the link to the next one. */
+	history: HistoryEntry[] = historyEntries(30);
+	/** The cursor of each question for entries. `null` asks for the newest ones. */
+	historyAsked: (string | null)[] = [];
 
 	async handle(route: Route): Promise<void> {
 		const { origin, pathname } = new URL(route.request().url());
@@ -114,7 +165,7 @@ export class Server {
 		return route.fulfill({ path: `build${isFile ? pathname : '/index.html'}` });
 	}
 
-	/** The four operations, with the checks of the real server in the same order. */
+	/** The operations, with the checks of the real server in the same order. */
 	async #api(route: Route): Promise<void> {
 		const request = route.request();
 		const operation = `${request.method()} ${new URL(request.url()).pathname}`;
@@ -145,9 +196,28 @@ export class Server {
 				if (!session) return answers.signedOut(route);
 				this.session = undefined;
 				return route.fulfill({ status: 204 });
+			case 'GET /api/v1/history-entries':
+				return this.#history(route, session);
 			default:
 				return answers.notFound(route);
 		}
+	}
+
+	/** Pages of 25. The cursor is the ID of the last entry of the page before. */
+	#history(route: Route, session: Session | undefined): Promise<void> {
+		const query = new URL(route.request().url()).searchParams;
+		const cursor = query.get('cursor');
+		this.historyAsked.push(cursor);
+		if (this.historyAnswer) return this.historyAnswer(route);
+		if (!session) return answers.signedOut(route);
+		const start = cursor === null ? 0 : this.history.findIndex(({ id }) => id === cursor) + 1;
+		const isUnknown = cursor !== null && start === 0;
+		const hasOnlyOneCursor = [...query.keys()].join() === (cursor === null ? '' : 'cursor');
+		if (isUnknown || !hasOnlyOneCursor) return answers.invalidRequest(route);
+		const history_entries = this.history.slice(start, start + PAGE_SIZE);
+		const isLast = start + PAGE_SIZE >= this.history.length;
+		const next_cursor = isLast ? null : (history_entries.at(-1)?.id ?? null);
+		return route.fulfill({ json: { history_entries, next_cursor }, headers: noStore });
 	}
 
 	#signIn(route: Route): Promise<void> {

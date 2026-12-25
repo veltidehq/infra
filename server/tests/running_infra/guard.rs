@@ -1,0 +1,122 @@
+//! Finds each row that the Server or the command changed without a History entry in the same transaction.
+
+use std::collections::BTreeSet;
+
+use sqlx::PgPool;
+
+use super::TestResult;
+
+/// The `application_name` of each connection of a test. The guard ignores what such a connection changes.
+pub const TEST_CONNECTION: &str = "infra-tests";
+
+/// A change that needs no entry in its own transaction.
+pub struct Exception {
+    /// With its schema, for example `access.sessions`.
+    pub table: &'static str,
+    /// `INSERT`, `UPDATE` or `DELETE`.
+    pub change: &'static str,
+    /// An `UPDATE` is an exception only when it changes no other column. Not used for the other changes.
+    pub columns: &'static [&'static str],
+    pub reason: &'static str,
+}
+
+/// NOTE: a table for data that is no change by a person, for example the reports of an Agent, needs a row here.
+const EXCEPTIONS: [Exception; 1] = [Exception {
+    table: "access.local_accounts",
+    change: "UPDATE",
+    columns: &["failed_attempts", "blocked_until"],
+    reason: "the count of a sign-in attempt, because the refusal or the sign-in has the entry",
+}];
+
+// An entry notes its transaction. At the commit, each changed row of each table asks for the note.
+// NOTE: not `xmin` of the entry, because an entry in a savepoint has another one.
+const GUARD: &str = "
+    CREATE SCHEMA test_guard;
+    CREATE TABLE test_guard.exceptions (
+        table_name text NOT NULL, change text NOT NULL, columns text[] NOT NULL, reason text NOT NULL);
+    CREATE TABLE test_guard.missing (table_name text NOT NULL, change text NOT NULL);
+
+    CREATE FUNCTION test_guard.note_entry() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        PERFORM set_config('test_guard.entry_of', pg_current_xact_id()::text, true);
+        RETURN NULL;
+    END $$;
+
+    CREATE FUNCTION test_guard.check_row() RETURNS trigger LANGUAGE plpgsql AS $$
+    DECLARE changed text := format('%s.%s', TG_TABLE_SCHEMA, TG_TABLE_NAME);
+    BEGIN
+        IF current_setting('application_name') = 'infra-tests'
+            OR current_setting('test_guard.entry_of', true)
+                IS NOT DISTINCT FROM pg_current_xact_id()::text
+        THEN RETURN NULL;
+        END IF;
+        IF EXISTS (SELECT FROM test_guard.exceptions AS one
+            WHERE one.table_name = changed AND one.change = TG_OP AND (TG_OP <> 'UPDATE'
+                OR to_jsonb(OLD) - one.columns = to_jsonb(NEW) - one.columns))
+        THEN RETURN NULL;
+        END IF;
+        INSERT INTO test_guard.missing VALUES (changed, TG_OP);
+        RETURN NULL;
+    END $$;
+
+    -- Named also with an entry, because no code of the Server empties a table.
+    CREATE FUNCTION test_guard.note_truncate() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF current_setting('application_name') <> 'infra-tests' THEN
+            INSERT INTO test_guard.missing
+            VALUES (format('%s.%s', TG_TABLE_SCHEMA, TG_TABLE_NAME), TG_OP);
+        END IF;
+        RETURN NULL;
+    END $$;
+
+    DO $$ DECLARE one record; BEGIN
+        FOR one IN SELECT schemaname, tablename FROM pg_tables
+            WHERE schemaname NOT IN ('pg_catalog', 'information_schema', 'test_guard')
+        LOOP
+            EXECUTE format('CREATE CONSTRAINT TRIGGER test_guard_row
+                AFTER INSERT OR UPDATE OR DELETE ON %I.%I DEFERRABLE INITIALLY DEFERRED
+                FOR EACH ROW EXECUTE FUNCTION test_guard.check_row()',
+                one.schemaname, one.tablename);
+            EXECUTE format('CREATE TRIGGER test_guard_truncate AFTER TRUNCATE ON %I.%I
+                FOR EACH STATEMENT EXECUTE FUNCTION test_guard.note_truncate()',
+                one.schemaname, one.tablename);
+        END LOOP;
+        -- A database from before the History has no entries, so each change is without one.
+        IF to_regclass('history.entries') IS NOT NULL THEN
+            CREATE TRIGGER test_guard_entry AFTER INSERT ON history.entries
+                FOR EACH ROW EXECUTE FUNCTION test_guard.note_entry();
+        END IF;
+    END $$;";
+
+/// Watches each table that the database has now. Call it when the Server ran its migrations.
+pub async fn install(pool: &PgPool) -> TestResult {
+    assert!(GUARD.contains(&format!("'{TEST_CONNECTION}'")));
+    sqlx::raw_sql(GUARD).execute(pool).await?;
+    for exception in &EXCEPTIONS {
+        permit(pool, exception).await?;
+    }
+    Ok(())
+}
+
+/// Adds an exception for this database only, for a test that plants such a change.
+pub async fn permit(pool: &PgPool, exception: &Exception) -> TestResult {
+    assert!(!exception.reason.is_empty(), "an exception has a reason");
+    let columns: Vec<String> = exception
+        .columns
+        .iter()
+        .map(|&one| one.to_owned())
+        .collect();
+    sqlx::query("INSERT INTO test_guard.exceptions VALUES ($1, $2, $3, $4)")
+        .bind(exception.table)
+        .bind(exception.change)
+        .bind(columns)
+        .bind(exception.reason)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Each change without an entry since the last call, as `access.sessions INSERT`. The call forgets them.
+pub async fn changes_without_entry(pool: &PgPool) -> TestResult<BTreeSet<String>> {
+    let found = "DELETE FROM test_guard.missing RETURNING table_name || ' ' || change";
+    let found: Vec<String> = sqlx::query_scalar(found).fetch_all(pool).await?;
+    Ok(found.into_iter().collect())
+}
