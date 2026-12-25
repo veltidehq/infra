@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use sqlx::PgPool;
 
 use super::TestResult;
+use crate::contract;
 
 /// The `application_name` of each connection of a test. The guard ignores what such a connection changes.
 pub const TEST_CONNECTION: &str = "infra-tests";
@@ -86,6 +87,10 @@ const GUARD: &str = "
         END IF;
     END $$;";
 
+/// Each word of each entry, as `person host_command`.
+const WORDS: &str = "SELECT DISTINCT 'action ' || action FROM history.entries
+    UNION SELECT DISTINCT 'person ' || person FROM history.entries";
+
 /// Watches each table that the database has now. Call it when the Server ran its migrations.
 pub async fn install(pool: &PgPool) -> TestResult {
     assert!(GUARD.contains(&format!("'{TEST_CONNECTION}'")));
@@ -119,4 +124,22 @@ pub async fn changes_without_entry(pool: &PgPool) -> TestResult<BTreeSet<String>
     let found = "DELETE FROM test_guard.missing RETURNING table_name || ' ' || change";
     let found: Vec<String> = sqlx::query_scalar(found).fetch_all(pool).await?;
     Ok(found.into_iter().collect())
+}
+
+/// The end of each test with `Infra`: each change has its entry, and the contract has each word of each entry.
+/// NOTE: the interface refuses a page with a word that the contract does not have, and nobody can remove the entry.
+pub async fn check(pool: &PgPool) -> TestResult {
+    let missing = changes_without_entry(pool).await?;
+    assert!(missing.is_empty(), "no History entry for: {missing:?}");
+    let contract = contract::file()?;
+    let actions = contract::history_actions(&contract)?;
+    let persons = contract::history_persons(&contract)?;
+    let actions = actions.iter().map(|action| format!("action {action}"));
+    let persons = persons.iter().map(|person| format!("person {person}"));
+    let known: BTreeSet<String> = actions.chain(persons).collect();
+    let written: Vec<String> = sqlx::query_scalar(WORDS).fetch_all(pool).await?;
+    let written: BTreeSet<String> = written.into_iter().collect();
+    let unknown: Vec<_> = written.difference(&known).collect();
+    assert!(unknown.is_empty(), "not in the contract: {unknown:?}");
+    Ok(())
 }

@@ -153,12 +153,24 @@ pub fn history_actions(contract: &str) -> Result<Vec<String>, String> {
     Ok(actions.into_iter().map(str::to_owned).collect())
 }
 
+/// Each `person` of `HistoryEntry`: who an entry can name.
+pub fn history_persons(contract: &str) -> Result<Vec<String>, String> {
+    let contract: Value = serde_yaml::from_str(contract)
+        .map_err(|error| format!("the contract is not YAML: {error}"))?;
+    let persons = &contract["components"]["schemas"]["HistoryEntry"]["properties"]["person"];
+    let persons = words(&persons["enum"]).ok_or("the contract has no person of a HistoryEntry")?;
+    Ok(persons.into_iter().map(str::to_owned).collect())
+}
+
 fn actions(contract: &Value) -> Result<Vec<&str>, String> {
-    let actions = contract["components"]["schemas"]["HistoryAction"]["enum"].as_array();
-    let actions = actions.filter(|actions| !actions.is_empty());
-    let actions = actions.ok_or("the contract has no HistoryAction")?;
-    let words: Option<Vec<&str>> = actions.iter().map(Value::as_str).collect();
-    words.ok_or("an action is not a word".to_owned())
+    let actions = &contract["components"]["schemas"]["HistoryAction"]["enum"];
+    words(actions).ok_or("the contract has no HistoryAction".to_owned())
+}
+
+/// The words of an `enum`. `None` when it is missing or empty, or when a value is not a word.
+fn words(list: &Value) -> Option<Vec<&str>> {
+    let list = list.as_array().filter(|list| !list.is_empty())?;
+    list.iter().map(Value::as_str).collect()
 }
 
 /// Each operation that is not a `GET` changes something, so it names the action of its entry. A `GET` names none.

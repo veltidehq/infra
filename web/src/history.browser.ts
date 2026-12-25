@@ -48,10 +48,12 @@ async function expectReadable(locator: Locator) {
 }
 
 /** An entry that the contract does not permit, so the answer with it is not from this version of Infra. */
-const entryWithoutPerson: Answer = (route) => {
-	const history_entries = historyEntries(1).map((one) => ({ ...one, person: undefined }));
-	return route.fulfill({ json: { history_entries, next_cursor: null } });
-};
+const badEntry =
+	(change: Record<string, unknown>): Answer =>
+	(route) => {
+		const history_entries = historyEntries(1).map((one) => ({ ...one, ...change }));
+		return route.fulfill({ json: { history_entries, next_cursor: null } });
+	};
 
 test('History is between Home and Settings, and says that nobody can change an entry', async ({
 	page
@@ -209,7 +211,10 @@ for (const { name, answer } of [
 	{ name: 'a database that is away', answer: answers.databaseDown },
 	{ name: 'a page of a proxy', answer: answers.proxyPage },
 	{ name: 'an answer of another program', answer: answers.otherProgram },
-	{ name: 'an entry without its person', answer: entryWithoutPerson },
+	{ name: 'an entry without its person', answer: badEntry({ person: undefined }) },
+	// Without the alert, the page has no words for the action, or cannot say the day, and fails.
+	{ name: 'an entry with an action of a later version', answer: badEntry({ action: 'later' }) },
+	{ name: 'an entry with a time that is no time', answer: badEntry({ occurred_at: 'no time' }) },
 	{ name: 'no answer in 5 s', answer: answers.silence }
 ]) {
 	test(`${name} gives an alert with Try again`, async ({ page, server }) => {

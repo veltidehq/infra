@@ -280,7 +280,7 @@ impl Infra {
         Ok(secret.to_owned())
     }
 
-    /// Stops the program and gives its log. The database stays.
+    /// Stops the program and gives its log. The database stays, so the test calls `guard::check` itself.
     pub fn stop_program(&mut self) -> TestResult<String> {
         let sent = Command::new("kill")
             .arg(self.program.id().to_string())
@@ -296,8 +296,7 @@ impl Infra {
     /// Fails when the program or the command changed a row without a History entry in the same transaction.
     async fn stop(mut self) -> TestResult<String> {
         let log = self.stop_program()?;
-        let missing = guard::changes_without_entry(&self.database.pool).await?;
-        assert!(missing.is_empty(), "no History entry for: {missing:?}");
+        guard::check(&self.database.pool).await?;
         self.database.remove().await?;
         Ok(log)
     }

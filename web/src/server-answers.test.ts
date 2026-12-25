@@ -45,6 +45,8 @@ test('the contract has each refusal of the pretend server, with its status and i
 
 test('the History has words for each code with which Infra can refuse a person', () => {
 	const refused = [...answers].filter(([answer]) => / (401|403|429)$/.test(answer));
+	// An answer without a code is one that this reader cannot read, and the last line would check nothing for it.
+	for (const [answer, codes] of refused) expect(codes, answer).not.toEqual([]);
 	const codes = new Set(refused.flatMap(([, codes]) => codes));
 	expect([...codes]).toEqual(expect.arrayContaining(['sign_in_refused', 'forbidden']));
 	for (const code of codes) expect(Object.keys(text.history.refusals)).toContain(code);

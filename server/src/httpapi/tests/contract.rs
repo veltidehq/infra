@@ -4,7 +4,7 @@
 pub mod openapi;
 
 use openapi::Access;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::super::operations::{self, OPERATIONS};
 use crate::history::{Action, Person};
@@ -287,7 +287,6 @@ fn the_contract_and_the_server_name_the_same_actions_and_persons() {
     let file = openapi::file().unwrap();
     let declared = openapi::history_actions(&file).unwrap();
     assert_eq!(Action::ALL.map(Action::name).to_vec(), declared);
-    let contract: Value = serde_yaml::from_str(&file).unwrap();
-    let person = &contract["components"]["schemas"]["HistoryEntry"]["properties"]["person"];
-    assert_eq!(json!(Person::ALL.map(Person::name)), person["enum"]);
+    let declared = openapi::history_persons(&file).unwrap();
+    assert_eq!(Person::ALL.map(Person::name).to_vec(), declared);
 }
