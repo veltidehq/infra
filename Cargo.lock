@@ -1312,6 +1312,7 @@ dependencies = [
  "anyhow",
  "aws-lc-rs",
  "axum",
+ "base64 0.23.1",
  "infra-protocol",
  "jiff 0.2.46",
  "openidconnect",
@@ -1319,6 +1320,7 @@ dependencies = [
  "reqwest",
  "riverqueue",
  "rustls",
+ "serde",
  "serde_json",
  "serde_yaml",
  "sqlx",
@@ -2954,6 +2956,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url",
+ "uuid",
  "webpki-roots",
 ]
 
@@ -3020,6 +3023,7 @@ dependencies = [
  "sqlx-core",
  "thiserror 2.0.24",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -3054,6 +3058,7 @@ dependencies = [
  "stringprep",
  "thiserror 2.0.24",
  "tracing",
+ "uuid",
  "whoami",
 ]
 
@@ -3079,6 +3084,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]

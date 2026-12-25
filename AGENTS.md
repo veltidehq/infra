@@ -22,22 +22,25 @@ reason for each check.
   `agent`, so give the Agent's crate such a name and no other crate. No Linux code in `protocol` or `server`.
 - **Container tests run only in CI.** Start the name of a Rust test with `container_` when it needs
   PostgreSQL, Docker or a Linux distribution. Locally, say that these tests did not run.
+- `container_sign_in` also runs on this Mac with a PostgreSQL server that you can throw away:
+  `INFRA_TEST_DATABASE_URL=postgres://<user>@<host>:<port>/<database> mise x -- cargo nextest run --workspace --exclude '*agent' --locked --profile containers -E 'binary(container_sign_in)'`.
+  Each test makes its own database there. A test that fails keeps it.
 - **CI during a story:** when a story changes the Agent or the database, you may push its current change as
   the bookmark `ci/story-<n>` (`jj git push --bookmark ci/story-<n>`) and read the result. Daniel permitted
   this exception to `jj-vcs.md` on 2026-12-24. The rules for `develop` and `main` do not change.
 
 ## Layout
 
+- `api/openapi.yaml`: the API contract. Change it first, then run `npm run generate` in `web/`.
 - `protocol/`: the five operations; later also messages, the Plan and its comparison. No network, file or
   database code. `modules.json` lists the crates that it may use.
 - `server/`: the Rust server. `src/<module>/`, `migrations/<number>_<module>_<what>.sql`, and `tests/` for
-  tests of the whole program.
+  tests of the whole program. `access` has the local account, sessions and permissions. `httpapi` has the routes and the access list.
 - `agent/`: the program on each Machine, which runs as root. Now it only prints its name and version.
 - `web/`: the SvelteKit interface. The server sends the static files of `web/build/`.
-  `src/app.css` has the design tokens, `src/lib/text.ts` all UI text, `src/lib/shell/` the layout and `src/lib/ui/` the shadcn components.
+  `src/app.css` has the design tokens, `src/lib/text.ts` all UI text, `src/lib/shell/` the layout and the sign-in page, `src/lib/api/` the client and `src/lib/ui/` the shadcn components.
 - `deploy/`: the Dockerfile and the Compose file. `README.md` says how to start Infra and lists the settings.
-- Planned: `api/openapi.yaml` (the API contract: change it first, then generate the client), `talos-reader/`,
-  and charts and packages in `deploy/`.
+- Planned: `talos-reader/`, and charts and packages in `deploy/`.
 
 ## Agent safety
 
@@ -55,6 +58,9 @@ reason for each check.
   dependency diagram of the architecture. Change the architecture first, with Daniel's agreement.
 - A module reads and writes only its own database schema, and SQL always names the schema. No `search_path`,
   and no table alias with the name of another module.
+- **A new API operation** needs `x-access` in `api/openapi.yaml` and the same row in `OPERATIONS` in
+  `server/src/httpapi/operations.rs`. Without the row, the Server answers `not_found` to everybody. A test compares the two.
+- A `GET` writes nothing to the database, because another site can start it.
 - A result that must go the other way is a River job, not a call.
 - `main.rs` does all the wiring. No global state. `anyhow` only in `main.rs`; each module has one
   error enum.

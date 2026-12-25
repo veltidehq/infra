@@ -1,0 +1,229 @@
+# The contract of the API. After a change, run `npm run generate` in web/.
+# Outside this file: /healthz, /readyz and the files of the web interface.
+#
+# Each operation has `x-access` with exactly these three fields. The list `OPERATIONS` in
+# server/src/httpapi/operations.rs says the same, the Server enforces it before the operation runs, and a test compares the two.
+#   permission: `public` (everybody), `signed_in` (each valid session), or one of view, update, reboot, accept_risk,
+#     export_history, view_script_output, manage_machines, manage_tags, manage_scripts, manage_roles, manage_settings, operate_server.
+#   limited_to_machines: `true` when the operation reaches only the Machines of the person. The Server cannot enforce it yet, so only `false` passes.
+#   recent_sign_in: `true` when the password entry must be in the last 15 minutes. Never together with `public`.
+openapi: 3.1.0
+info:
+  title: Infra
+  version: 0.1.0
+servers:
+  - url: /
+security:
+  - session: []
+paths:
+  /api/v1/sign-in-methods:
+    get:
+      operationId: getSignInMethods
+      summary: How somebody can sign in
+      x-access:
+        permission: public
+        limited_to_machines: false
+        recent_sign_in: false
+      security: []
+      responses:
+        "200":
+          description: The state of the local account.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignInMethods"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/sessions:
+    post:
+      operationId: signIn
+      summary: Sign in with the local account
+      description: >-
+        Starts a session of 12 hours and ends the one that the same browser sent. After three wrong passwords in a
+        row, Infra refuses each further attempt for a time, which doubles up to 64 seconds and is then 15 minutes.
+      x-access:
+        permission: public
+        limited_to_machines: false
+        recent_sign_in: false
+      security: []
+      requestBody:
+        required: true
+        description: At most 16 KiB.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignIn"
+      responses:
+        "201":
+          description: The new session. Its secret is only in the cookie.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Set-Cookie:
+              description: The cookie `__Host-infra-session`.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          description: "`sign_in_refused`: always the same answer, also when no password is set."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          $ref: "#/components/responses/WrongOrigin"
+        "429":
+          description: "`too_many_attempts`: Infra did not check the password, and the attempt does not count."
+          headers:
+            Retry-After:
+              description: The seconds until the next attempt, at least 1.
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/sessions/current:
+    get:
+      operationId: getSession
+      summary: The session of this browser
+      x-access:
+        permission: signed_in
+        limited_to_machines: false
+        recent_sign_in: false
+      responses:
+        "200":
+          description: The account, with its Roles of this moment.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      operationId: signOut
+      summary: End this session
+      description: Other sessions of the account stay.
+      x-access:
+        permission: signed_in
+        limited_to_machines: false
+        recent_sign_in: false
+      responses:
+        "204":
+          description: The session is deleted and its cookie is cleared.
+          headers:
+            Set-Cookie:
+              description: The cookie `__Host-infra-session` without a value, which removes it.
+              required: true
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/WrongOrigin"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+components:
+  headers:
+    NoStore:
+      description: Always `no-store`.
+      schema:
+        type: string
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-infra-session
+      description: Set at the sign-in. It ends 12 hours later. Page scripts cannot read it.
+  responses:
+    InvalidRequest:
+      description: "`invalid_request`: Infra cannot read the body."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    SignedOut:
+      description: "`signed_out`: there is no session, or it ended."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    WrongOrigin:
+      description: "`wrong_origin`: the header `Origin` is missing or is not the address in `INFRA_URL`."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unavailable:
+      description: "`not_ready`: the database does not answer."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    SignInMethods:
+      type: object
+      required: [local_account]
+      properties:
+        local_account:
+          type: string
+          enum: ["on", no_password]
+          description: "`no_password` until somebody runs `infra-server set-password` on the host of the Server."
+    SignIn:
+      type: object
+      required: [password]
+      additionalProperties: false
+      properties:
+        password:
+          type: string
+    Session:
+      type: object
+      required: [account, roles, is_recent]
+      properties:
+        account:
+          type: string
+          enum: [local]
+        roles:
+          type: array
+          items:
+            type: string
+            enum: [administrator]
+        is_recent:
+          type: boolean
+          description: Whether the password entry was in the last 15 minutes, by the clock of the database.
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              type: string
+              description: >-
+                Also `not_found` and `method_not_allowed`, for an address or a method that does not exist, and
+                `forbidden` and `sign_in_too_old`, for an operation that needs a permission or a recent sign-in.
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true

@@ -1,12 +1,15 @@
+mod access;
 mod httpapi;
 
 use std::env;
+use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, ensure};
+use axum::http::HeaderValue;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions, PgSslMode};
 use sqlx::{ConnectOptions, Connection};
 use tokio::net::TcpListener;
@@ -14,6 +17,7 @@ use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::{oneshot, watch};
 use tokio::time::{sleep, timeout};
 use tracing_subscriber::EnvFilter;
+use url::{Host, Url};
 use uuid::Uuid;
 
 // The other crates of the stack: later stories call them, and Cargo warns about an unused dependency.
@@ -21,6 +25,10 @@ use {
     infra_protocol as _, jiff as _, openidconnect as _, rcgen as _, reqwest as _, riverqueue as _,
     tokio_rustls as _, x509_parser as _,
 };
+
+const USAGE: &str = "Usage:
+  infra-server               start the Server
+  infra-server set-password  give the local account a new random password and end its sessions";
 
 const DATABASE_LIMIT: Duration = Duration::from_secs(5);
 // Shorter than the 10 s after which a container engine kills the process.
@@ -61,6 +69,8 @@ const DATABASE_PARAMETERS: [&str; 18] = [
 struct Config {
     database: PgConnectOptions,
     listen: SocketAddr,
+    /// The `Origin` of each page of Infra, from `INFRA_URL`.
+    origin: HeaderValue,
     web: PathBuf,
 }
 
@@ -73,22 +83,68 @@ enum LockAttempt {
 
 #[tokio::main]
 async fn main() {
-    let tls_provider = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    log_as_json();
-
-    let result = match tls_provider {
-        Ok(()) => run().await,
-        Err(_) => Err(anyhow!("a TLS crypto provider is already installed")),
+    let arguments: Vec<_> = env::args_os().skip(1).collect();
+    let code = match arguments.as_slice() {
+        [] => start_server().await,
+        [command] if command == "set-password" => set_password().await,
+        // NOTE: without the words themselves, because one of them can be a password.
+        _ => fail(USAGE),
     };
-    let code = match result {
+    // NOTE: a return waits for a name lookup that hangs, so the process would not end in time.
+    std::process::exit(code);
+}
+
+async fn start_server() -> i32 {
+    log_as_json();
+    let result = match use_tls_provider() {
+        Ok(()) => run().await,
+        Err(error) => Err(error),
+    };
+    match result {
         Ok(()) => 0,
         Err(error) => {
             tracing::error!(cause = format!("{error:#}"), "Infra stops");
             1
         }
-    };
-    // NOTE: a return waits for a name lookup that hangs, so the process would not end in time.
-    std::process::exit(code);
+    }
+}
+
+/// Runs beside a Server: it takes no lock, runs no migration and starts no log.
+async fn set_password() -> i32 {
+    match save_password().await {
+        Ok(()) => 0,
+        Err(error) => fail(&format!("infra-server: {error:#}.")),
+    }
+}
+
+fn fail(text: &str) -> i32 {
+    // Nothing else can say it when the standard error is closed.
+    let _ = writeln!(std::io::stderr(), "{text}");
+    1
+}
+
+async fn save_password() -> Result<()> {
+    use_tls_provider()?;
+    let database = read_database(&|name| env::var(name).ok())?;
+    let mut connection = connect_in_time(database.connect()).await?;
+    let password = access::set_password(&mut connection)
+        .await
+        .context("cannot set the password")?;
+    // The new password already counts, so a closed standard error must not look like a failure.
+    let _ = writeln!(
+        std::io::stderr(),
+        "The local account {} has a new password, and all its sessions ended. Infra shows the password only now:",
+        access::LOCAL_ACCOUNT
+    );
+    // NOTE: not `println!`, which stops the program when the standard output is closed.
+    writeln!(std::io::stdout(), "{password}")
+        .context("the old password is gone, but nothing can show the new one, so run this again")
+}
+
+fn use_tls_provider() -> Result<()> {
+    rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .map_err(|_| anyhow!("a TLS crypto provider is already installed"))
 }
 
 async fn run() -> Result<()> {
@@ -116,7 +172,7 @@ async fn run() -> Result<()> {
     let mut server = pin!(
         axum::serve(
             listener,
-            httpapi::router(pool.clone(), has_lock, &config.web)
+            httpapi::router(pool.clone(), has_lock, config.origin, &config.web)
         )
         .with_graceful_shutdown(async { stop_begins.await.unwrap_or_default() })
         .into_future()
@@ -155,6 +211,28 @@ fn log_as_json() {
 
 /// The messages name a setting and never its value, because a value can hold a password.
 fn read_config(setting: impl Fn(&str) -> Option<String>) -> Result<Config> {
+    let database = read_database(&setting)?;
+    let listen = setting("INFRA_LISTEN")
+        .unwrap_or_else(|| "127.0.0.1:8080".to_owned())
+        .parse()
+        .map_err(|_| anyhow!("INFRA_LISTEN is not an IP address with a port"))?;
+
+    let origin = read_origin(setting("INFRA_URL"))?;
+    let web = PathBuf::from(setting("INFRA_WEB_DIR").unwrap_or_else(|| "web/build".to_owned()));
+    ensure!(
+        Path::is_file(&web.join("index.html")),
+        "INFRA_WEB_DIR has no index.html; build the web interface first"
+    );
+    Ok(Config {
+        database,
+        listen,
+        origin,
+        web,
+    })
+}
+
+/// The only settings that the command needs.
+fn read_database(setting: &impl Fn(&str) -> Option<String>) -> Result<PgConnectOptions> {
     let database = setting("DATABASE_URL")
         .filter(|url| !url.is_empty())
         .context("DATABASE_URL is missing")?;
@@ -178,22 +256,33 @@ fn read_config(setting: impl Fn(&str) -> Option<String>) -> Result<Config> {
         setting("PGSSLMODE").is_none_or(|mode| mode.parse::<PgSslMode>().is_ok()),
         "PGSSLMODE is not a TLS mode of PostgreSQL"
     );
+    Ok(database)
+}
 
-    let listen = setting("INFRA_LISTEN")
-        .unwrap_or_else(|| "127.0.0.1:8080".to_owned())
-        .parse()
-        .map_err(|_| anyhow!("INFRA_LISTEN is not an IP address with a port"))?;
-
-    let web = PathBuf::from(setting("INFRA_WEB_DIR").unwrap_or_else(|| "web/build".to_owned()));
+/// The browser sends the session cookie only over https or to this machine, so each other address is useless.
+fn read_origin(setting: Option<String>) -> Result<HeaderValue> {
+    let url = setting.unwrap_or_else(|| "http://127.0.0.1:8080".to_owned());
+    let url = Url::parse(&url).map_err(|_| anyhow!("INFRA_URL is not an address"))?;
+    let is_this_machine = match url.host() {
+        Some(Host::Domain(name)) => name == "localhost",
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    };
     ensure!(
-        Path::is_file(&web.join("index.html")),
-        "INFRA_WEB_DIR has no index.html; build the web interface first"
+        url.scheme() == "https" || (url.scheme() == "http" && is_this_machine),
+        "INFRA_URL does not start with https://, which only an address of this machine can leave out"
     );
-    Ok(Config {
-        database,
-        listen,
-        web,
-    })
+    ensure!(
+        url.path() == "/"
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && url.username().is_empty()
+            && url.password().is_none(),
+        "INFRA_URL has more than a scheme, a host and a port"
+    );
+    HeaderValue::try_from(url.origin().ascii_serialization())
+        .map_err(|_| anyhow!("INFRA_URL is not usable as an origin"))
 }
 
 /// The migrations use the connection of the lock, so they can never run without it.
@@ -213,7 +302,11 @@ async fn lock_and_migrate(options: &PgConnectOptions) -> Result<PgConnection> {
 }
 
 async fn try_lock(options: &PgConnectOptions) -> Result<LockAttempt> {
-    timeout(DATABASE_LIMIT, connect_and_lock(options))
+    connect_in_time(connect_and_lock(options)).await
+}
+
+async fn connect_in_time<T>(connecting: impl Future<Output = sqlx::Result<T>>) -> Result<T> {
+    timeout(DATABASE_LIMIT, connecting)
         .await
         .map_err(|_| anyhow!("no answer in {} s", DATABASE_LIMIT.as_secs()))
         .and_then(|answer| answer.map_err(|error| anyhow!("{error}")))
@@ -318,6 +411,22 @@ mod tests {
     #[test]
     fn only_this_machine_can_connect_by_default() {
         assert_eq!(config(None).unwrap().listen.to_string(), "127.0.0.1:8080");
+    }
+
+    #[test]
+    fn the_origin_is_what_a_browser_sends() {
+        for (setting, expected) in [
+            (None, "http://127.0.0.1:8080"),
+            (Some("https://Infra.Example:443/"), "https://infra.example"),
+            (
+                Some("https://infra.example:8443"),
+                "https://infra.example:8443",
+            ),
+            (Some("http://[::1]:80"), "http://[::1]"),
+        ] {
+            let origin = read_origin(setting.map(str::to_owned)).unwrap();
+            assert_eq!(origin, expected);
+        }
     }
 
     #[test]

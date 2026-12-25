@@ -12,7 +12,11 @@ export type Answer = (route: Route) => Promise<void>;
 
 /** What `GET /api/v1/sessions/current` says about the local account. */
 type Session = { account: 'local'; roles: string[]; is_recent: boolean };
-const administrator: Session = { account: 'local', roles: ['administrator'], is_recent: true };
+export const administrator: Session = {
+	account: 'local',
+	roles: ['administrator'],
+	is_recent: true
+};
 
 const noStore = { 'cache-control': 'no-store' };
 

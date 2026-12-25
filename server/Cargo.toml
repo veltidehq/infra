@@ -6,14 +6,18 @@ publish = false
 
 [dependencies]
 anyhow = "=1.0.105"
+aws-lc-rs = "=1.20.0"
 axum = "=0.8.9"
+base64 = "=0.23.1"
 rustls.workspace = true
+serde.workspace = true
 serde_json.workspace = true
-sqlx = { version = "=0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-aws-lc-rs"] }
+sqlx = { version = "=0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-aws-lc-rs", "uuid"] }
 tokio.workspace = true
 tower-http = { version = "=0.7.1", features = ["fs", "set-header"] }
 tracing = "=0.1.45"
 tracing-subscriber = { version = "=0.3.24", features = ["env-filter", "json"] }
+url = "=2.5.9"
 uuid.workspace = true
 
 # The rest of the architecture's stack. Later stories call these crates; this story proves that they build together.
@@ -27,10 +31,7 @@ tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws
 x509-parser = "=0.18.1"
 
 [dev-dependencies]
-# Makes the hashes again that the tests of the sign-in expect in the database.
-aws-lc-rs = "=1.20.0"
 # Reads `api/openapi.yaml` in the tests that compare the contract with the Server.
 serde_yaml = "=0.9.34"
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 tower = { version = "=0.5.3", features = ["util"] }
-url = "=2.5.9"

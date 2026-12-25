@@ -1,9 +1,12 @@
 //! `api/openapi.yaml` declares the access of each operation. No test here needs a database.
 
 #[path = "../../../tests/contract/mod.rs"]
-mod openapi;
+pub mod openapi;
 
 use openapi::Access;
+use serde_json::json;
+
+use super::super::operations::{self, OPERATIONS};
 
 const DECLARED: &str = "      x-access:\n        permission: manage_machines\n        limited_to_machines: false\n        recent_sign_in: true\n";
 
@@ -38,6 +41,49 @@ fn each_operation_declares_its_access() {
         let expected = (method, path, &access(permission, false));
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
+}
+
+#[test]
+fn the_server_enforces_what_the_contract_declares() {
+    let word = |permission| json!(permission).as_str().unwrap().to_owned();
+    let mut enforced: Vec<_> = OPERATIONS
+        .iter()
+        .map(|row| {
+            let (permission, recent_sign_in) = match row.access {
+                operations::Access::Public => ("public".to_owned(), false),
+                operations::Access::SignedIn {
+                    permission,
+                    needs_recent_sign_in,
+                } => {
+                    let permission = permission.map_or_else(|| "signed_in".to_owned(), word);
+                    (permission, needs_recent_sign_in)
+                }
+            };
+            let access = access(&permission, recent_sign_in);
+            (row.method.to_string(), row.path.to_owned(), access)
+        })
+        .collect();
+    let mut declared = Vec::new();
+    for operation in openapi::read(&openapi::file().unwrap()).unwrap() {
+        // Each refusal is also an answer of the operation, so a reader of the contract sees it.
+        let access = &operation.access;
+        let needs_permission = openapi::PERMISSIONS.contains(&&*access.permission);
+        for (is_possible, status, code) in [
+            (true, 503, "not_ready"),
+            (access.permission != "public", 401, "signed_out"),
+            (needs_permission, 403, "forbidden"),
+            (access.recent_sign_in, 403, "sign_in_too_old"),
+            (operation.method != "GET", 403, "wrong_origin"),
+        ] {
+            let is_named = !is_possible || operation.declares(status, code);
+            assert!(is_named, "{} {}: {code}", operation.method, operation.path);
+        }
+        declared.push((operation.method, operation.path, operation.access));
+    }
+    let by_address = |one: &(String, String, Access)| (one.1.clone(), one.0.clone());
+    enforced.sort_by_key(by_address);
+    declared.sort_by_key(by_address);
+    assert_eq!(enforced, declared, "OPERATIONS, then api/openapi.yaml");
 }
 
 #[test]

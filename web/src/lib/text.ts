@@ -13,7 +13,7 @@ export const text = {
 		summary: 'Infra has no Machines yet.',
 		detailTitle: 'Nothing to show yet',
 		detail:
-			'This version of Infra cannot add a Machine, and nobody can sign in yet. So it finds no vulnerabilities and updates nothing.'
+			'This version of Infra cannot add a Machine. So it finds no vulnerabilities and updates nothing.'
 	},
 	settings: {
 		title: 'Settings',
@@ -29,6 +29,42 @@ export const text = {
 			'This browser did not save your choice. The theme changes back when you reload the page.'
 	},
 
+	signIn: {
+		title: 'Sign in',
+		detail: 'Use the password that the command on the host of the Server showed.',
+		name: 'Name',
+		/** The server knows only one local account, and does not ask for this name. */
+		accountName: 'administrator',
+		password: 'Password',
+		submit: 'Sign in',
+		sending: 'Signing in…',
+		ended: 'Your session ended.',
+		left: 'You signed out.',
+		refused: 'Infra did not accept this password.',
+		wrongOrigin:
+			'Infra accepts a sign-in only at its own address. Open the address in its setting INFRA_URL.',
+		tooMany: (seconds: number | undefined) =>
+			`There were too many attempts. Try again in ${seconds ? waitInWords(seconds) : 'some minutes'}.`
+	},
+	noPassword: {
+		title: 'Nobody can sign in yet',
+		detail:
+			'The local account has no password. Run one of these commands on the host of the Server. It makes a password and shows it one time.',
+		withCompose: 'With Compose, in the folder of the Infra repository',
+		composeCommand: 'docker compose -f deploy/compose.yaml exec server /infra-server set-password',
+		withoutContainer: 'Without a container, with the database settings of the Server',
+		command: 'infra-server set-password',
+		checkAgain: 'Check again',
+		checking: 'Checking…',
+		still: 'There is still no password.'
+	},
+	userMenu: {
+		accounts: { local: 'Local account' },
+		roles: { administrator: 'Administrator' },
+		signOut: 'Sign out',
+		signOutFailed: 'Infra did not sign you out. Try again.'
+	},
+
 	notFound: { title: 'This page does not exist.', documentTitle: 'Page not found' },
 	pageFailed: { title: 'Infra cannot show this page.', documentTitle: 'Page failed' },
 	goToHome: 'Go to Home',
@@ -42,6 +78,13 @@ export const text = {
 		returned: 'Infra is connected again'
 	}
 };
+
+/** "1 second" or "15 minutes". Rounds up, so that nobody tries again too early. */
+function waitInWords(seconds: number): string {
+	const [number, unit] =
+		seconds < 60 ? [Math.ceil(seconds), 'second'] : [Math.ceil(seconds / 60), 'minute'];
+	return `${number} ${unit}${number === 1 ? '' : 's'}`;
+}
 
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });

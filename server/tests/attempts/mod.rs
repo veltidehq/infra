@@ -4,13 +4,15 @@ use std::ops::RangeInclusive;
 
 use tokio::task::JoinSet;
 
-use super::{FAILURES, TestResult, refusal, refused, secrets, signed_in_browser};
+use super::{
+    FAILURES, SESSION_ROWS, TestResult, refusal, refused, secrets, signed_in_browser,
+    wrong_password,
+};
 use crate::running_infra::{Answer, Infra};
 
 /// The seconds for which Infra refuses after the failures 3 to 10 in a row.
 const WAITS: [i64; 8] = [1, 2, 4, 8, 16, 32, 64, 15 * 60];
 const PARALLEL: usize = 20;
-const WRONG: &str = "a-wrong-password";
 /// The clock of the database in milliseconds.
 const NOW: &str = "SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint";
 const BLOCK_END: &str = "SELECT (extract(epoch FROM max(blocked_until)) * 1000)::bigint \
@@ -29,7 +31,7 @@ async fn wrong_attempts(infra: &Infra, number: usize) -> TestResult<Vec<Answer>>
     for _ in 0..number {
         let mut browser = infra.browser();
         requests.spawn(async move {
-            let answer = browser.sign_in(WRONG).await;
+            let answer = browser.sign_in(&wrong_password()).await;
             answer.map_err(|error| error.to_string())
         });
     }
@@ -119,7 +121,7 @@ async fn container_wrong_passwords_slow_down_and_then_block() -> TestResult {
             wait - 10..=wait
         };
         // Also the correct password, or a block would tell an attacker that a guess was correct.
-        assert_blocked(&infra, &[WRONG, &password], seconds_left).await?;
+        assert_blocked(&infra, &[&wrong_password(), &password], seconds_left).await?;
         assert_failures(&infra, failure, "a refused attempt does not count").await?;
         infra.database.change(END_BLOCK).await?;
     }
@@ -153,6 +155,33 @@ async fn container_wrong_passwords_slow_down_and_then_block() -> TestResult {
     assert_not_blocked(&infra, "after the command").await?;
     let third = signed_in_browser(&infra, &newer).await?;
 
-    let secrets = secrets(&[&password, &newer, WRONG], &[&first, &second, &third]);
+    // Each wrong password begins with this text.
+    let wrong = "a-wrong-password";
+    let secrets = secrets(&[&password, &newer, wrong], &[&first, &second, &third]);
     infra.stop_without_a_secret_in_the_log(&secrets).await
+}
+
+/// Another password takes the place of the account's one directly after Infra read the hash for its check.
+const REPLACE_AFTER_THE_COUNT: &str = "
+    CREATE FUNCTION access.replace_password() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        UPDATE access.local_accounts SET password_hash = sha256(password_hash);
+        RETURN NULL;
+    END $$;
+    CREATE TRIGGER replace_password AFTER UPDATE ON access.local_accounts
+        FOR EACH ROW WHEN (new.failed_attempts > old.failed_attempts)
+        EXECUTE FUNCTION access.replace_password();";
+
+#[tokio::test]
+async fn container_a_password_that_changes_during_its_check_starts_no_session() -> TestResult {
+    let infra = Infra::start("replaced").await?;
+    let password = infra.set_password()?;
+    sqlx::raw_sql(REPLACE_AFTER_THE_COUNT)
+        .execute(&infra.database.pool)
+        .await?;
+    let answer = infra.browser().sign_in(&password).await?;
+    assert_eq!(refusal(&answer), refused(401, "sign_in_refused"));
+    assert_eq!(answer.headers("set-cookie"), [""; 0]);
+    assert_eq!(infra.database.number(SESSION_ROWS).await?, 0);
+    assert_failures(&infra, 1, "the old password does not start the count again").await?;
+    infra.stop_without_a_secret_in_the_log(&[password]).await
 }

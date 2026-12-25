@@ -12,6 +12,7 @@ use std::num::NonZeroU32;
 use aws_lc_rs::{digest, pbkdf2};
 use running_infra::{Answer, Browser, Database, Infra, command};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -23,6 +24,10 @@ const SESSION_ROWS: &str = "SELECT count(*) FROM access.sessions";
 /// -1 without an account, so that a test cannot read "no row" as "no failure".
 const FAILURES: &str =
     "SELECT coalesce(max(failed_attempts), -1)::bigint FROM access.local_accounts";
+const SESSION_ROW: &str = "SELECT one::text FROM access.sessions AS one";
+/// The hashes in hexadecimal digits, as a log would show them.
+const TOKEN_HASH: &str = "SELECT encode(token_hash, 'hex') FROM access.sessions";
+const PASSWORD_HASH: &str = "SELECT encode(password_hash, 'hex') FROM access.local_accounts";
 const END_SESSIONS: &str = "UPDATE access.sessions SET expires_at = now() - interval '1 second'";
 const BODY_LIMIT: usize = 16 * 1024;
 
@@ -49,6 +54,11 @@ fn refusal(answer: &Answer) -> (u16, String) {
 
 fn refused(status: u16, code: &str) -> (u16, String) {
     (status, code.to_owned())
+}
+
+/// Another one each time, because CodeQL refuses a password in the code of a test too.
+fn wrong_password() -> String {
+    format!("a-wrong-password-{}", Uuid::now_v7())
 }
 
 /// The value of the session cookie that the browser has now.
@@ -133,11 +143,9 @@ async fn container_nobody_signs_in_before_the_password_is_set() -> TestResult {
     assert_eq!(methods.header("cache-control"), Some("no-store"));
 
     // More guesses than the limit of a set password: nothing can block an account that does not exist.
-    let guesses: Vec<_> = (0..12)
-        .map(|guess| format!("guess-number-{guess}"))
-        .collect();
+    let guesses: Vec<_> = (0..12).map(|_| wrong_password()).collect();
     let mut bodies = Vec::new();
-    for guess in guesses.iter().map(String::as_str).chain([""]) {
+    for guess in guesses.iter().chain([&String::new()]) {
         let answer = browser.sign_in(guess).await?;
         assert_eq!(refusal(&answer), refused(401, "sign_in_refused"));
         assert_eq!(answer.headers("set-cookie"), [""; 0], "no cookie");
@@ -156,7 +164,7 @@ async fn container_nobody_signs_in_before_the_password_is_set() -> TestResult {
 async fn container_the_command_sets_a_new_password_and_ends_the_sessions() -> TestResult {
     let infra = Infra::start("command").await?;
     let mut first = infra.browser();
-    let before = first.sign_in("a-guess-before-the-command").await?;
+    let before = first.sign_in(&wrong_password()).await?;
     assert_eq!(refusal(&before), refused(401, "sign_in_refused"));
 
     let old = infra.set_password()?;
@@ -166,7 +174,7 @@ async fn container_the_command_sets_a_new_password_and_ends_the_sessions() -> Te
     assert_eq!(ready.status, 200, "the Server works beside the command");
     let old_salt = assert_only_the_hash_is_stored(&infra, &old).await?;
 
-    let wrong = first.sign_in("a-guess-after-the-command").await?;
+    let wrong = first.sign_in(&wrong_password()).await?;
     assert_eq!(
         (wrong.status, &wrong.body),
         (before.status, &before.body),
@@ -238,13 +246,9 @@ async fn container_the_administrator_signs_in() -> TestResult {
     let hash = digest::digest(&digest::SHA256, secret.as_bytes());
     let has_only_the_hash = hashes == [hash.as_ref()];
     assert!(has_only_the_hash, "the database has only the SHA-256");
-    let with_secret =
-        "SELECT count(*) FROM access.sessions AS one WHERE position($1 in one::text) > 0";
-    let with_secret: i64 = sqlx::query_scalar(with_secret)
-        .bind(&secret)
-        .fetch_one(&infra.database.pool)
-        .await?;
-    assert_eq!(with_secret, 0, "no column has the cookie value");
+    let hash_in_log = infra.database.text(TOKEN_HASH).await?;
+    let row = infra.database.text(SESSION_ROW).await?;
+    assert!(!row.contains(&secret), "a column has the cookie value");
     let seconds =
         "SELECT extract(epoch FROM expires_at - signed_in_at)::bigint FROM access.sessions";
     assert_eq!(infra.database.number(seconds).await?, 12 * 60 * 60);
@@ -273,8 +277,12 @@ async fn container_the_administrator_signs_in() -> TestResult {
     infra.database.change(END_SESSIONS).await?;
     let ended = browser.get(CURRENT).await?;
     assert_eq!(refusal(&ended), refused(401, "signed_out"));
+    let other = signed_in_browser(&infra, &password).await?;
+    let rows = infra.database.number(SESSION_ROWS).await?;
+    assert_eq!(rows, 1, "a sign-in removes each ended session");
 
-    let secrets = secrets(&[&password], &[&browser]);
+    let mut secrets = secrets(&[&password], &[&browser, &other]);
+    secrets.extend([hash_in_log, infra.database.text(PASSWORD_HASH).await?]);
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }
 
@@ -375,10 +383,10 @@ async fn container_a_read_changes_nothing() -> TestResult {
     assert_eq!(read_all(&mut browser, "before a password").await?, 401);
 
     let password = infra.set_password()?;
-    let failed = browser.sign_in("a-wrong-password").await?;
+    let failed = browser.sign_in(&wrong_password()).await?;
     assert_eq!(refusal(&failed), refused(401, "sign_in_refused"));
     let mut browser = signed_in_browser(&infra, &password).await?;
-    let failed = infra.browser().sign_in("a-wrong-password").await?;
+    let failed = infra.browser().sign_in(&wrong_password()).await?;
     assert_eq!(refusal(&failed), refused(401, "sign_in_refused"));
     assert_eq!(read_all(&mut browser, "with a session").await?, 200);
 

@@ -3,3 +3,4 @@ package-lock.json
 build/
 test-results/
 playwright-report/
+src/lib/api/generated/

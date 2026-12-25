@@ -77,7 +77,7 @@ make it, so each `edit` rule needs the gate too.
 | R2 | P1 | No global state; `anyhow` only in `main.rs` | gate `structure` |
 | R3 | P1 | Only the module calls in `mise-tasks/check/modules.json`, a copy of the dependency diagram. The message names both modules | gate `structure` |
 | R4 | P1 | SQL and migrations name only the schema of their own module, and no `search_path`. A migration writes the schema before each table. Foreign keys to an ID in another schema are permitted. The message names both modules | gate `structure` |
-| R5 | P3 | No manual change in a `generated/` folder | edit (prints R4); gate `web`, from the first generated client |
+| R5 | P3 | No manual change in a `generated/` folder | edit (prints R4); gate `web`: `web/src/lib/api/generated.test.ts` compares the client with `api/openapi.yaml` |
 | R6 | P3 | No warnings, `unwrap`, `expect` or `unsafe` outside tests; no lint switched off | gate `rust`, `web`, `structure` (prints R5) |
 | R7 | P2 | Exact versions and committed lockfiles; builds use `--locked` | gate `pins`, `rust` |
 | R8 | P2 | No secret in the repository | gate `secrets`; GitHub push protection |
@@ -135,7 +135,6 @@ Seen on 2026-12-24 and 2026-12-25, unless the row says otherwise.
 | --- | --- | --- |
 | D2 | Tests on real virtual machines (`machine_*`): systemd, SELinux, kernel, reboot | Story 1.9 makes the machines. KVM works on GitHub's x86-64 runners without support, and not on ARM64. Do not use hosts that carry live systems |
 | D3 | A test for the order in M5 | Story 4.6 builds the first operation that changes a machine |
-| D4 | The test that each API operation declares its permission | Story 1.3 |
 | D6 | The previous Agent with the new Server | Story 6.4 |
 | D7 | Comparison with vendor data | Story 8.2 |
 | D8 | `SECURITY.md` and private vulnerability reports on GitHub | When the repository becomes public |
@@ -143,6 +142,10 @@ Seen on 2026-12-24 and 2026-12-25, unless the row says otherwise.
 | D10 | Renovate for the pinned versions | Daniel installs the app |
 | D11 | Coverage measurement | A review finds untested logic two times |
 | D12 | A signature or checksum check for the Chromium that Playwright downloads. Now only its version is pinned | Daniel or Vera decides |
+
+**D4** is complete. Story 1.3 built the test: `server/src/httpapi/tests/contract.rs` fails when an operation in `api/openapi.yaml` has no
+complete `x-access`, or when the access list of the Server says something else. `access_check.rs` calls planted operations
+without each permission. Both are part of `check:rust`. `limited_to_machines: true` fails until a story adds the scope to the Server.
 
 **D5** is complete. Story 1.2 built the accessibility check: `web/src/accessibility.browser.ts` runs axe with the WCAG 2.2 A and AA rules on each page, in both
 themes, at 1440, 1279, 1023 and 320 px, and checks the focus ring, the tab order and the target size. It is part of

@@ -64,6 +64,8 @@ test('an open page asks each 30 s, and the band has the time of the last answer'
 	expect(server.asked).toBe(1);
 	await page.clock.runFor(1000);
 	await expect.poll(() => server.asked).toBe(2);
+	// The page asks for the session only at a page change, not in the background.
+	expect(server.sessionAsked).toBe(1);
 	const answered = page.waitForResponse('**/readyz');
 	await page.clock.fastForward('10:00');
 	await (await answered).finished();
@@ -183,6 +185,9 @@ test('a disabled button looks disabled', async ({ page, server }) => {
 test('a page change works without the server and asks again', async ({ page, server }) => {
 	await page.goto('/');
 	await expect.poll(() => server.asked).toBe(1);
+	// The page appears only after the answer about the session, and then loads its fonts.
+	await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
+	await page.evaluate(() => document.fonts.ready);
 	await page.route('**/_app/**', (route) => route.abort());
 	server.answer = answers.networkError;
 	await page.getByRole('link', { name: 'Settings' }).click();

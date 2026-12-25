@@ -29,10 +29,12 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://infra@db:5432/infra
+      # The address that people open. Infra refuses a change that comes from a page of another one.
+      INFRA_URL: ${INFRA_URL:-http://127.0.0.1:8080}
       # Not in the URL, so that a password may contain each character.
       PGPASSWORD: ${INFRA_DATABASE_PASSWORD:-infra}
     ports:
-      # Only this machine can open the interface, because there is no sign-in yet.
+      # Only this machine, because this port has no TLS. For other computers, use an HTTPS proxy and set INFRA_URL.
       - "127.0.0.1:8080:8080"
     read_only: true
     cap_drop: [ALL]

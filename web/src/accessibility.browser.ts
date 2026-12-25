@@ -1,6 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { answers, expect, test } from './built-interface';
+import { type Server, answers, expect, test, tooManyAttempts } from './built-interface';
 
 const paths = ['/', '/settings', '/settings/personal', '/nothing-here'];
 const windows = [
@@ -10,8 +10,49 @@ const windows = [
 	{ name: '320px', width: 320, height: 640 }
 ];
 
+/** Each state of the page without a session: how it comes, and what the Tab key reaches. */
+const signInStates = [
+	{
+		name: 'the form',
+		prepare: () => {},
+		show: async (page: Page) => expect(page.getByLabel('Password')).toBeVisible(),
+		order: ['Name', 'Password', 'Sign in']
+	},
+	{
+		name: 'a refusal',
+		prepare: () => {},
+		show: async (page: Page) => {
+			await page.getByLabel('Password').fill('not-the-password');
+			await page.keyboard.press('Enter');
+			await expect(page.getByLabel('Password')).toHaveAttribute('aria-invalid', 'true');
+		}
+	},
+	{
+		name: 'too many attempts',
+		prepare: (server: Server) => (server.signInAnswer = tooManyAttempts(900)),
+		show: async (page: Page) => {
+			await page.getByLabel('Password').fill('not-the-password');
+			await page.keyboard.press('Enter');
+			await expect(page.getByRole('alert')).toBeVisible();
+		}
+	},
+	{
+		name: 'no password',
+		prepare: (server: Server) => (server.localAccount = 'no_password'),
+		show: async (page: Page) => expect(pageName(page, 'Nobody can sign in yet')).toBeVisible(),
+		order: ['Check again']
+	},
+	{
+		name: 'no answer',
+		prepare: (server: Server) => (server.methodsAnswer = answers.networkError),
+		show: async (page: Page) => expect(page.getByRole('alert')).toBeVisible(),
+		order: ['Try again']
+	}
+];
+
 const useTheme = (page: Page, theme: string) =>
 	page.addInitScript((value) => localStorage.setItem('infra-theme', value), theme);
+const userMenu = (page: Page) => page.getByRole('navigation').getByRole('button');
 const pageName = (page: Page, name: string) => page.getByRole('heading', { level: 1, name });
 
 for (const theme of ['light', 'dark']) {
@@ -39,7 +80,7 @@ for (const theme of ['light', 'dark']) {
 			await useTheme(page, theme);
 			server.answer = answers.networkError;
 			const isOneColumn = size.width < 1024;
-			const start = ['Home', 'Settings', 'Try again'];
+			const start = ['Home', 'Settings', 'Local account Administrator', 'Try again'];
 			const bothLinks = ['Skip to the list', 'Skip to the detail'];
 			const themes = ['Light', 'Dark'];
 			const orders = {
@@ -57,6 +98,43 @@ for (const theme of ['light', 'dark']) {
 				await expect(page.getByRole('alert')).toBeVisible();
 				expect(await tabThrough(page), path).toEqual(order);
 			}
+		});
+	}
+
+	for (const { name, ...size } of windows) {
+		for (const { name: state, prepare, show, order } of signInStates) {
+			test(`the page without a session: ${state}, ${theme}, ${name}`, async ({ page, server }) => {
+				await page.setViewportSize(size);
+				await useTheme(page, theme);
+				server.session = undefined;
+				prepare(server);
+				await page.goto('/settings');
+				await show(page);
+				await expectNoFailure(page, state);
+				expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
+				if (order) expect(await tabThrough(page)).toEqual(order);
+			});
+		}
+	}
+
+	for (const { name, ...size } of windows) {
+		test(`WCAG 2.2 AA: the user menu and a failed sign-out, ${theme}, ${name}`, async ({
+			page,
+			server
+		}) => {
+			await page.setViewportSize(size);
+			await useTheme(page, theme);
+			server.signOutAnswer = answers.networkError;
+			await page.goto('/');
+			await userMenu(page).focus();
+			await page.keyboard.press('Enter');
+			const signOut = page.getByRole('menuitem', { name: 'Sign out' });
+			await expect(signOut).toBeFocused();
+			await expectNoFailure(page, 'the menu');
+			await page.keyboard.press('Enter');
+			await expect(page.getByRole('alert')).toBeVisible();
+			await expect(userMenu(page)).toBeFocused();
+			await expectNoFailure(page, 'a failed sign-out');
 		});
 	}
 
@@ -215,7 +293,8 @@ async function describeFocus(page: Page) {
 			box.right <= innerWidth &&
 			box.bottom > 0 &&
 			box.top < innerHeight;
-		const name = (focused.textContent ?? '').replace(/\s+/g, ' ').trim();
+		const label = focused instanceof HTMLInputElement ? focused.labels?.[0] : undefined;
+		const name = ((label ?? focused).textContent ?? '').replace(/\s+/g, ' ').trim();
 		const contrast = (Math.max(ring, under) + 0.05) / (Math.min(ring, under) + 0.05);
 		return { name, contrast: isDrawn ? contrast : 0, size: Math.min(box.width, box.height) };
 	});

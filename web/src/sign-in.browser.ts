@@ -1,5 +1,13 @@
 import type { Page } from '@playwright/test';
-import { PASSWORD, answers, expect, test, tooManyAttempts } from './built-interface';
+import {
+	type Answer,
+	PASSWORD,
+	administrator,
+	answers,
+	expect,
+	test,
+	tooManyAttempts
+} from './built-interface';
 
 const NO_PASSWORD = 'Nobody can sign in yet';
 /** Two query pairs, an encoded sign and a fragment: each of them can get lost on the way. */
@@ -245,5 +253,135 @@ test('a sign-in from another address names the setting INFRA_URL', async ({ page
 	await signInButton(page).click();
 	await expect(page.getByText(/INFRA_URL/).first()).toBeVisible();
 	await expect(page.getByText('message-of-the-server')).toHaveCount(0);
+	await expect(shell(page)).toHaveCount(0);
+});
+
+for (const { name, answer } of noState) {
+	test(`without an answer about the session (${name}), the shell has the band and no user menu`, async ({
+		page,
+		server
+	}) => {
+		server.sessionAnswer = answer;
+		await page.goto('/settings');
+		await expect(page.getByRole('alert')).toBeVisible();
+		await expect(shell(page)).toBeVisible();
+		await expect(userMenu(page)).toHaveCount(0);
+		await expect(passwordField(page)).toHaveCount(0);
+
+		server.sessionAnswer = undefined;
+		await page.getByRole('button', { name: 'Try again' }).click();
+		await expect(userMenu(page)).toBeVisible();
+		await expect(page.getByRole('alert')).toHaveCount(0);
+		expect(server.sessionAsked).toBe(2);
+	});
+}
+
+test('a sign-out that fails says so, and the page stays', async ({ page, server }) => {
+	server.signOutAnswer = answers.networkError;
+	await page.goto('/settings');
+	const signOut = async () => {
+		await userMenu(page).click();
+		await page.getByRole('menuitem', { name: 'Sign out' }).click();
+	};
+	await signOut();
+	await expect(page.getByRole('alert')).toHaveText('Infra did not sign you out. Try again.');
+	await expect(pageName(page, 'Settings')).toBeVisible();
+	await expect(passwordField(page)).toHaveCount(0);
+
+	server.signOutAnswer = undefined;
+	await signOut();
+	await expect(passwordField(page)).toBeVisible();
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	expect(server.signOuts).toBe(2);
+});
+
+test('the focus goes to the name of the page that takes the place of another one', async ({
+	page,
+	server
+}) => {
+	await page.goto('/settings');
+	await userMenu(page).click();
+	server.localAccount = 'no_password';
+	await page.getByRole('menuitem', { name: 'Sign out' }).click();
+	await expect(pageName(page, NO_PASSWORD)).toBeFocused();
+	await page.getByRole('button', { name: 'Check again' }).click();
+	await expect(page.getByRole('status')).toHaveText('There is still no password.');
+	await expect(page.getByRole('button', { name: 'Check again' })).toBeFocused();
+	server.localAccount = 'on';
+	await page.getByRole('button', { name: 'Check again' }).click();
+	await expect(pageName(page, 'Sign in')).toBeFocused();
+	await passwordField(page).fill(PASSWORD);
+	await page.keyboard.press('Enter');
+	await expect(pageName(page, 'Settings')).toBeFocused();
+});
+
+test('a sign-out after the session ended is not a failure', async ({ page, server }) => {
+	await page.goto('/settings');
+	await userMenu(page).click();
+	server.session = undefined;
+	await page.getByRole('menuitem', { name: 'Sign out' }).click();
+	await expect(passwordField(page)).toBeVisible();
+	await expect(page.getByText(/signed out/i)).toBeVisible();
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	expect(server.signOuts).toBe(1);
+});
+
+test('a page change without an answer about the session keeps the shell', async ({
+	page,
+	server
+}) => {
+	await page.goto('/');
+	await expect(userMenu(page)).toBeVisible();
+	server.sessionAnswer = answers.databaseDown;
+	const answered = page.waitForResponse('**/api/v1/sessions/current');
+	await shell(page).getByRole('link', { name: 'Settings' }).click();
+	await (await answered).finished();
+	await expect(pageName(page, 'Settings')).toBeVisible();
+	await expect(userMenu(page)).toBeVisible();
+	await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+/** Holds each answer about the session until `release`, which gives the session of the administrator. */
+function holdSession() {
+	let release = () => {};
+	const released = new Promise<void>((resolve) => (release = resolve));
+	const answer: Answer = async (route) => {
+		await released;
+		await route.fulfill({ json: administrator });
+	};
+	return { answer, release };
+}
+
+test('the page shows nothing before it knows who uses it', async ({ page, server }) => {
+	const held = holdSession();
+	server.sessionAnswer = held.answer;
+	await page.goto('/settings');
+	await expect.poll(() => server.sessionAsked).toBe(1);
+	await expect.poll(() => server.asked).toBe(1);
+	await expect(shell(page)).toHaveCount(0);
+	await expect(page.getByRole('heading')).toHaveCount(0);
+	held.release();
+	await expect(userMenu(page)).toBeVisible();
+});
+
+test('an old answer about the session does not open the page after a sign-out', async ({
+	page,
+	server
+}) => {
+	await page.goto('/');
+	await expect(userMenu(page)).toBeVisible();
+	const held = holdSession();
+	server.sessionAnswer = held.answer;
+	await shell(page).getByRole('link', { name: 'Settings' }).click();
+	await expect.poll(() => server.sessionAsked).toBe(2);
+	await userMenu(page).click();
+	await page.getByRole('menuitem', { name: 'Sign out' }).click();
+	await expect(passwordField(page)).toBeVisible();
+	const answered = page.waitForResponse('**/api/v1/sessions/current');
+	held.release();
+	await (await answered).finished();
+	// The page got the answer when the next task of its script runs.
+	await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+	await expect(passwordField(page)).toBeVisible();
 	await expect(shell(page)).toHaveCount(0);
 });

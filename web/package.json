@@ -8,6 +8,7 @@
 		"build": "vite build",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
 		"format": "prettier --write .",
+		"generate": "openapi-typescript ../api/openapi.yaml --output src/lib/api/generated/schema.d.ts",
 		"lint": "svelte-kit sync && prettier --check . && eslint --max-warnings 0 .",
 		"test:unit": "vitest run && npm run test:browser",
 		"test:browser": "playwright install --only-shell chromium && playwright test"
@@ -32,6 +33,8 @@
 		"eslint": "10.17.0",
 		"eslint-plugin-svelte": "3.24.1",
 		"globals": "17.15.1",
+		"openapi-fetch": "0.17.0",
+		"openapi-typescript": "7.13.0",
 		"prettier": "3.10.3",
 		"prettier-plugin-svelte": "4.2.0",
 		"shadcn-svelte": "1.8.2",
@@ -44,5 +47,10 @@
 		"typescript-eslint": "8.77.0",
 		"vite": "8.4.5",
 		"vitest": "5.1.2"
+	},
+	"overrides": {
+		"openapi-typescript": {
+			"typescript": "$typescript"
+		}
 	}
 }
