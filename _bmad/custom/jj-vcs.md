@@ -192,7 +192,8 @@ Close a story (`close_story` in Portfolio) only after these steps, in this order
 4. Set `develop` to the top story change and push it with `jj git push --bookmark develop`.
    Do not ask first: this rule is the user's standing agreement. If no remote exists, stop and report it. Inspect the bookmark and
    its ancestry before the move; never move it backwards or sideways.
-5. The pushed commit has a green CI run. Never substitute a partial run. If
+5. The pushed commit has a green CI run on `develop`, with `e2e` passed and not skipped where the product has it
+   (`story-lifecycle.md` "Gate and CI"). Never substitute a partial run. If
    CI is red, fix the defect in a new change and push `develop` again.
 
 Then record the closure (sprint status, spec) in a new local change. Do not push

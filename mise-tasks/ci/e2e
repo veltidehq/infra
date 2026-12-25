@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+#MISE description="CI job e2e: deploys into a new Okteto namespace, runs the end-to-end tests there and deletes the namespace"
+set -euo pipefail
+: "${VELTIDE_OKTETO_CONTEXT:?is not set; copy mise.local.toml.example to mise.local.toml}"
+: "${VELTIDE_KUBE_CONTEXT:?is not set; copy mise.local.toml.example to mise.local.toml}"
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+namespace="infra-ci-$(date +%Y%m%d%H%M%S)-$RANDOM"
+flags=(--context "$VELTIDE_OKTETO_CONTEXT" --namespace "$namespace" --file okteto.yaml)
+
+# Deletes only the namespace of this run, also after a failure or a stop. The pods show the cause before they go.
+finish() {
+  local status=$?
+  trap - EXIT INT TERM
+  if [ "$status" -ne 0 ]; then
+    local kube=(--context "$VELTIDE_KUBE_CONTEXT" --namespace "$namespace" --request-timeout=30s)
+    kubectl get pods "${kube[@]}" || true
+    kubectl get events "${kube[@]}" --sort-by=.lastTimestamp || true
+    kubectl logs deployment/server "${kube[@]}" --tail=200 || true
+  fi
+  OKTETO_CONTEXT="$VELTIDE_OKTETO_CONTEXT" okteto namespace delete "$namespace" ||
+    echo "ci:e2e: could not delete the namespace $namespace; delete it by hand" >&2
+  exit "$status"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+echo "ci:e2e: namespace $namespace"
+OKTETO_CONTEXT="$VELTIDE_OKTETO_CONTEXT" okteto namespace create "$namespace" --use=false
+okteto deploy "${flags[@]}" --wait --timeout 30m
+okteto test e2e "${flags[@]}" --timeout 15m

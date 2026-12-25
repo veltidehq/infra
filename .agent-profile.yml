@@ -1,0 +1,14 @@
+# Settings of the readiness scorer (docs/agent-readiness.md, "Score"). It does not read mise tasks, so these paths name
+# the file that is the evidence. A real gap stays without a path, so that the score shows it.
+paths:
+  e2e-tests: [., web/e2e/smoke.spec.ts]
+  api-docs: [., api/openapi.yaml]
+  env-documentation: [., mise.local.toml.example]
+  setup-script: [., mise-tasks/dev]
+  ci-runs-tests: [., mise-tasks/check/rust]
+  ci-runs-linters: [., mise-tasks/check/web]
+  build-automated: [., mise-tasks/ci/e2e]
+  branch-protection: [., .github/rulesets/main.json]
+  dead-code-detection: [., mise-tasks/check/rust]
+  boundary-enforcement: [., mise-tasks/check/structure]
+harnesses: [pi]

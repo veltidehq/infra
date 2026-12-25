@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#MISE description="Dev loop on Okteto: http://127.0.0.1:8082 shows each change. Use --deploy after a change in deploy/"
+set -euo pipefail
+: "${VELTIDE_OKTETO_CONTEXT:?is not set; copy mise.local.toml.example to mise.local.toml}"
+: "${INFRA_NAMESPACE:?is not set; copy mise.local.toml.example to mise.local.toml}"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+[ -d web/node_modules ] || npm --prefix web ci --no-audit --no-fund
+npm --prefix web run build -- --logLevel warn
+npm --prefix web run build -- --watch --logLevel warn &
+watcher=$!
+# Both run as children that this script waits for, so a stop of the task stops both.
+okteto up server --context "$VELTIDE_OKTETO_CONTEXT" --namespace "$INFRA_NAMESPACE" --file okteto.yaml "$@" <&0 &
+okteto=$!
+trap 'kill "$watcher" "$okteto" 2>/dev/null || true' EXIT
+trap 'exit 143' TERM HUP INT
+wait "$okteto"

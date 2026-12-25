@@ -1,3 +1,4 @@
+<!-- Sends a person who has a session from `/sign-in` to Home. -->
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';

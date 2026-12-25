@@ -1,3 +1,4 @@
+<!-- The band that says that the server or the database does not answer. -->
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import type { ServerStatus } from '#lib/server-status.svelte.js';

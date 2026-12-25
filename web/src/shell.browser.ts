@@ -1,3 +1,4 @@
+// Browser tests: sidebar, columns and navigation at each window width.
 import type { Locator, Page } from '@playwright/test';
 import { answers, expect, test } from './built-interface';
 

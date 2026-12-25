@@ -1,3 +1,4 @@
+// Browser tests: the pages with and without a session, and the user menu.
 import type { Page } from '@playwright/test';
 import {
 	PASSWORD,

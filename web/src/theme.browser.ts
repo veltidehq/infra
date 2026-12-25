@@ -1,3 +1,4 @@
+// Browser tests: the Light and the Dark theme.
 import type { Page } from '@playwright/test';
 import { expect, test } from './built-interface';
 

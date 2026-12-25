@@ -1,3 +1,4 @@
+// Browser tests: the band when the server or the database does not answer.
 import type { Page } from '@playwright/test';
 import { answers, expect, test } from './built-interface';
 

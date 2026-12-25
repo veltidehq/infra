@@ -1,3 +1,4 @@
+<!-- Home. -->
 <script lang="ts">
 	import Columns from '#lib/shell/Columns.svelte';
 	import { text } from '#lib/text.js';

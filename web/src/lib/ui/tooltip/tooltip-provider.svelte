@@ -1,3 +1,4 @@
+<!-- The tooltip provider, from shadcn-svelte with our tokens. -->
 <script lang="ts">
 	import { Tooltip as TooltipPrimitive } from 'bits-ui';
 

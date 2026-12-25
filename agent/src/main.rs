@@ -1,3 +1,5 @@
+//! The program on each Machine. Now it only prints its name and version.
+
 use std::env;
 use std::process::ExitCode;
 

@@ -1,3 +1,4 @@
+<!-- The frame of every page: sidebar, server band and content. -->
 <script lang="ts">
 	import '../app.css';
 	import { tick } from 'svelte';

@@ -26,10 +26,10 @@ Vera, the Guardrail Steward (`bmad-agent-steward`), runs Agent Readiness and aud
 when the user asks. She adjusts a mechanism only on the user's explicit decision, recorded under
 `## Steward Decisions` in `docs/agent-readiness.md`.
 
-## Methodology & structure — established per project, NOT baked in
+## Methodology & structure — Locality of Behaviour, details per project
 
-How this project organises code and which structural rules it enforces (e.g. Locality of
-Behaviour, layered, hexagonal, DDD, feature-sliced) are decided by the AR step with the user,
+Every Veltide product with code uses `locality-of-behaviour.md` in this folder (Daniel, 2026-12-25). The
+module map, the further structural rules and their enforcement are decided by the AR step with the user,
 not assumed here. The decisions and their enforcement live in docs/agent-readiness.md —
 follow that file when it exists; if it doesn't, run AR before writing significant code.
 AR first elicits and prioritises the user's engineering principles, resolves conflicts between

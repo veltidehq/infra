@@ -1,3 +1,4 @@
+// Browser tests: slow, failed and refused answers of the server at the sign-in.
 import type { Page } from '@playwright/test';
 import {
 	PASSWORD,

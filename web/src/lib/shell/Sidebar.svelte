@@ -1,3 +1,4 @@
+<!-- The main navigation: an icon rail or a sidebar. -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';

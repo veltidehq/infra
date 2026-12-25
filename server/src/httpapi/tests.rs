@@ -1,3 +1,5 @@
+//! Tests of the HTTP routes without a database.
+
 mod access_check;
 mod answers;
 mod contract;

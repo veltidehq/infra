@@ -1,3 +1,4 @@
+<!-- A choice between a few options, in one row. -->
 <script lang="ts" generics="T extends string">
 	interface Props {
 		title: string;

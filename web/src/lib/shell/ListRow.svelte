@@ -1,3 +1,4 @@
+<!-- One row in the list column, with a link to its detail. -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import type { Path } from '$app/types';

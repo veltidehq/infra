@@ -19,3 +19,11 @@ debug = "line-tables-only"
 
 [profile.release]
 strip = "debuginfo"
+
+# Here too, and not only in check:rust, so that the editor shows them after each write.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

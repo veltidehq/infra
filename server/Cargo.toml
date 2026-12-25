@@ -2,6 +2,7 @@
 name = "infra-server"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 publish = false
 
 [dependencies]
@@ -35,3 +36,6 @@ x509-parser = "=0.18.1"
 serde_yaml = "=0.9.34"
 tokio = { workspace = true, features = ["io-util", "test-util"] }
 tower = { version = "=0.5.3", features = ["util"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,15 @@
+# What Okteto does not upload for a deploy or a test in the cluster.
+target
+web/node_modules
+web/.svelte-kit
+web/test-results
+web/playwright-report
+.git
+.jj
+.mise
+mise.local.toml
+.pi
+.agents
+_bmad
+_bmad-output
+web/build

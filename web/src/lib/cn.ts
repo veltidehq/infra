@@ -1,3 +1,4 @@
+// Joins class names, and knows our type sizes when two classes conflict.
 import { type ClassValue, clsx } from 'clsx';
 import { extendTailwindMerge } from 'tailwind-merge';
 

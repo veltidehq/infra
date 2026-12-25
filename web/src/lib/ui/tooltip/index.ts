@@ -1,3 +1,4 @@
+// Exports the parts of the tooltip.
 import Content from './tooltip-content.svelte';
 import Provider from './tooltip-provider.svelte';
 import Trigger from './tooltip-trigger.svelte';

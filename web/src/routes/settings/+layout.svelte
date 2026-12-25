@@ -1,3 +1,4 @@
+<!-- The frame of the settings pages. -->
 <script lang="ts">
 	import { MediaQuery } from 'svelte/reactivity';
 	import { page } from '$app/state';

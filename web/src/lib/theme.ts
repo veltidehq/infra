@@ -1,3 +1,4 @@
+// Reads and changes the theme, and saves it in the browser.
 export type Theme = 'light' | 'dark';
 
 export function currentTheme(): Theme {

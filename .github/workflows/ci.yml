@@ -94,14 +94,33 @@ jobs:
         env:
           RESULTS: ${{ runner.temp }}/codeql
 
+  # On our own runners, whose group accepts only this file on develop. So a pull request can never use them.
+  e2e:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: veltide-arc
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Not mise-action, whose one shared file breaks parallel jobs on these runners.
+      - run: mise-tasks/ci/mise-binary
+      - run: mise install --locked okteto kubectl
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+      - run: mise run ci:e2e
+
   # The ruleset of main requires this job. A skipped or cancelled job counts as a failure.
+  # Only e2e may be skipped, and only outside develop. main moves only to a commit of develop, where e2e ran.
   ci-gate:
     if: always()
-    needs: [check, agent, agent-arm64, containers, codeql]
+    needs: [check, agent, agent-arm64, containers, codeql, e2e]
     runs-on: ubuntu-24.04
     steps:
       - run: |
           echo "$NEEDS"
-          jq --exit-status 'length > 0 and all(.[]; .result == "success")' <<<"$NEEDS"
+          jq --exit-status --arg develop "$ON_DEVELOP" 'length > 0 and all(to_entries[]; .value.result == "success"
+            or ($develop == "false" and .key == "e2e" and .value.result == "skipped"))' <<<"$NEEDS"
         env:
           NEEDS: ${{ toJSON(needs) }}
+          ON_DEVELOP: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}

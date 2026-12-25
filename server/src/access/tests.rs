@@ -1,3 +1,5 @@
+//! Tests of the access module without a database.
+
 use std::borrow::Cow;
 use std::error::Error as StdError;
 use std::fmt;

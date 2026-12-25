@@ -82,10 +82,11 @@ A red check is a defect to fix; never bypass a check to finish. Vera (`bmad-agen
 Agent Readiness (AR) run only when the user asks. Only the user's explicit decision authorises a mechanism
 change.
 
-## Methodology & structure — agreed per project
+## Methodology & structure
 
+Every Veltide product with code uses Locality of Behaviour (`_bmad/custom/locality-of-behaviour.md`).
 Follow the user's recorded engineering principles, environment boundary and checks in
-docs/agent-readiness.md. Do not impose a methodology, CI provider or developer environment.
+docs/agent-readiness.md. Do not impose another methodology, a CI provider or a developer environment.
 Keep production credentials out; never describe host-user access as sandboxed.
 
 ## Feedback loop
@@ -102,6 +103,7 @@ stop if it is missing rather than improvising. Reuse guidance already read while
 | Before this operation | Read |
 | --- | --- |
 | VCS commands, stage writes or closure recommendations | `_bmad/custom/jj-vcs.md` |
+| A new source file or folder, a split of a file, or a structure review | `_bmad/custom/locality-of-behaviour.md` |
 | Story planning, ATDD, implementation, review or closure | `_bmad/custom/story-lifecycle.md`, `_bmad/custom/portfolio-tracker.md` |
 | Status, approvals, questions to the user, deferred work, bugs, decisions, or a change to `epics.md` | `_bmad/custom/portfolio-tracker.md` |
 | AR, only when the user asks (Vera, `bmad-agent-steward`, menu AR) | `_bmad/custom/project-guidance.md`, `_bmad/custom/agent-readiness-workflow.md` |

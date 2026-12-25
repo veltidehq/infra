@@ -9,7 +9,11 @@ const root = process.argv[2] ?? fileURLToPath(new URL('../..', import.meta.url))
 const { calls, everyModule, crates, protocolCrates } = JSON.parse(readFileSync(new URL('./modules.json', import.meta.url), 'utf8'));
 
 const SKIP_DIRS = new Set(['_bmad', '_bmad-output', '.agents', '.pi', '.jj', '.git', 'node_modules', 'target', 'generated', '.svelte-kit', 'build']);
+// NOTE: keep both limits equal to those in .pi/extensions/readiness-enforce.ts.
+const WARN_LINES = 300;
 const MAX_LINES = 500;
+const SOURCE = /\.(rs|sql|ts|js|mjs|cjs|svelte|sh|py|css)$|(^|\/)Dockerfile$|^mise-tasks\/[^.]+$|^\.github\/workflows\/.+\.ya?ml$/;
+const PURPOSE = /^\s*(\/\/|\/\*|#(?!\[)|<!--|--)/;
 const errors = [];
 const fail = (rule, file, line, message) => errors.push(`structure: ${rule} ${file}${line ? `:${line}` : ''}: ${message}`);
 
@@ -21,13 +25,33 @@ function walk(dir, files = []) {
 			if (SKIP_DIRS.has(entry.name)) continue;
 			if (['utils', 'helpers', 'common'].includes(entry.name)) fail('R1', `${rel}/`, 0, 'name the folder after what it does');
 			walk(path, files);
-		} else if (/\.(rs|sql|ts|js|mjs|svelte)$/.test(entry.name)) files.push(rel);
+		} else if (SOURCE.test(rel)) files.push(rel);
 	}
 	return files;
 }
 
 const blank = (text) => text.replace(/[^\n]/g, ' ');
 const lineOf = (text, index) => text.slice(0, index).split('\n').length;
+
+// The rules of _bmad/custom/locality-of-behaviour.md for each source file.
+function checkFile(file, lines) {
+	const count = lines.at(-1) === '' ? lines.length - 1 : lines.length;
+	const first = lines.find((line) => line.trim() !== '' && !line.startsWith('#!'));
+	if (!first || !PURPOSE.test(first)) fail('R1', file, 1, 'open the file with one comment line that says what it is for');
+	if (count > MAX_LINES) fail('R1', file, 0, `${count} lines; split it (max ${MAX_LINES})`);
+	else if (count > WARN_LINES) {
+		const message = `${count} lines; split it at a natural boundary before it has ${MAX_LINES}`;
+		console.log(`structure: warning R1 ${file}: ${message}`);
+		if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning file=${file},title=File size::${message}`);
+	}
+}
+
+function checkLogs(dir) {
+	if (!existsSync(join(root, dir))) return;
+	for (const path of readdirSync(join(root, dir), { recursive: true })) {
+		if (/\.log$/i.test(path)) fail('R1', `${dir}/${path}`, 0, 'no log file here; quote the lines that you need');
+	}
+}
 
 const inServer = (file) => file.match(/^server\/src\/([^/]+?)(?:\.rs|\/.+)$/)?.[1];
 
@@ -133,14 +157,15 @@ for (const file of walk(root)) {
 	if (/^server\/(migrations|src)\/.*\.sql$/.test(file)) checkSqlFile(file, text);
 	else if (file.endsWith('.rs') && inServer(file)) checkSqlInRust(file, text);
 	const lines = text.split('\n');
-	if (lines.length > MAX_LINES + 1) fail('R1', file, 0, `${lines.length - 1} lines; split it (max ${MAX_LINES})`);
+	checkFile(file, lines);
 	lines.forEach((text, index) => {
 		const code = text.replace(/(^|\s)\/\/.*$/, '');
 		if (file.startsWith('protocol/')) checkProtocol(file, code, index + 1);
 		if (file.endsWith('.rs')) checkRust(file, code, index + 1);
-		else if (/\b(it|test|describe)\.(skip|only|todo|fixme|fails)\b|\bx(it|describe)\s*\(/.test(code) && !file.startsWith('mise-tasks/')) fail('R9', file, index + 1, 'no skipped, focused or expected-to-fail tests');
+		else if (/\.(ts|js|mjs|cjs|svelte)$/.test(file) && /\b(it|test|describe)\.(skip|only|todo|fixme|fails)\b|\bx(it|describe)\s*\(/.test(code) && !file.startsWith('mise-tasks/')) fail('R9', file, index + 1, 'no skipped, focused or expected-to-fail tests');
 	});
 }
+checkLogs('docs');
 
 if (errors.length > 0) {
 	console.error(errors.join('\n'));

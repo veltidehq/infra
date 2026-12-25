@@ -1,3 +1,4 @@
+<!-- The fields and the button of the sign-in, with its failure. -->
 <script lang="ts">
 	import { tick } from 'svelte';
 	import type { SignInProblem } from '#lib/session.svelte.js';

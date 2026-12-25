@@ -1,3 +1,4 @@
+// Test that the generated client is the one of `api/openapi.yaml`.
 import openapiTS, { astToString, COMMENT_HEADER } from 'openapi-typescript';
 import { expect, test } from 'vitest';
 import contract from '../../../../api/openapi.yaml?raw';

@@ -1,3 +1,4 @@
+<!-- The page for each error of the router. -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';

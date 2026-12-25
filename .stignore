@@ -1,0 +1,14 @@
+// What `okteto up` does not copy. web/build is not here, because the server in the dev container sends it.
+target
+web/node_modules
+web/.svelte-kit
+web/test-results
+web/playwright-report
+.git
+.jj
+.mise
+mise.local.toml
+.pi
+.agents
+_bmad
+_bmad-output

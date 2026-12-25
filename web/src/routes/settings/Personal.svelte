@@ -1,3 +1,4 @@
+<!-- The Personal panel: the theme. -->
 <script lang="ts">
 	import Segmented from '#lib/shell/Segmented.svelte';
 	import { text } from '#lib/text.js';

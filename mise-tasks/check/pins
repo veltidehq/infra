@@ -117,7 +117,8 @@ function checkPackageJson(file) {
 }
 
 function checkImage(file, image, where) {
-	if (image === '' || image.includes('{{')) return; // empty mapping key, or rendered by Helm
+	if (image === '' || image.includes('{{')) return; // empty mapping key, or rendered later
+	if (/^\$\{OKTETO_BUILD_\w+_IMAGE\}$/.test(image)) return; // Okteto builds it and gives its digest
 	if (!/@sha256:[0-9a-f]{64}$/.test(image)) report(file, `${where} ${image} is not pinned by @sha256 digest`);
 	else if (/:latest@/.test(image)) report(file, `${where} ${image} uses the latest tag`);
 }

@@ -84,4 +84,8 @@ CHECKPOINT 1 and record the answer in the spec frontmatter (`risk: 'high'`).
   user and records them in `docs/agent-readiness.md`.
 - When the gate or CI is not set up yet, say so and run the checks that do exist. Never report a
   check as passed when it did not run, and do not mark a story `done` without the user's decision.
+- **`develop` must pass every CI job, also `e2e`.** Where a product has the job `e2e`, it runs only after a push
+  to `develop`, on our own runners. `ci-gate` accepts a skipped `e2e` on a pull request or another branch, so a green
+  run there does not prove the story. Before you close a story, read the run of its commit on `develop` and check that
+  `e2e` has the result `success`, not `skipped`.
 - A red check is a defect to fix. Never skip a step or weaken a check to finish a story.

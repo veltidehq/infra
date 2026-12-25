@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+#MISE description="CI jobs on veltide-arc: put the pinned mise in its own version folder on the shared MISE_DATA_DIR and on PATH"
+# NOTE: one folder per version, so a job that wants another mise never deletes the file that a parallel
+# job runs. mise-action keeps one shared file for all versions, so do not use it on these runners.
+set -euo pipefail
+version="${VELTIDE_MISE_VERSION:-2026.12.2}"
+binary_sha256="${VELTIDE_MISE_SHA256:-dac16fb5eb713f043378f016d1c0b62119e19023e6a469e56504f0f10cb1bab5}"
+url="${VELTIDE_MISE_URL:-https://github.com/jdx/mise/releases/download/v$version/mise-v$version-linux-x64.tar.gz}"
+: "${MISE_DATA_DIR:?is not set; the ARC runner sets it to the shared cache}"
+dir="$MISE_DATA_DIR/self/$version"
+
+sha256() {
+  if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
+
+# Later steps of the job find this mise and trust the checked-out configuration, as mise-action did.
+export_for_job() {
+  if [ -n "${GITHUB_PATH:-}" ]; then echo "$dir" >>"$GITHUB_PATH"; fi
+  if [ -n "${GITHUB_ENV:-}" ]; then
+    printf 'MISE_TRUSTED_CONFIG_PATHS=%s\nMISE_YES=1\n' "${GITHUB_WORKSPACE:-$PWD}" >>"$GITHUB_ENV"
+  fi
+}
+
+if [ -f "$dir/mise" ] && [ "$(sha256 "$dir/mise")" = "$binary_sha256" ]; then
+  echo "mise-binary: $dir/mise is mise $version"
+  export_for_job
+  exit 0
+fi
+
+mkdir -p "$dir"
+# A job killed during an install leaves its folder (about 230 MB) on the shared cache.
+find "$dir" -maxdepth 1 -name '.install.*' -type d -mmin +60 -exec rm -rf {} +
+# In the same folder as the target, so the final mv is a rename(2), never a copy.
+work="$(mktemp -d "$dir/.install.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 -o "$work/mise.tar.gz" "$url"
+tar -xzf "$work/mise.tar.gz" -C "$work" mise/bin/mise
+got="$(sha256 "$work/mise/bin/mise")"
+if [ "$got" != "$binary_sha256" ]; then
+  echo "mise-binary: the downloaded mise $version has sha256 $got, not $binary_sha256" >&2
+  exit 1
+fi
+chmod 755 "$work/mise/bin/mise"
+mv -f "$work/mise/bin/mise" "$dir/mise"
+echo "mise-binary: installed mise $version in $dir"
+export_for_job

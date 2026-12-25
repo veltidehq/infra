@@ -1,3 +1,4 @@
+// Browser tests: WCAG rules, focus and tab order on each page, in both themes.
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import {

@@ -1,0 +1,4 @@
+# The runners of veltidehq in the home cluster. Their group accepts only ci.yml on develop.
+self-hosted-runner:
+  labels:
+    - veltide-arc

@@ -35,6 +35,7 @@ const accepts = (step, files) => {
 	assert.equal(status, 0, output);
 };
 const rust = (path, text) => ({ [`server/src/${path}`]: text });
+const PURPOSE = '//! What this file is for.\n';
 
 test('structure refuses a call that the architecture does not allow', () => {
 	refuses('structure', rust('tags/mod.rs', 'use crate::actions::Plan;'), /R3 server\/src\/tags\/mod.rs:1: tags may not call actions/);
@@ -46,8 +47,8 @@ test('structure refuses a call that the architecture does not allow', () => {
 });
 test('structure accepts allowed calls and wiring in main.rs', () => {
 	accepts('structure', {
-		...rust('main.rs', 'use crate::secrets::Store;\nuse anyhow::Result;'),
-		...rust('actions/mod.rs', 'use crate::findings::State;\nuse crate::history::Entry;\nuse crate::secrets::Store;\nuse crate::actions::state;'),
+		...rust('main.rs', PURPOSE + 'use crate::secrets::Store;\nuse anyhow::Result;'),
+		...rust('actions/mod.rs', PURPOSE + 'use crate::findings::State;\nuse crate::history::Entry;\nuse crate::secrets::Store;\nuse crate::actions::state;'),
 	});
 });
 test('structure refuses SQL for the schema of another module', () => {
@@ -74,9 +75,9 @@ test('structure refuses SQL for the schema of another module', () => {
 test('structure accepts SQL for the own schema and a foreign key to another', () => {
 	accepts('structure', {
 		...rust('tags/store.rs', `// SELECT 1 FROM access.people\nfn a() { query("SELECT t.id FROM tags.tags t WHERE t.name <> 'access.people' -- access.x"); }`),
-		...rust('tags/mod.rs', 'fn a(access: Access) { log("cannot update the tag from access.toml"); access.check("tags.read"); query("SELECT tags.machines.id FROM tags.machines") }'),
-		'server/migrations/0002_tags_tables.sql': 'CREATE SCHEMA tags;\nCREATE TABLE IF NOT EXISTS tags.uses (\n  machine_id uuid REFERENCES machines.machines (id)\n);\nCREATE INDEX uses_machine ON tags.uses (machine_id);\nALTER TABLE "tags"."uses" ADD a int;',
-		'server/tests/seed.sql': 'INSERT INTO access.people DEFAULT VALUES;',
+		...rust('tags/mod.rs', PURPOSE + 'fn a(access: Access) { log("cannot update the tag from access.toml"); access.check("tags.read"); query("SELECT tags.machines.id FROM tags.machines") }'),
+		'server/migrations/0002_tags_tables.sql': '-- Purpose.\nCREATE SCHEMA tags;\nCREATE TABLE IF NOT EXISTS tags.uses (\n  machine_id uuid REFERENCES machines.machines (id)\n);\nCREATE INDEX uses_machine ON tags.uses (machine_id);\nALTER TABLE "tags"."uses" ADD a int;',
+		'server/tests/seed.sql': '-- Purpose.\nINSERT INTO access.people DEFAULT VALUES;',
 	});
 });
 test('structure keeps protocol free of network, file and process code', () => {
@@ -91,7 +92,7 @@ test('structure keeps protocol free of network, file and process code', () => {
 	refuses('structure', cargo("[target.'cfg(unix)'.dependencies.tokio]\nworkspace = true\n"), /may not use the crate tokio/);
 	accepts('structure', {
 		...cargo('[package]\nname = "infra-protocol"\n[dependencies]\nserde.workspace = true\n[dev-dependencies]\nserde_json.workspace = true\n'),
-		'protocol/src/lib.rs': 'use std::fmt::Display;\nuse serde::Serialize;',
+		'protocol/src/lib.rs': '//! Purpose.\nuse std::fmt::Display;\nuse serde::Serialize;',
 	});
 });
 test('the gate names each CI job that it did not run', () => {
@@ -108,8 +109,20 @@ test('structure refuses switched-off lints, global state and skipped tests', () 
 	refuses('structure', { 'web/src/utils/a.ts': '' }, /R1/);
 	refuses('structure', { 'web/src/a.ts': 'x\n'.repeat(501) }, /R1 .*501 lines/);
 });
+test('structure refuses a file without a purpose line, a log file, and warns above 300 lines', () => {
+	refuses('structure', { 'web/src/a.ts': 'export const a = 1;\n' }, /R1 web\/src\/a.ts:1: open the file with one comment line/);
+	refuses('structure', { 'web/src/A.svelte': '<p>a</p>\n' }, /R1 web\/src\/A.svelte:1/);
+	refuses('structure', rust('tags/mod.rs', '#[derive(Debug)]\nstruct A;\n'), /R1 server\/src\/tags\/mod.rs:1/);
+	refuses('structure', { 'docs/runs/gate.log': '' }, /R1 docs\/runs\/gate.log: no log file/);
+	accepts('structure', { 'web/src/a.ts': '// Purpose.\n', 'web/src/A.svelte': '<!-- Purpose. -->\n<p>a</p>\n', ...rust('tags/mod.rs', PURPOSE) });
+	const long = (lines) => check('structure', { 'web/src/a.ts': '// a\n'.repeat(lines) });
+	assert.match(long(301).output, /warning R1 web\/src\/a.ts: 301 lines/);
+	assert.equal(long(301).status, 0);
+	assert.doesNotMatch(long(300).output, /warning/);
+});
 test('workflows accepts this repository and refuses unsafe settings', () => {
-	const workflow = (text) => ({ '.github/workflows/ci.yml': text });
+	const runners = readFileSync(join(here, '../../.github/actionlint.yaml'), 'utf8');
+	const workflow = (text) => ({ '.github/workflows/ci.yml': text, '.github/actionlint.yaml': runners });
 	accepts('workflows', { ...workflow(ci), 'Cargo.toml': '' });
 	const change = (from, to) => {
 		assert.ok(ci.includes(from), from);
@@ -118,8 +131,12 @@ test('workflows accepts this repository and refuses unsafe settings', () => {
 	refuses('workflows', change('  pull_request:\n', '  pull_request_target:\n'), /pull_request_target gives secrets/);
 	refuses('workflows', change('contents: read', 'contents: write'), /read-only/);
 	refuses('workflows', change('runs-on: ubuntu-24.04', 'runs-on: self-hosted'), /must run on ubuntu-24.04/);
-	refuses('workflows', change('needs: [check, agent, agent-arm64, containers, codeql]', 'needs: [check, agent, codeql]'), /ci-gate must need: containers, agent-arm64/);
+	refuses('workflows', change('needs: [check, agent, agent-arm64, containers, codeql, e2e]', 'needs: [check, agent, codeql]'), /ci-gate must need: containers, agent-arm64/);
 	refuses('workflows', change('    if: always()\n', ''), /always\(\)/);
+	const guard = "    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'\n    runs-on: veltide-arc\n";
+	refuses('workflows', change(guard, '    runs-on: veltide-arc\n'), /job e2e on veltide-arc needs/);
+	refuses('workflows', change(guard, "    if: github.event_name == 'push'\n    runs-on: veltide-arc\n"), /job e2e on veltide-arc needs/);
+	refuses('workflows', change(guard, guard.replace('veltide-arc', '[self-hosted, veltide-arc]')), /must run on ubuntu-24.04/);
 	refuses('workflows', change('    timeout-minutes: 30\n', '    continue-on-error: true\n'), /hides a failure/);
 	refuses('workflows', change('    timeout-minutes: 30\n', '    if: false\n'), /may not have an `if:`/);
 	refuses('workflows', change('  agent:\n', '  linux:\n'), /job agent is missing/);
@@ -137,6 +154,8 @@ test('pins refuses a floating version', () => {
 	refuses('pins', { ...lock, 'deploy/compose.yaml': 'services:\n  db:\n    image: postgres:18\n' }, /postgres:18 is not pinned/);
 	refuses('pins', { ...lock, '.github/workflows/a.yml': 'x:\n  - uses: actions/checkout@v7\n' }, /not pinned to a 40-character/);
 	refuses('pins', {}, /mise.lock: missing/);
+	accepts('pins', { ...lock, 'okteto.yaml': 'dev:\n  image: ${OKTETO_BUILD_SERVER_DEV_IMAGE}\n' });
+	refuses('pins', { ...lock, 'okteto.yaml': 'dev:\n  image: ${SOME_IMAGE}\n' }, /is not pinned/);
 });
 test('secrets refuses a private key and hides it', () => {
 	const body = 'MIIEowIBAAKCAQEA'.repeat(8);

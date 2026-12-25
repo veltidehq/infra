@@ -1,3 +1,4 @@
+<!-- The button, from shadcn-svelte with our tokens. -->
 <script lang="ts" module>
 	import type { HTMLButtonAttributes } from 'svelte/elements';
 	import { type VariantProps, tv } from 'tailwind-variants';

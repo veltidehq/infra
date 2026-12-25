@@ -1,0 +1,64 @@
+# The dev loop and the end-to-end deployment on Okteto. The tasks in mise-tasks/ pass the context and the namespace.
+name: infra
+
+build:
+  server:
+    context: .
+    dockerfile: deploy/Dockerfile
+  server-dev:
+    context: .
+    dockerfile: deploy/Dockerfile
+    target: dev
+
+# Runs in this image in the cluster, which has kubectl.
+deploy:
+  image: ghcr.io/okteto/pipeline-runner:1.50.2@sha256:ab32e7e76b65dbb999cc44162cb8f9a1be6d8186d7a94c9f196e7e1ea4edb588
+  commands:
+    - name: Deploy Infra and PostgreSQL
+      command: sed "s|{{ SERVER_IMAGE }}|${OKTETO_BUILD_SERVER_IMAGE}|" deploy/dev/stack.yaml | kubectl apply --namespace "${OKTETO_NAMESPACE}" -f -
+    - name: Wait for PostgreSQL
+      command: kubectl rollout status --namespace "${OKTETO_NAMESPACE}" --timeout=5m statefulset/db
+    - name: Wait for the server
+      command: kubectl rollout status --namespace "${OKTETO_NAMESPACE}" --timeout=5m deployment/server
+
+dev:
+  server:
+    image: ${OKTETO_BUILD_SERVER_DEV_IMAGE}
+    command: ["cargo", "watch", "--why", "--watch", "server", "--watch", "protocol", "--watch", "Cargo.toml", "--watch", "Cargo.lock", "--ignore", "server/tests/**", "-x", "run --locked --package infra-server"]
+    workdir: /usr/src/infra
+    environment:
+      INFRA_LISTEN: 0.0.0.0:8080
+      # `mise run dev` builds the interface again on each change, and the sync brings it here.
+      INFRA_WEB_DIR: /usr/src/infra/web/build
+      # Infra refuses a change that comes from a page of another address.
+      INFRA_URL: http://127.0.0.1:8082
+    sync:
+      - .:/usr/src/infra
+    # The crates and the build stay here, so a change builds only our own code again.
+    volumes:
+      - /usr/local/cargo/registry
+      - /var/cache/infra/target
+    persistentVolume:
+      size: 30Gi
+    forward:
+      - 8082:8080
+    securityContext:
+      runAsUser: 0
+      runAsNonRoot: false
+      readOnlyRootFilesystem: false
+    resources:
+      requests:
+        cpu: "1"
+        memory: 2Gi
+      limits:
+        memory: 8Gi
+
+test:
+  e2e:
+    image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+    context: web
+    caches:
+      - /root/.npm
+    commands:
+      - npm ci --no-audit --no-fund
+      - CI=true INFRA_E2E_URL="http://server.${OKTETO_NAMESPACE}.svc.cluster.local:8080" npx --no -- playwright test --config playwright.e2e.config.ts

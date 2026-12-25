@@ -994,7 +994,8 @@
  ".pi/extensions/bmad-flow/tests/bmad-flow-ui.test.mjs": "6864688e039bb09003b417e526dab2f7dd01b0ffb87c0e78c83977e08823623b",
  ".pi/extensions/bmad-flow/tests/bmad-flow.test.mjs": "d3b90f11191faf03a9f5b17d86b221dcd0f528c16823263d5bdaa22e26fd8ea1",
  ".pi/extensions/bmad-flow/tsconfig.json": "ea91d1e4085b8c3c82f7d6f720f005d34df22eed715dc9d2f4c916387a46d6a7",
- ".pi/extensions/readiness-enforce.ts": "cfcd9adbcab9067cee7f19c81a03682dcd0af3dc567a999aba2d178b211a265d",
+ ".pi/extensions/readiness-enforce.ts": "8dfca5b599f4083efd4e3bfd9686dfcc6713f2dc391987a5bfc1ad3e70141cfb",
+ ".pi/extensions/tests/readiness-enforce.test.mjs": "0e3621715a85ef100c785a6e82287d436be764455971e40e7efaefd2ac3d1003",
  ".pi/mcp.json": "c76334a8a7a1293b1f3343b33c5d581fb7e8e5d6a21465863cc36ff04e2d1e91",
  ".pi/settings.json": "8ef131b841ae9901c16e56e30d2928161743ba216a1c49c9aec8a7cc5433cae8",
  "_bmad/_config/bmad-help.csv": "5bb9cc5c0ff39399a44ce6d5926e143c967e31dc851506be233762077b89d494",
@@ -1044,10 +1045,11 @@
  "_bmad/custom/bmad-ux.toml": "63b343c01f63126b2ad411a1ac9e8f97daa28c789b22a6068fa5fa20c4500ec0",
  "_bmad/custom/bmad-walkthrough.toml": "673a9622d06c700ad24995b07ea946b71dd84a9fbc921290962e74be10e85917",
  "_bmad/custom/config.toml": "007c9b940f764e28597d82bfbeeb293e97126e205d42784cb255c9f7f136d0a1",
- "_bmad/custom/jj-vcs.md": "5e12838e11a34da47e80b6a55467daf0b2f8cb25902eb69e8725c225decc34a8",
+ "_bmad/custom/jj-vcs.md": "adaaca1a7834407375b80617481f4400d917536d28ca1ac87bfc6b6e484b9bb3",
+ "_bmad/custom/locality-of-behaviour.md": "e6b1e4db7d1b3ae940dbdcf5600d2bb4e8b31a3d4a325c2be9c367ff3fc5e952",
  "_bmad/custom/portfolio-tracker.md": "86f428b186003e36e32a51607aa4d8c29a2492953999ef600cceaffee0ab5b3a",
- "_bmad/custom/project-guidance.md": "133c974a1466d0f31dffae3faa61307398b40ddc32ae6a12594a75e71dcfba0e",
- "_bmad/custom/story-lifecycle.md": "076da0447c4606239fb335df165198c596aad82acdfcfe785af4db646ab31975",
+ "_bmad/custom/project-guidance.md": "033a96797d8d51d554472ada823b89895cbcbd29d680fe8242062e3da8d966af",
+ "_bmad/custom/story-lifecycle.md": "f527bc517eeccf6f22067a409558b466231e1a6633d05e34df13da7c88937fea",
  "_bmad/scripts/config_utils.py": "48afe2bc18a29201e343cce3703be1e70df9c83ee74eeb68e57ef8ef42e8c651",
  "_bmad/scripts/memlog.py": "4916a9c63ec164568cf428ce27b44d6657933f098ee3ae3970b25f0f9d8f9240",
  "_bmad/scripts/render_skill.py": "8496d0d8b449d64c21b42a9aab3b13fc8a813a430c0695ffd84ad75bb1da7942",
@@ -1055,5 +1057,5 @@
  "_bmad/scripts/resolve_customization.py": "c95aab9f2dc500d6ab7db77d6a7860028701ce414e03690613a282cc3659d284",
  "_bmad/tea/config.yaml": "d269cd3747bc9dadf3a3bb0eb14e75dc793d066234901a88ce4ec4121c688b2b",
  "_bmad/tea/module-help.csv": "7014131eba852fd2017e0f55199abce0b450635738bc4359b41578c92cdda63f",
- "project-context.md": "74720bff08584d6b5cd981b2d41c5dbf8a088358bb80b92073e9f25939889a4c"
+ "project-context.md": "48ff73f0f9e435badbd830e3723c7960b474a802374f44c38f700700356f3c2f"
 }

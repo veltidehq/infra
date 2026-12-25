@@ -1,3 +1,4 @@
+// Opens the built interface with a pretend server, for the browser tests.
 import { type Locator, type Page, type Route, expect, test as base } from '@playwright/test';
 import type { components } from '#lib/api/generated/schema.js';
 

@@ -1,3 +1,4 @@
+// Build of the static interface, with its content security policy, and the settings of Vitest.
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
@@ -5,7 +6,7 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
 	// Without this, a test that reads a CSS file gets an empty text.
-	test: { css: true },
+	test: { css: true, include: ['src/**/*.test.ts'] },
 	plugins: [
 		tailwindcss(),
 		sveltekit({

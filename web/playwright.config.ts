@@ -1,3 +1,4 @@
+// Playwright settings for the browser tests on the built interface.
 import { defineConfig } from '@playwright/test';
 
 export default defineConfig({

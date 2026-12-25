@@ -1,0 +1,22 @@
+# Shared whitespace rules; rustfmt and Prettier still own formatting of Rust and web files.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.rs]
+indent_size = 4
+
+[web/**]
+indent_style = tab
+
+[*.md]
+trim_trailing_whitespace = false
+
+[{Cargo.lock,*.lock,package-lock.json}]
+insert_final_newline = unset

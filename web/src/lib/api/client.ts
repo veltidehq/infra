@@ -1,3 +1,4 @@
+// Calls of the server API, with the types of its contract.
 import createClient from 'openapi-fetch';
 import type { components, paths } from './generated/schema.js';
 

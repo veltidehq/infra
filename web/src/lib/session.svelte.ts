@@ -1,3 +1,4 @@
+// Who uses the page, and whether the session is open.
 import { getSession, type Session, signIn, signOut } from '#lib/api/client.js';
 import type { Cause } from '#lib/server-status.svelte.js';
 

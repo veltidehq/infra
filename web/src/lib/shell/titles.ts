@@ -1,3 +1,4 @@
+// The titles of the pages.
 export const PAGE_TITLE = 'page-title';
 export const DETAIL_TITLE = 'detail-title';
 

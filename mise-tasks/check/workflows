@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 const root = process.argv[2] ?? fileURLToPath(new URL('../..', import.meta.url));
 const dir = join(root, '.github/workflows');
+// The only self-hosted runners. Their group on GitHub also accepts only ci.yml on develop.
+const ARC = 'veltide-arc';
+const ON_DEVELOP = "github.event_name == 'push' && github.ref == 'refs/heads/develop'";
 const errors = [];
 const run = (command, args) => {
 	const result = spawnSync(command, args, { cwd: root, encoding: 'utf8' });
@@ -19,7 +22,8 @@ const writes = (permissions) => permissions === 'write-all' || Object.values(per
 
 const files = existsSync(dir) ? readdirSync(dir).filter((name) => /\.ya?ml$/.test(name)) : [];
 if (!files.includes('ci.yml')) errors.push('ci.yml is missing');
-const lint = run('actionlint', files.map((name) => join('.github/workflows', name)));
+const lintConfig = existsSync(join(root, '.github/actionlint.yaml')) ? ['-config-file', '.github/actionlint.yaml'] : [];
+const lint = run('actionlint', [...lintConfig, ...files.map((name) => join('.github/workflows', name))]);
 if (lint.status !== 0) errors.push(`${lint.stdout}${lint.stderr}`.trim());
 
 for (const file of files) {
@@ -36,8 +40,10 @@ for (const file of files) {
 
 	const jobs = workflow.jobs ?? {};
 	for (const [name, job] of Object.entries(jobs)) {
+		const onArc = file === 'ci.yml' && job['runs-on'] === ARC;
+		if (onArc && job.if !== ON_DEVELOP) fail(`job ${name} on ${ARC} needs \`if: ${ON_DEVELOP}\``);
 		// Anybody can open a pull request here, so a self-hosted runner would run their code.
-		if (asList(job['runs-on']).some((label) => !['ubuntu-24.04', 'ubuntu-24.04-arm'].includes(label))) fail(`job ${name} must run on ubuntu-24.04 or ubuntu-24.04-arm`);
+		if (!onArc && asList(job['runs-on']).some((label) => !['ubuntu-24.04', 'ubuntu-24.04-arm'].includes(label))) fail(`job ${name} must run on ubuntu-24.04 or ubuntu-24.04-arm`);
 		if (job['continue-on-error'] || asList(job.steps).some((step) => step['continue-on-error'])) fail(`job ${name} hides a failure with continue-on-error`);
 		if (writes(job.permissions)) fail(`job ${name} has a write permission; agree it in docs/agent-readiness.md and in this check`);
 	}
@@ -46,7 +52,7 @@ for (const file of files) {
 	const missing = others.filter((name) => !asList(jobs['ci-gate']?.needs).includes(name));
 	if (missing.length > 0) fail(`ci-gate must need: ${missing.join(', ')}`);
 	if (!String(jobs['ci-gate']?.if ?? '').includes('always()')) fail('ci-gate needs `if: always()`, or a failed job skips it');
-	for (const [name, job] of Object.entries(jobs)) if (name !== 'ci-gate' && 'if' in job) fail(`job ${name} may not have an \`if:\``);
+	for (const [name, job] of Object.entries(jobs)) if (name !== 'ci-gate' && job['runs-on'] !== ARC && 'if' in job) fail(`job ${name} may not have an \`if:\``);
 	for (const name of ['check', 'containers', 'agent', 'agent-arm64']) if (!others.includes(name)) fail(`job ${name} is missing`);
 	for (const [name, label] of [['agent', 'ubuntu-24.04'], ['agent-arm64', 'ubuntu-24.04-arm']]) {
 		if (name in jobs && !asList(jobs[name]['runs-on']).includes(label)) fail(`job ${name} must run on ${label}, or nothing tests the Agent on that architecture`);

@@ -1,3 +1,4 @@
+<!-- The frame of a page without the sidebar, for a person without a session. -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { text } from '#lib/text.js';

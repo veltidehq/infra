@@ -1,3 +1,4 @@
+// Tests of the built files: the content security policy, and no address outside the server.
 import { expect, test } from 'vitest';
 
 // The gate builds the interface before this test, so these are the files that the server sends.

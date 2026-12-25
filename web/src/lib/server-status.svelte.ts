@@ -1,3 +1,4 @@
+// Whether the server answers, for the band and the times of the data.
 export type Cause = 'unreachable' | 'database';
 
 const ANSWER_LIMIT_MS = 5000;

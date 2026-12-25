@@ -1,0 +1,8 @@
+# Copy to mise.local.toml, which jj ignores, and change the values. mise loads it.
+[env]
+# From `okteto context list`.
+VELTIDE_OKTETO_CONTEXT = "https://okteto.example.com"
+# The name that `okteto kubeconfig` writes, from `kubectl config get-contexts -o name`.
+VELTIDE_KUBE_CONTEXT = "okteto_example_com"
+# Your namespace for `mise run dev`.
+INFRA_NAMESPACE = "infra-dev"

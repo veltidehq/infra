@@ -1,3 +1,4 @@
+<!-- The list column and the detail column of a page. -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { resolve } from '$app/paths';

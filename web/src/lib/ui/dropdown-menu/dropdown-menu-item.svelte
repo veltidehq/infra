@@ -1,3 +1,4 @@
+<!-- The dropdown menu item, from shadcn-svelte with our tokens. -->
 <script lang="ts">
 	import { DropdownMenu as DropdownMenuPrimitive } from 'bits-ui';
 	import { cn } from '#lib/cn.js';

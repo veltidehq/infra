@@ -1,27 +1,31 @@
 /**
- * readiness-enforce: refuses agent writes to paths listed in .pi/readiness.rules.json (none until AR agrees them).
+ * readiness-enforce: refuses agent writes to paths listed in .pi/readiness.rules.json (none until AR agrees them),
+ * and warns after a write that leaves a source file above 300 lines.
  * Rules are read on each call, so a change needs no Pi restart. bash and humans are not intercepted.
  *   { "rules": [{ "id": "R1", "pattern": "(^|/)generated/", "reason": "..." }] }
  */
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 type Rule = { id: string; pattern: RegExp; reason: string };
+
+// NOTE: keep these equal to WARN_LINES and MAX_LINES in each product's mise-tasks/check/structure.
+const WARN_LINES = 300;
+const MAX_LINES = 500;
+const SOURCE = /\.(rs|sql|ts|js|mjs|cjs|svelte|sh|py|css|proto|tpl)$/;
 
 // Lowercased: some provider extensions present built-in tools as `Edit`/`Write`.
 const toolOf = (e: any): string => String(e?.toolName ?? e?.tool ?? "").toLowerCase();
 const inputOf = (e: any): any => e?.input ?? e?.args ?? {};
 
+/** The real path, also when the last folders do not exist yet. */
 function canonical(path: string): string {
   try {
     return realpathSync(path);
   } catch {
-    try {
-      return join(realpathSync(dirname(path)), path.slice(dirname(path).length + 1));
-    } catch {
-      return path;
-    }
+    const parent = dirname(path);
+    return parent === path ? path : join(canonical(parent), basename(path));
   }
 }
 
@@ -90,10 +94,36 @@ export function verdict(event: any, cwd: string): { block: true; reason: string 
   return undefined;
 }
 
+/** One warning for each written source file above WARN_LINES. */
+export function sizeWarnings(event: any, cwd: string): string[] {
+  const warnings: string[] = [];
+  for (const path of repoPaths(toolOf(event), inputOf(event), cwd)) {
+    if (!SOURCE.test(path)) continue;
+    let text: string;
+    try {
+      text = readFileSync(join(cwd, path), "utf8");
+    } catch {
+      continue;
+    }
+    const lines = text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+    if (lines <= WARN_LINES) continue;
+    const limit = lines > MAX_LINES ? `The gate refuses it: the maximum is ${MAX_LINES}.` : `The gate refuses more than ${MAX_LINES}.`;
+    warnings.push(`File size: ${path} has ${lines} lines. ${limit} Split it at a natural boundary, never into part2 or misc (_bmad/custom/locality-of-behaviour.md).`);
+  }
+  return warnings;
+}
+
 export default function (pi: any) {
   pi.on("tool_call", (event: any, ctx: any) => {
     const outcome = verdict(event, ctx?.cwd ?? pi.cwd ?? ".");
     if (outcome && ctx?.hasUI) ctx.ui.notify(outcome.reason, "warning");
     return outcome;
+  });
+  pi.on("tool_result", (event: any, ctx: any) => {
+    if (event?.isError) return undefined;
+    const warnings = sizeWarnings(event, ctx?.cwd ?? pi.cwd ?? ".");
+    if (warnings.length === 0) return undefined;
+    const content = [...(event.content ?? []), { type: "text", text: warnings.join("\n") }];
+    return { content, structuredContent: event.structuredContent };
   });
 }

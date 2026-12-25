@@ -1,3 +1,4 @@
+// Test that each type size of the theme is known to `cn`.
 import { expect, test } from 'vitest';
 import css from '../app.css?raw';
 import { cn } from './cn.js';
