@@ -272,12 +272,25 @@ for (const theme of ['light', 'dark']) {
 			await expect(field).toHaveAttribute('aria-invalid', 'true');
 			await expectState('a wrong end date', 1);
 			await field.fill('2026-03-20T10:00');
+			server.joining.createAnswer = answers.databaseDown;
+			await press('Create');
+			await expect(panel.getByRole('alert')).toBeVisible();
+			await expect(page.locator('[aria-busy=true]')).toHaveCount(0);
+			await expectState('a lost answer to Create', 1);
+			server.joining.createAnswer = undefined;
 			await press('Create');
 			await expect(panel.locator('pre, code').first()).toBeVisible();
 			await expectState('the new proof', 1);
 			await press('Copy');
 			await expect(panel.getByRole('button', { name: 'Copied' })).toBeVisible();
 			await expectState('a copied proof', 1);
+			await page.evaluate(() => {
+				const refuse = () => Promise.reject(new DOMException('refused', 'NotAllowedError'));
+				Object.defineProperty(Clipboard.prototype, 'writeText', { value: refuse });
+			});
+			await press('Copied');
+			await expect(panel.getByText('Select the proof and copy it.')).toBeVisible();
+			await expectState('a failed Copy', 1);
 			await press('Done');
 
 			server.session = { ...administrator, is_recent: false };

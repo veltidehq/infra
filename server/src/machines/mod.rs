@@ -139,3 +139,36 @@ pub fn api_routes() -> Router<PgPool> {
         .route("/join-proofs", get(proofs::list).post(proofs::create))
         .route("/join-proofs/{id}", delete(proofs::withdraw))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+
+    #[tokio::test]
+    async fn each_error_has_its_status_and_code() {
+        for (error, status, code) in [
+            (Error::InvalidRequest, 400, "invalid_request"),
+            (Error::EndNotPermitted, 400, "end_not_permitted"),
+            (Error::NoProof, 404, "not_found"),
+            (Error::MasterKeyDoesNotFit, 503, "not_ready"),
+            (Error::NoIdentity, 503, "not_ready"),
+            (Error::Database("a cause".to_owned()), 503, "not_ready"),
+            (Error::Random, 503, "not_ready"),
+            (Error::Certificate, 503, "not_ready"),
+            (
+                Error::Encryption(secrets::Error::Encryption),
+                503,
+                "not_ready",
+            ),
+            (Error::History(history::Error::NotWritten), 503, "not_ready"),
+        ] {
+            let name = error.to_string();
+            let answer = error.into_response();
+            assert_eq!(answer.status().as_u16(), status, "{name}");
+            let body = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["error"]["code"], code, "{name}");
+        }
+    }
+}

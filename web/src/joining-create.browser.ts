@@ -19,6 +19,8 @@ const CONFIRMATION = 'No new Machine can join with this proof. Machines that joi
 const POSSIBLY_CREATED = ['possibly in the list', 'nobody can show it', 'withdraw it'];
 const ONE_SENTENCE = /^[^.!?]+[.!?]$/;
 const IN_3_WEEKS = '2026-04-01T12:00';
+/** 7 days from now. The field has no seconds. */
+const PROPOSED = /^2026-03-17T09:1[23]$/;
 
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 const detail = (page: Page) => page.locator('main');
@@ -58,7 +60,7 @@ test('the form has an end date 7 days from now, in the time zone of the browser'
 }) => {
 	await openForm(page);
 	// Without seconds, so that a person can type the time.
-	await expect(endField(page)).toHaveValue(/^2026-03-17T09:1[23]$/);
+	await expect(endField(page)).toHaveValue(PROPOSED);
 	await expect(endField(page)).toBeEditable();
 	await expect(endField(page)).toHaveAccessibleName(/Europe\/London/);
 	await expect(endField(page)).toHaveAccessibleName(/365 days/);
@@ -73,7 +75,32 @@ test('the form has an end date 7 days from now, in the time zone of the browser'
 	await cancel(page).click();
 	await expect(endField(page)).toHaveCount(0);
 	await expectSeen(createProof(page));
-	await expect(page.locator('body')).not.toBeFocused();
+	await expect(createProof(page)).toBeFocused();
+
+	// The form begins again with its proposal, and not with what a person left in it.
+	await createProof(page).click();
+	await endField(page).fill(IN_3_WEEKS);
+	await cancel(page).click();
+	await createProof(page).click();
+	await expect(endField(page)).toHaveValue(PROPOSED);
+	expect(server.joining.created).toEqual([]);
+});
+
+test('a half typed end date gets the sentence of the page, not the one of the browser', async ({
+	page,
+	server
+}) => {
+	await openForm(page);
+	await endField(page).focus();
+	// This removes only the day, so the field has the other parts and no value.
+	await page.keyboard.press('Backspace');
+	await expect(endField(page)).toHaveValue('');
+	expect(await endField(page).evaluate((input: HTMLInputElement) => input.validity.badInput)).toBe(
+		true
+	);
+	await create(page).click();
+	await expect(endField(page)).toHaveAttribute('aria-invalid', 'true');
+	await expect(endField(page)).toHaveAccessibleDescription(/Enter a date/);
 	expect(server.joining.created).toEqual([]);
 });
 
@@ -94,12 +121,16 @@ test.describe('in a time zone that is not UTC', () => {
 	});
 });
 
-for (const { name, value } of [
-	{ name: 'an empty end date', value: '' },
-	{ name: 'an end date before now', value: '2026-03-10T09:12' },
-	{ name: 'an end date more than 365 days from now', value: '2027-03-10T09:13' },
+for (const { name, value, says } of [
+	{ name: 'an empty end date', value: '', says: /Enter a date/ },
+	{ name: 'an end date before now', value: '2026-03-10T09:12', says: /in the future/ },
+	{
+		name: 'an end date more than 365 days from now',
+		value: '2027-03-10T09:13',
+		says: /at most 365 days/
+	},
 	// On 29 March 2026 the clocks in London go from 01:00 to 02:00.
-	{ name: 'a time that the clock change skips', value: '2026-03-29T01:30' }
+	{ name: 'a time that the clock change skips', value: '2026-03-29T01:30', says: /skip/ }
 ]) {
 	test(`${name} gets a sentence below the field, and nothing is sent`, async ({ page, server }) => {
 		await openForm(page);
@@ -108,6 +139,7 @@ for (const { name, value } of [
 		await expect(endField(page)).toHaveAttribute('aria-invalid', 'true');
 		await expect(endField(page)).toBeFocused();
 		await expect(endField(page)).toHaveAccessibleDescription(ONE_SENTENCE);
+		await expect(endField(page)).toHaveAccessibleDescription(says);
 		await expect(endField(page)).toHaveValue(value);
 		const sentence = said(page, await descriptionOf(endField(page)));
 		await expectSeen(sentence);
@@ -186,7 +218,7 @@ test('an old sign-in asks for the password before the form opens, and the page s
 
 	await passwordField(page).fill(PASSWORD);
 	await signInButton(page).click();
-	await expect(endField(page)).toBeVisible();
+	await expect(endField(page)).toHaveValue(PROPOSED);
 	await expect(passwordField(page)).toHaveCount(0);
 	await expect(said(page, NEEDS_SIGN_IN)).toHaveCount(0);
 	// The form that had the focus went away, and the page of the sign-in never took this place.
@@ -278,12 +310,13 @@ test('only one of the form, the password form, the new proof and a confirmation 
 		codeBlock(page),
 		confirmation(page)
 	];
-	/** `shown` is open, and the three others and the button that opens the form are not there. */
+	/** `shown` is open. The three others and each button that opens one of them are not there. */
 	const expectOnly = async (shown: Locator) => {
 		await expectSeen(shown);
 		const others = [form, password, proof, confirming].filter((one) => one !== shown);
 		for (const other of others) await expect(other).toHaveCount(0);
 		await expect(createProof(page)).toHaveCount(0);
+		await expect(rows(page).getByRole('button', { name: /^Withdraw/ })).toHaveCount(0);
 		await expect(page.getByRole('dialog').or(page.getByRole('alertdialog'))).toHaveCount(0);
 	};
 	await openForm(page);

@@ -5,8 +5,15 @@ use super::*;
 const ROW: &[u8] = b"the-row-of-the-value";
 const VALUE: &[u8] = b"\0do-not-show-this-value\xff";
 
-fn key(byte: u8) -> MasterKey {
-    let text = STANDARD.encode([byte; 32]);
+/// Made at run time, because CodeQL refuses a secret in the code of a test too.
+fn random_bytes<const LENGTH: usize>() -> [u8; LENGTH] {
+    let mut bytes = [0; LENGTH];
+    aws_lc_rs::rand::fill(&mut bytes).unwrap();
+    bytes
+}
+
+fn key(bytes: &[u8; KEY_LEN]) -> MasterKey {
+    let text = STANDARD.encode(bytes);
     MasterKey::read(|name| (name == KEY).then(|| text.clone())).unwrap()
 }
 
@@ -20,46 +27,50 @@ fn open(key: &MasterKey, row: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
 
 #[test]
 fn a_value_opens_only_with_its_key_and_its_row() {
-    let sealed = seal(&key(1));
+    let own = random_bytes();
+    let sealed = seal(&key(&own));
     // A second start with the same setting opens it too, and another key does not.
-    assert_eq!(open(&key(1), ROW, &sealed).as_deref(), Some(VALUE));
-    assert_eq!(open(&key(2), ROW, &sealed), None);
+    assert_eq!(open(&key(&own), ROW, &sealed).as_deref(), Some(VALUE));
+    assert_eq!(open(&key(&random_bytes()), ROW, &sealed), None);
     let longer = [ROW, b"\0"].concat();
     for other in [&ROW[1..], &ROW[..ROW.len() - 1], &longer, b""] {
-        assert_eq!(open(&key(1), other, &sealed), None, "{other:?}");
+        assert_eq!(open(&key(&own), other, &sealed), None, "{other:?}");
     }
 }
 
 /// This story has one purpose, so the test plants a value with the bytes of another name.
 #[test]
 fn a_value_of_another_purpose_does_not_open() {
+    let bytes = random_bytes();
     let planted = |name: &str| {
-        let key = RandomizedNonceKey::new(&AES_256_GCM, &[1; 32]).unwrap();
+        let key = RandomizedNonceKey::new(&AES_256_GCM, &bytes).unwrap();
         let place = Aad::from([name.as_bytes(), b"\n", ROW].concat());
         let mut value = VALUE.to_vec();
         let nonce = key.seal_in_place_append_tag(place, &mut value).unwrap();
         [nonce.as_ref().as_slice(), &value].concat()
     };
-    let own = open(&key(1), ROW, &planted("authority_key"));
+    let own = open(&key(&bytes), ROW, &planted("authority_key"));
     assert_eq!(own.as_deref(), Some(VALUE));
-    assert_eq!(open(&key(1), ROW, &planted("another_purpose")), None);
+    assert_eq!(open(&key(&bytes), ROW, &planted("another_purpose")), None);
 }
 
 #[test]
 fn a_changed_or_cut_value_does_not_open() {
-    let sealed = seal(&key(1));
+    let key = key(&random_bytes());
+    let sealed = seal(&key);
     for position in 0..sealed.len() {
         let mut changed = sealed.clone();
         changed[position] ^= 1;
-        assert_eq!(open(&key(1), ROW, &changed), None, "{position}");
-        assert_eq!(open(&key(1), ROW, &sealed[..position]), None);
+        assert_eq!(open(&key, ROW, &changed), None, "{position}");
+        assert_eq!(open(&key, ROW, &sealed[..position]), None);
     }
 }
 
 /// With the same nonce, AES-GCM gives the same bytes for the same value.
 #[test]
 fn two_seals_of_one_value_are_different_and_have_no_part_of_it() {
-    let (one, other) = (seal(&key(1)), seal(&key(1)));
+    let key = key(&random_bytes());
+    let (one, other) = (seal(&key), seal(&key));
     assert_ne!(one[..12], other[..12], "the nonce");
     assert_ne!(one[12..], other[12..]);
     for sealed in [one, other] {
@@ -73,8 +84,8 @@ fn two_seals_of_one_value_are_different_and_have_no_part_of_it() {
 
 #[test]
 fn a_setting_that_is_not_usable_is_named_without_its_value() {
-    let good = STANDARD.encode([7; 32]);
-    let short = STANDARD.encode([7; 31]);
+    let good = STANDARD.encode(random_bytes::<32>());
+    let short = STANDARD.encode(random_bytes::<31>());
     // The whole start of each message, because the name of one setting is the start of the other name.
     for (value, file, expected) in [
         (None, None, "INFRA_MASTER_KEY is missing"),

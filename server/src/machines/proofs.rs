@@ -102,6 +102,11 @@ fn hash(secret: &str) -> Vec<u8> {
     hash.as_ref().to_vec()
 }
 
+/// The proof itself, as an Agent gets it.
+fn token(fingerprint: &str, secret: &str) -> String {
+    format!("infra-agent.{fingerprint}.{secret}")
+}
+
 pub async fn list(State(pool): State<PgPool>) -> Result<Json<JoinProofList>, Error> {
     let read = async {
         let proofs = sqlx::query_as(PROOFS).bind(None::<Uuid>).fetch_all(&pool);
@@ -142,7 +147,7 @@ async fn save(pool: &PgPool, person: Person, end: i64) -> Result<CreatedJoinProo
     let join_proof = join_proof.fetch_one(&mut *transaction).await?;
     record(&mut transaction, Action::JoinProofCreated, person).await?;
     transaction.commit().await?;
-    let token = format!("infra-agent.{fingerprint}.{secret}");
+    let token = token(&fingerprint, &secret);
     Ok(CreatedJoinProof { join_proof, token })
 }
 
@@ -238,6 +243,20 @@ mod tests {
             let end = read_end(text);
             assert!(matches!(end, Err(Error::InvalidRequest)), "{text}");
         }
+    }
+
+    #[test]
+    fn the_database_gets_the_sha_256_of_a_secret() {
+        // The first example of FIPS 180-4.
+        let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let hash: String = hash("abc").iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hash, expected);
+    }
+
+    #[test]
+    fn a_proof_is_the_kind_then_the_fingerprint_then_the_secret() {
+        let token = token("the-fingerprint", "the-secret");
+        assert_eq!(token, "infra-agent.the-fingerprint.the-secret");
     }
 
     #[test]

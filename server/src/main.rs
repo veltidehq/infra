@@ -429,11 +429,14 @@ mod tests {
         let web = env::temp_dir().join(format!("infra-config-{}", std::process::id()));
         std::fs::create_dir_all(&web)?;
         std::fs::write(web.join("index.html"), "")?;
+        // Made at run time, because CodeQL refuses a secret in the code of a test too.
+        let mut key = [0; 32];
+        aws_lc_rs::rand::fill(&mut key)?;
         let config = read_config(|name| match name {
             "DATABASE_URL" => Some("postgres://infra@localhost/infra?sslmode=require".to_owned()),
             "INFRA_WEB_DIR" => web.to_str().map(str::to_owned),
             "INFRA_LISTEN" => listen.map(str::to_owned),
-            secrets::KEY => Some(STANDARD.encode([0; 32])),
+            secrets::KEY => Some(STANDARD.encode(key)),
             _ => None,
         });
         std::fs::remove_dir_all(&web)?;

@@ -12,7 +12,7 @@ use super::saved_together::{ENTRY_FAILS, REFUSAL};
 use super::{PASSWORD_SET, entries};
 use crate::contract;
 use crate::joining::{IDENTITY_CREATED, address_of};
-use crate::running_infra::{Infra, guard};
+use crate::running_infra::{Infra, assert_no_secret, guard};
 use crate::{
     CURRENT, FAILURES, SESSIONS, TestResult, refusal, refused, secrets, signed_in_browser,
     wrong_password,
@@ -304,7 +304,7 @@ async fn container_a_stop_waits_for_the_entry_of_a_closed_connection() -> TestRe
         entry("sign_in", "sign_in_refused"),
     ];
     assert_eq!(entries(&infra).await?, expected);
-    assert!(!log.contains(&password), "the log has the password");
+    assert_no_secret(&log, &[password], &infra.master_key)?;
     guard::check(&infra.database.pool).await?;
     infra.database.remove().await
 }

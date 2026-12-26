@@ -110,7 +110,9 @@ export class JoinProofs {
 	}
 
 	#create(route: Route, session: Session | undefined): Promise<void> {
-		const body: unknown = route.request().postDataJSON();
+		const request = route.request();
+		expect(request.headers()['content-type']).toBe('application/json');
+		const body: unknown = request.postDataJSON();
 		expect(body, 'the real server refuses each other body').toEqual({
 			expires_at: expect.stringMatching(/(Z|[+-]\d\d:\d\d)$/)
 		});

@@ -60,7 +60,13 @@ const LISTED_PROOFS: [(&str, &str, Option<&str>, i32, bool); 7] = [
     ("ended 29 days ago", "-29 days", None, 5, false),
 ];
 /// An end from more than 30 days ago is not in the list.
-const HIDDEN_PROOFS: [(&str, Option<&str>); 2] = [("-31 days", None), ("5 days", Some("-31 days"))];
+const HIDDEN_PROOFS: [(&str, Option<&str>); 2] = [
+    ("-30 days -1 minute", None),
+    ("5 days", Some("-30 days -1 minute")),
+];
+const HUNDRED_MORE: &str = "INSERT INTO machines.join_proofs (id, secret_hash, expires_at)
+    SELECT gen_random_uuid(), sha256(gen_random_uuid()::text::bytea), now() + interval '1 day'
+    FROM generate_series(1, 100)";
 
 async fn row(infra: &Infra, id: Uuid) -> TestResult<String> {
     let row = sqlx::query_scalar(ROW).bind(id);
@@ -112,6 +118,9 @@ async fn container_the_list_has_no_proof_itself() -> TestResult {
     };
     assert_eq!(names(&listed), names(&expected), "the order");
     assert_eq!(listed, expected);
+    // The hidden ones stay in the database: no later Create removes a row.
+    let rows = i64::try_from(proofs.len())?;
+    assert_eq!(infra.database.number(PROOF_ROWS).await?, rows);
 
     let answer = browser.get(PROOFS).await?;
     // The messages give only the position, because CodeQL refuses a secret in the output of a test too.
@@ -119,6 +128,10 @@ async fn container_the_list_has_no_proof_itself() -> TestResult {
         let shows_it = answer.body.contains(form.as_str());
         assert!(!shows_it, "the list has form {position} of a proof");
     }
+    // The list has no pages, so it never hides a valid proof.
+    infra.database.change(HUNDRED_MORE).await?;
+    let listed = list(&mut browser).await?.len();
+    assert_eq!(listed, LISTED_PROOFS.len() + 100);
     let mut secrets = secrets(&[&password], &[&browser]);
     secrets.extend(proofs.iter().flat_map(NewProof::secrets));
     infra.stop_without_a_secret_in_the_log(&secrets).await
@@ -182,7 +195,7 @@ async fn container_a_withdrawn_proof_ends_at_once() -> TestResult {
 
     let unknown = withdraw(&mut browser, &infra, Uuid::now_v7()).await?;
     assert_eq!(refusal(&unknown), refused(404, "not_found"));
-    for no_id in ["not-an-id", "1", "%20"] {
+    for no_id in ["not-an-id", "1", "%20", "%FF"] {
         let path = format!("{PROOFS}/{no_id}");
         let answer = browser.send("DELETE", &path, &[&infra.url]).await?;
         assert_eq!(refusal(&answer), refused(400, "invalid_request"), "{no_id}");

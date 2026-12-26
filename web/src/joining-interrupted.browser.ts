@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import {
 	type Answer,
 	PASSWORD,
+	type Server,
 	administrator,
 	answers,
 	countLimeButtons,
@@ -26,8 +27,18 @@ const passwordField = (page: Page) => detail(page).getByLabel('Password', { exac
 const codeBlock = (page: Page) => detail(page).locator('pre, code');
 const confirmation = (page: Page) => detail(page).getByText(CONFIRMATION, { exact: true });
 const accepted: Answer = (route) => route.fulfill({ status: 201, json: administrator });
+const withdrawn: Answer = (route) => route.fulfill({ status: 204 });
 const missingPage = (page: Page) =>
 	page.getByRole('heading', { level: 1, name: 'This page does not exist.' });
+
+/** The Server withdraws the proof, and its answer does not arrive. */
+function loseTheAnswer(server: Server) {
+	server.joining.withdrawAnswer = (route) => {
+		const [proof] = server.joining.all;
+		Object.assign(proof ?? {}, { withdrawn_at: daysFromNow(0), is_valid: false });
+		return answers.networkError(route);
+	};
+}
 
 test.beforeEach(async ({ page, server }) => {
 	await useServerClock(page);
@@ -106,12 +117,7 @@ test('Cancel after a withdrawal without an answer shows the state of the Server'
 	page,
 	server
 }) => {
-	// The Server withdrew the proof, and its answer did not arrive.
-	server.joining.withdrawAnswer = (route) => {
-		const [proof] = server.joining.all;
-		Object.assign(proof ?? {}, { withdrawn_at: daysFromNow(0), is_valid: false });
-		return answers.networkError(route);
-	};
+	loseTheAnswer(server);
 	await withdraw(page).click();
 	await button(page, 'Confirm').click();
 	await expectSeen(page.getByRole('alert'));
@@ -153,8 +159,12 @@ test('the form ignores an Enter that began before it appeared', async ({ page, s
 	await expect(endField(page)).toBeFocused();
 	// The person still holds the key, and the keyboard repeats the press in the field.
 	await page.keyboard.down('Enter');
-	await page.keyboard.up('Enter');
 	await expect(endField(page)).toBeFocused();
+	// Also on the button, when the person reaches it with the key still down.
+	await button(page, 'Create').focus();
+	await page.keyboard.down('Enter');
+	await page.keyboard.up('Enter');
+	await expect(endField(page)).toBeVisible();
 	// A proof that the page asked for would be at the Server before the new list.
 	await page.reload();
 	await expect(withdraw(page)).toHaveCount(1);
@@ -208,6 +218,8 @@ test('Cancel and Escape wait for a withdrawal that is on its way', async ({ page
 	await withdraw(page).click();
 	await button(page, 'Confirm').click();
 	await expectSeen(button(page, 'Withdrawing…'));
+	// A second press sends no second request.
+	await button(page, 'Withdrawing…').click({ force: true });
 	await button(page, 'Cancel').click({ force: true });
 	await page.keyboard.press('Escape');
 	await expectSeen(confirmation(page));
@@ -240,12 +252,7 @@ for (const isOpen of [true, false]) {
 		page,
 		server
 	}) => {
-		// The Server withdrew the proof, and its answer did not arrive.
-		server.joining.withdrawAnswer = (route) => {
-			const [proof] = server.joining.all;
-			Object.assign(proof ?? {}, { withdrawn_at: daysFromNow(0), is_valid: false });
-			return answers.networkError(route);
-		};
+		loseTheAnswer(server);
 		await withdraw(page).click();
 		await button(page, 'Confirm').click();
 		await expectSeen(page.getByRole('alert'));
@@ -258,10 +265,51 @@ for (const isOpen of [true, false]) {
 		if (isOpen) await expect(confirmation(page)).toBeFocused();
 		list.release();
 		await expect(withdraw(page)).toHaveCount(0);
+		const answered = isOpen ? undefined : page.waitForResponse(/sessions\/current$/);
 		session.release();
-		// Only the end of the change moves the focus there, so both answers are in the page now.
+		await (await answered)?.finished();
+		await page.evaluate(() => new Promise(requestAnimationFrame));
+		// The withdrawal that the person cancelled and the end of the second one both move the focus there.
 		await expect(page.getByRole('heading', { level: 2, name: 'Joining' })).toBeFocused();
 		await expect(confirmation(page)).toHaveCount(0);
+		await expectSeen(createProof(page));
+	});
+}
+
+for (const { name, answer } of [
+	{ name: 'withdrew the proof', answer: withdrawn },
+	{ name: 'needs a new sign-in', answer: answers.signInTooOld }
+]) {
+	test(`a late answer that Infra ${name} does not take a new proof away`, async ({
+		page,
+		server
+	}) => {
+		loseTheAnswer(server);
+		await withdraw(page).click();
+		await button(page, 'Confirm').click();
+		await expectSeen(page.getByRole('alert'));
+		const list = hold((route) => route.fulfill({ json: { join_proofs: server.joining.list } }));
+		server.joining.listAnswer = list.answer;
+		await button(page, 'Cancel').click();
+		// The second withdrawal is on its way when the new list closes its confirmation.
+		const late = hold(answer);
+		server.joining.withdrawAnswer = late.answer;
+		await withdraw(page).click();
+		await button(page, 'Confirm').click();
+		await expectSeen(button(page, 'Withdrawing…'));
+		list.release();
+		await expect(confirmation(page)).toHaveCount(0);
+
+		server.joining.listAnswer = undefined;
+		await createProof(page).click();
+		await button(page, 'Create').click();
+		await expectSeen(codeBlock(page));
+		const answered = page.waitForResponse(/join-proofs\/[^/]+$/);
+		late.release();
+		await (await answered).finished();
+		await page.evaluate(() => new Promise(requestAnimationFrame));
+		await expectSeen(codeBlock(page));
+		await button(page, 'Done').click();
 		await expectSeen(createProof(page));
 	});
 }

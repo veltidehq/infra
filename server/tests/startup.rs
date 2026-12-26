@@ -8,6 +8,7 @@ use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use aws_lc_rs::digest;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use uuid::Uuid;
@@ -32,14 +33,29 @@ fn random_key(length: usize) -> TestResult<String> {
     Ok(STANDARD.encode(bytes))
 }
 
+/// The master key of each start here, the same in each call of this run.
+fn master_key() -> String {
+    let run = format!("infra-test {}", std::process::id());
+    STANDARD.encode(digest::digest(&digest::SHA256, run.as_bytes()))
+}
+
+/// Fails when the program showed the password or its master key.
+fn assert_no_secret(said: &str) {
+    assert!(!said.contains(PASSWORD), "{said}");
+    let has_key = said.contains(master_key().trim_end_matches('='));
+    // No output in this message, because CodeQL refuses a secret in the output of a test too.
+    assert!(!has_key, "the output has the master key");
+}
+
 /// The Server with each setting that it needs, also a master key. `None` leaves the database setting out.
 fn program(database_url: Option<&str>, web: &Path) -> Command {
     let mut program = Command::new(env!("CARGO_BIN_EXE_infra-server"));
     program
         .env_clear()
         .env("INFRA_LISTEN", "127.0.0.1:0")
-        // Without a key, when the system has no random bytes: the start then stops with that cause.
-        .env("INFRA_MASTER_KEY", random_key(32).unwrap_or_default())
+        // Shows each line that the program itself can write, so that none of them has a secret.
+        .env("RUST_LOG", "info,infra_server=trace")
+        .env("INFRA_MASTER_KEY", master_key())
         .env("INFRA_WEB_DIR", web);
     if let Some(url) = database_url {
         program.env("DATABASE_URL", url);
@@ -51,20 +67,17 @@ fn start(database_url: Option<&str>, web: &Path) -> std::io::Result<Output> {
     program(database_url, web).output()
 }
 
-/// The program failed, and exactly one JSON log line names the cause, without the password.
+/// The program failed, and exactly one JSON log line names the cause, without the password and the master key.
 fn assert_stops(output: &Output, cause: &str) -> TestResult {
     let log = String::from_utf8_lossy(&output.stdout);
     let errors = String::from_utf8_lossy(&output.stderr);
+    assert_no_secret(&format!("{log}{errors}"));
     assert_eq!(output.status.code(), Some(1), "{log}{errors}");
     assert_eq!(log.lines().count(), 1, "{log}");
     let line: serde_json::Value = serde_json::from_str(&log)?;
     assert_eq!(line["level"], "ERROR");
     let named = line["cause"].as_str().unwrap_or_default();
     assert!(named.contains(cause), "{named}");
-    assert!(
-        !format!("{log}{errors}").contains(PASSWORD),
-        "{log}{errors}"
-    );
     Ok(())
 }
 
@@ -176,6 +189,7 @@ fn stop_signal_ends_a_start_that_waits_for_the_database() -> TestResult {
     assert!(sent.success());
     let output = server.wait_with_output()?;
     let log = String::from_utf8_lossy(&output.stdout);
+    assert_no_secret(&log);
     assert_eq!(output.status.code(), Some(0), "{log}");
     assert!(begin.elapsed() < Duration::from_secs(3), "{log}");
     Ok(())
@@ -250,10 +264,10 @@ fn a_wrong_command_shows_the_usage_and_starts_no_server() -> TestResult {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+        assert_no_secret(&said);
         assert_eq!(output.status.code(), Some(1), "{arguments:?}: {said}");
         let has_usage = said.contains("infra-server set-password");
         assert!(has_usage, "{arguments:?}: {said}");
-        assert!(!said.contains(PASSWORD), "{said}");
         // A Server that starts asks the database, and waits 5 s for it.
         assert_eq!(count_connections(silent)?, 0, "{arguments:?}");
         assert!(begin.elapsed() < Duration::from_secs(3), "{arguments:?}");

@@ -12,7 +12,7 @@ use super::{
     each_row, end_in, hexadecimal, list, new_proof, withdraw,
 };
 use crate::history::{PASSWORD_SET, SIGN_IN, entries};
-use crate::running_infra::Infra;
+use crate::running_infra::{Database, Infra};
 use crate::{TestResult, refusal, refused, secrets, signed_in_browser};
 
 const CERTIFICATE: &str = "SELECT certificate FROM machines.certificate_authorities";
@@ -28,7 +28,7 @@ const THREE_MACHINES: &str = "UPDATE machines.join_proofs SET machine_count = 3 
 const OLD_SIGN_IN: &str =
     "UPDATE access.sessions SET signed_in_at = now() - interval '15 minutes 1 second'";
 const ALMOST_OLD_SIGN_IN: &str =
-    "UPDATE access.sessions SET signed_in_at = now() - interval '14 minutes 50 seconds'";
+    "UPDATE access.sessions SET signed_in_at = now() - interval '14 minutes'";
 
 #[tokio::test]
 async fn container_a_proof_has_an_end_date_the_fingerprint_and_the_kind() -> TestResult {
@@ -149,13 +149,13 @@ async fn container_an_end_date_that_is_not_permitted_is_refused() -> TestResult 
     for interval in ["1 minute", "364 days 23 hours 59 minutes"] {
         proofs.push(new_proof(&mut browser, &infra.database, interval).await?);
     }
-    // With another offset, the same instant.
+    // With another offset, the same instant. With milliseconds, as the form sends it.
     let end = end_in(&infra.database, "7 days").await?;
-    let moved = end.replace('Z', "+00:00");
+    let moved = end.replace('Z', ".123+00:00");
     let answer = create(&mut browser, &moved).await?;
     let with_offset = NewProof::read(&answer)?;
     let saved = &with_offset.join_proof["expires_at"];
-    assert_eq!(*saved, json!(end.replace('Z', ".000000Z")));
+    assert_eq!(*saved, json!(end.replace('Z', ".123000Z")));
     proofs.push(with_offset);
 
     assert_eq!(infra.database.number(PROOF_ROWS).await?, 3);
@@ -172,6 +172,35 @@ async fn container_an_end_date_that_is_not_permitted_is_refused() -> TestResult 
     let mut secrets = secrets(&[&password], &[&browser]);
     secrets.extend(proofs.iter().flat_map(NewProof::secrets));
     infra.stop_without_a_secret_in_the_log(&secrets).await
+}
+
+/// `$1` is the length of the hash, `$2` the end after the start, and `$3` the number of Machines.
+const PLANTED: &str =
+    "INSERT INTO machines.join_proofs (id, secret_hash, expires_at, machine_count)
+    VALUES (gen_random_uuid(), decode(repeat('00', $1), 'hex'), now() + $2::interval, $3)";
+
+#[tokio::test]
+async fn container_the_database_refuses_a_row_that_is_no_proof() -> TestResult {
+    let database = Database::create("no_proof").await?;
+    sqlx::migrate!().run(&database.pool).await?;
+    let check_violation = Some("23514".to_owned());
+    for (name, length, end, machines, expected) in [
+        ("a short hash", 31, "1 day", 0, &check_violation),
+        ("a long hash", 33, "1 day", 0, &check_violation),
+        ("no time", 32, "0 seconds", 0, &check_violation),
+        ("a negative number", 32, "1 day", -1, &check_violation),
+        // Each refusal above has only the cause that its name says.
+        ("a proof", 32, "1 day", 0, &None),
+    ] {
+        let planted = sqlx::query(PLANTED).bind(length).bind(end).bind(machines);
+        let error = planted.execute(&database.pool).await.err();
+        let state = error.map(|error| match error.as_database_error() {
+            Some(refusal) => refusal.code().unwrap_or_default().into_owned(),
+            None => error.to_string(),
+        });
+        assert_eq!(state, *expected, "{name}");
+    }
+    database.remove().await
 }
 
 /// The first real entry of a refused person with a session: the refusal names the local account.

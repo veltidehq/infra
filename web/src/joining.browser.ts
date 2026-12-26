@@ -34,6 +34,8 @@ const skeleton = (page: Page) => detail(page).locator('[aria-hidden=true] div:em
 /** The time of a row, by the instant that it has for a program. */
 const timeOf = (row: Locator, time: string) =>
 	row.locator(`time[datetime="${new Date(time).toISOString()}"]`);
+/** The line with this time. Its words say which time it is. */
+const lineOf = (row: Locator, time: string) => timeOf(row, time).locator('..');
 
 /** Three valid proofs and two ended ones, in the order of the Server. London has summer time on 20 April. */
 const proofs = () => [
@@ -80,7 +82,7 @@ test('Joining is above Personal in Settings, and opens its panel', async ({ page
 	await expect(panelRow(page, 'Joining')).toBeFocused();
 	await expect(detail(page).getByRole('group', { name: 'Theme' })).toHaveCount(0);
 	await expectSeen(createProof(page));
-	expect(server.joining.listAsked).toBe(1);
+	await expect.poll(() => server.joining.listAsked).toBe(1);
 
 	await page.reload();
 	await expectSeen(title(page));
@@ -95,18 +97,30 @@ test('a row has the kind, the end date, when the proof was made and the number o
 	await page.goto('/settings/joining');
 	await expect(rows(page)).toHaveCount(5);
 	const said = [
-		{ ends: /12 Mar(ch)? 2026.+18:00/, made: /5 Mar(ch)? 2026/, machines: '3 Machines' },
+		{
+			ends: /^\s*Ends on 12 Mar(ch)? 2026.+18:00/,
+			made: /^\s*Made on\s+5 Mar(ch)? 2026/,
+			machines: '3 Machines'
+		},
 		// The day and the time are those of the browser: 07:45 and 23:10 in UTC.
-		{ ends: /20 Apr(il)? 2026.+08:45/, made: /9 Mar(ch)? 2026/, machines: '1 Machine' },
-		{ ends: /1 Dec(ember)? 2026.+12:00/, made: /10 Mar(ch)? 2026/, machines: NOT_USED }
+		{
+			ends: /^\s*Ends on 20 Apr(il)? 2026.+08:45/,
+			made: /^\s*Made on\s+9 Mar(ch)? 2026/,
+			machines: '1 Machine'
+		},
+		{
+			ends: /^\s*Ends on 1 Dec(ember)? 2026.+12:00/,
+			made: /^\s*Made on\s+10 Mar(ch)? 2026/,
+			machines: NOT_USED
+		}
 	];
 	for (const [number, { ends, made, machines }] of said.entries()) {
 		const row = rows(page).nth(number);
 		const proof = server.joining.list[number];
 		await expectSeen(row.getByText('Agent', { exact: true }));
 		await expectSeen(row.getByText(machines, { exact: true }));
-		await expect(timeOf(row, proof?.expires_at ?? '')).toHaveText(ends);
-		await expect(timeOf(row, proof?.created_at ?? '')).toHaveText(made);
+		await expect(lineOf(row, proof?.expires_at ?? '')).toHaveText(ends);
+		await expect(lineOf(row, proof?.created_at ?? '')).toHaveText(made);
 		await expectSeen(timeOf(row, proof?.expires_at ?? ''));
 		await expectSeen(timeOf(row, proof?.created_at ?? ''));
 		await expectSeen(withdraw(row));
@@ -139,10 +153,14 @@ test('ended proofs are below their own heading, with the time of the end and no 
 	await expectSeen(endedTitle(page));
 	// The end of a withdrawn proof is its withdrawal, and not the end date that it had.
 	const first = rows(page).nth(3);
-	await expect(timeOf(first, withdrawn?.withdrawn_at ?? '')).toHaveText(/9 Mar(ch)? 2026.+16:20/);
+	await expect(lineOf(first, withdrawn?.withdrawn_at ?? '')).toHaveText(
+		/^\s*Withdrawn on 9 Mar(ch)? 2026.+16:20/
+	);
 	await expectSeen(first.getByText('Agent', { exact: true }));
 	const second = rows(page).nth(4);
-	await expect(timeOf(second, expired?.expires_at ?? '')).toHaveText(/1 Mar(ch)? 2026.+00:00/);
+	await expect(lineOf(second, expired?.expires_at ?? '')).toHaveText(
+		/^\s*Ended on 1 Mar(ch)? 2026.+00:00/
+	);
 	await expect(rows(page).getByRole('button')).toHaveCount(3);
 	await expect(first.getByRole('button').or(second.getByRole('button'))).toHaveCount(0);
 });
@@ -158,6 +176,11 @@ test('the panel shows a skeleton until the answer, and says when there is no pro
 	await expect(busy(page)).toHaveCount(1);
 	await expectSeen(skeleton(page).first());
 	await expectSeen(skeleton(page).last());
+	const colour = (locator: Locator) =>
+		locator.evaluate((element) => getComputedStyle(element).backgroundColor);
+	for (const bar of await skeleton(page).all()) {
+		expect(await colour(bar)).not.toBe(await colour(detail(page)));
+	}
 	await expect(rows(page)).toHaveCount(0);
 	await expect(page.getByText(NO_PROOFS)).toHaveCount(0);
 	await expect(page.getByRole('alert')).toHaveCount(0);

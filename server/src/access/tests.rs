@@ -8,6 +8,7 @@ use axum::body::to_bytes;
 use sqlx::error::{DatabaseError, ErrorKind};
 
 use super::*;
+use crate::machines;
 
 /// What PostgreSQL says when it refuses a statement, with data in the text.
 #[derive(Debug)]
@@ -47,32 +48,37 @@ impl DatabaseError for Refusal {
     }
 }
 
-/// The History makes its own error of the same failure, and the log and the command show that text too.
+/// The History and the Machines make their own errors of the same failure, and a log shows those texts too.
 #[tokio::test]
 async fn a_failure_of_the_database_keeps_no_text_of_it() {
     let refusal = |state| sqlx::Error::Database(Box::new(Refusal(state)));
-    let failures: [(&dyn Fn() -> sqlx::Error, &str, &str); 3] = [
+    let failures: [(&dyn Fn() -> sqlx::Error, &str, &str, &str); 3] = [
         (
             &|| refusal("23505"),
             "the database failed: SQLSTATE 23505",
             "the database failed for the History: SQLSTATE 23505",
+            "the database failed: SQLSTATE 23505",
         ),
         (
             &|| refusal(UNDEFINED_TABLE),
             "the database has no tables of Infra yet, start the Server first",
             "the database has no History yet, start the Server first",
+            "the database failed: SQLSTATE 42P01",
         ),
         (
             &|| sqlx::Error::Protocol("a-private-value".into()),
             "the database failed: the connection failed",
             "the database failed for the History: the connection failed",
+            "the database failed: the connection failed",
         ),
     ];
-    for (failure, expected, of_the_history) in failures {
+    for (failure, expected, of_the_history, of_the_machines) in failures {
         let failed = in_time(async { Err::<(), _>(failure()) }).await;
         assert_eq!(failed.unwrap_err().to_string(), expected);
         let failed = history::Error::from(failure());
         assert_eq!(failed.to_string(), of_the_history);
+        let failed = machines::Error::from(failure());
+        assert_eq!(failed.to_string(), of_the_machines);
     }
 }
 

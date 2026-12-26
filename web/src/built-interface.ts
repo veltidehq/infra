@@ -76,6 +76,7 @@ export const answers = {
 	silence: () => Promise.resolve(),
 	signedOut: refusal(refusals.signedOut),
 	signInRefused: refusal(refusals.signInRefused),
+	signInTooOld: refusal(refusals.signInTooOld),
 	wrongOrigin: refusal(refusals.wrongOrigin),
 	invalidRequest: refusal(refusals.invalidRequest),
 	notFound: refusal({ status: 404, code: 'not_found' })

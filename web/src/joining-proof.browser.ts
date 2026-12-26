@@ -20,7 +20,7 @@ const copy = (page: Page) => detail(page).getByRole('button', { name: 'Copy', ex
 const copied = (page: Page) => detail(page).getByRole('button', { name: 'Copied', exact: true });
 const done = (page: Page) => detail(page).getByRole('button', { name: 'Done', exact: true });
 /** What a screen reader says without a move of the focus. */
-const polite = (page: Page) => page.locator('[role=status], [aria-live=polite]');
+const polite = (page: Page) => page.getByRole('status');
 /** The text of the panel that is in no row of the list. */
 const outsideRows = (page: Page) => detail(page).locator('xpath=.//p[not(ancestor::li)]');
 
@@ -40,10 +40,16 @@ const isShown = async (page: Page, token: string) =>
 	(await codeBlock(page).textContent())?.trim() === token;
 const hasOneOf = (text: string, tokens: string[]) =>
 	tokens.some((token) => text.includes(secretOf(token)));
-/** The address, both storages, the state of the browser history and each cookie. */
+/** The address, the name of the window, both storages, the state of the browser history and each cookie. */
 async function keptText(page: Page, context: BrowserContext): Promise<string> {
 	const inPage = await page.evaluate(() =>
-		JSON.stringify([location.href, { ...localStorage }, { ...sessionStorage }, history.state])
+		JSON.stringify([
+			location.href,
+			window.name,
+			{ ...localStorage },
+			{ ...sessionStorage },
+			history.state
+		])
 	);
 	return inPage + JSON.stringify(await context.cookies());
 }
@@ -114,8 +120,11 @@ test('when Copy fails, the page says to select the proof', async ({ page, server
 	await expectSeen(detail(page).getByText(COPY_FAILED));
 	await expect(copied(page)).toHaveCount(0);
 	await expect(polite(page).filter({ hasText: 'Copied' })).toHaveCount(0);
-	// The proof is still there, and a person can select it.
-	expect(await isShown(page, server.joining.tokens[0] ?? ''), 'the proof stays').toBe(true);
+	// The proof is still there, and it is selected, so the keyboard can copy it.
+	const [token = ''] = server.joining.tokens;
+	expect(await isShown(page, token), 'the proof stays').toBe(true);
+	const selected = await page.evaluate(() => getSelection()?.toString());
+	expect(selected === token, 'exactly the proof is selected').toBe(true);
 	await expect(codeBlock(page)).not.toHaveCSS('user-select', 'none');
 	await expectSeen(done(page));
 });
@@ -178,14 +187,16 @@ test('a page that the browser keeps for Back does not have the proof', async ({ 
 	await expectSeen(createProof(page));
 });
 
-test('a proof is never in the address, the storage of the browser or a cookie', async ({
+test('a proof is never in the address, the storage of the browser, a cookie or the console', async ({
 	page,
 	context,
 	server
 }) => {
 	const { tokens } = server.joining;
 	const addresses: string[] = [];
+	const messages: string[] = [];
 	page.on('request', (request) => addresses.push(request.url()));
+	page.on('console', (message) => messages.push(message.text()));
 	await page.goto('/settings/joining');
 	await createOne(page);
 	expect(tokens).toHaveLength(1);
@@ -204,6 +215,7 @@ test('a proof is never in the address, the storage of the browser or a cookie', 
 	expect(tokens).toHaveLength(2);
 	expect(hasOneOf(await keptText(page, context), tokens), 'kept after a reload').toBe(false);
 	expect(hasOneOf(addresses.join(' '), tokens), 'an address has a proof').toBe(false);
+	expect(hasOneOf(messages.join(' '), tokens), 'the console has a proof').toBe(false);
 });
 
 test('at 320px the proof wraps, and nothing is cut off', async ({ page, server }) => {

@@ -28,7 +28,7 @@ const confirm = (row: Locator) => row.getByRole('button', { name: 'Confirm' });
 const tryAgain = (page: Page) => page.getByRole('button', { name: 'Try again' });
 const passwordField = (page: Page) => detail(page).getByLabel('Password', { exact: true });
 /** What a screen reader says without a move of the focus. */
-const polite = (page: Page) => page.locator('[role=status], [aria-live=polite]');
+const polite = (page: Page) => page.getByRole('status');
 
 /** Two valid proofs and one that ended, in the order of the Server. */
 const proofs = () => [
@@ -97,6 +97,16 @@ test('Escape and Cancel put the focus back on Withdraw, and nothing is sent', as
 	await expect(sentence(row)).toHaveCount(0);
 	await expect(withdraw(row)).toBeFocused();
 
+	// A held Tab goes on from Confirm, and does not stay there.
+	await withdraw(row).click();
+	await cancel(row).focus();
+	await page.keyboard.down('Tab');
+	await expect(confirm(row)).toBeFocused();
+	await page.keyboard.down('Tab');
+	await page.keyboard.up('Tab');
+	await expect(confirm(row)).not.toBeFocused();
+	await cancel(row).click();
+
 	// Escape also works from Confirm.
 	await withdraw(row).click();
 	await confirm(row).focus();
@@ -158,7 +168,8 @@ test('a withdrawn proof is below the ended ones with the time, and the focus is 
 	page,
 	server
 }) => {
-	const [first] = server.joining.list;
+	const [first, second] = server.joining.list;
+	const said = polite(page).filter({ hasText: 'The proof is withdrawn.' });
 	await withdraw(rows(page).first()).click();
 	await confirm(rows(page).first()).click();
 	await expect(endedTitle(page).or(rows(page))).toHaveText([
@@ -176,15 +187,19 @@ test('a withdrawn proof is below the ended ones with the time, and the focus is 
 	await expect(detail(page).getByText(CONFIRMATION)).toHaveCount(0);
 	// The confirmation with the focus went away. A screen reader says the result without the focus.
 	await expect(title(page)).toBeFocused();
-	await expect(
-		polite(page)
-			.filter({ hasText: /withdrawn/i })
-			.first()
-	).toBeAttached();
+	await expect(said).toHaveCount(1);
 	await expect(page.getByRole('alert')).toHaveCount(0);
 	await expectSeen(createProof(page));
 	expect(await countLimeButtons(page)).toBe(1);
 	expect(server.joining.withdrawn).toEqual([first?.id]);
+
+	// Only a sentence that went away is said again for the next proof.
+	await withdraw(rows(page).first()).click();
+	await expect(sentence(rows(page).first())).toBeFocused();
+	await expect(said).toHaveCount(0);
+	await confirm(rows(page).first()).click();
+	await expect(said).toHaveCount(1);
+	expect(server.joining.withdrawn).toEqual([first?.id, second?.id]);
 });
 
 test('an old sign-in asks for the password before the confirmation', async ({ page, server }) => {

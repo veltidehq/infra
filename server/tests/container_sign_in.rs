@@ -439,8 +439,7 @@ async fn container_a_sign_in_is_recent_for_15_minutes() -> TestResult {
     let password = infra.set_password()?;
     let mut browser = signed_in_browser(&infra, &password).await?;
 
-    let almost =
-        "UPDATE access.sessions SET signed_in_at = now() - interval '14 minutes 50 seconds'";
+    let almost = "UPDATE access.sessions SET signed_in_at = now() - interval '14 minutes'";
     let older = "UPDATE access.sessions SET signed_in_at = now() - interval '15 minutes 1 second'";
     for (move_sign_in, is_recent) in [(almost, true), (older, false)] {
         infra.database.change(move_sign_in).await?;

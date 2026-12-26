@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use browser::{Answer, Browser};
 use sqlx::postgres::{PgConnectOptions, PgPool};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
-pub use starts::{Stopped, master_key, start_that_stops};
+pub use starts::{Stopped, assert_no_secret, master_key, start_that_stops, wait_for_free_lock};
 use tokio::time::sleep;
 use url::Url;
 
@@ -195,7 +195,7 @@ impl Infra {
     pub async fn start_with(database: Database) -> TestResult<Self> {
         let address = format!("127.0.0.1:{}", free_port()?);
         let master_key = master_key()?;
-        let (mut program, log) = starts::program(&database, &address, &master_key)?;
+        let (mut program, log) = starts::program(&database, &address, &master_key).await?;
         let mut infra = Self {
             log_start: std::fs::read_to_string(&log)?.len(),
             program: program.spawn()?,
@@ -297,21 +297,12 @@ impl Infra {
         Ok(log)
     }
 
-    /// Stops the program and fails when its log has one of the secrets, or the master key in one of its forms.
+    /// Stops the program and fails when its log has one of the secrets, a proof to join, or the master key.
     pub async fn stop_without_a_secret_in_the_log(self, secrets: &[String]) -> TestResult {
-        let mut own = vec![self.master_key.trim_end_matches('=').to_owned()];
-        own.extend(crate::forms_in_a_log(&starts::bytes_of(&self.master_key)?));
+        let master_key = self.master_key.clone();
         let log = self.stop().await?;
         assert!(!secrets.is_empty(), "the test names no secret");
-        // The messages give only the position, because CodeQL refuses a secret in the output of a test too.
-        for (position, secret) in secrets.iter().chain(&own).enumerate() {
-            assert!(secret.len() >= 8, "secret {position} is too short");
-            assert!(
-                !log.contains(secret.as_str()),
-                "the log has secret {position}"
-            );
-        }
-        Ok(())
+        assert_no_secret(&log, secrets, &master_key)
     }
 }
 

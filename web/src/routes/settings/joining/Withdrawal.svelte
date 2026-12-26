@@ -1,6 +1,6 @@
 <!-- The confirmation of a withdrawal, in the row of its proof. -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { refusalOf, withdrawJoinProof } from '#lib/api/client.js';
 	import { getSessionStatus } from '#lib/session.svelte.js';
 	import { text } from '#lib/text.js';
@@ -20,6 +20,7 @@
 	let sentence: HTMLElement;
 	let failures = $state(0);
 	let isSending = $state(false);
+	let isGone = false;
 	const label = $derived(failures ? words.tryAgain : words.confirm);
 
 	async function confirm() {
@@ -29,6 +30,8 @@
 		const refusal = refusalOf(answer);
 		// The sign-in page, or the page that does not exist, then takes the place of this one.
 		if (refusal === 'signed_out' || refusal === 'forbidden') await session.ask();
+		// A new list without this proof closes this before the answer, and then something else can be open.
+		if (isGone) return;
 		if (answer && 'data' in answer) await onwithdrawn();
 		else if (refusal === 'sign_in_too_old') ontooold();
 		else failures += 1;
@@ -46,10 +49,12 @@
 
 	/** A person can still hold the key that opened this. The keyboard repeats it on the button that has the focus. */
 	function ignoreHeldKey(event: KeyboardEvent) {
-		if (event.repeat) event.preventDefault();
+		// A held Tab must go on to the next button.
+		if (event.repeat && event.key !== 'Tab') event.preventDefault();
 	}
 
 	onMount(() => sentence.focus());
+	onDestroy(() => (isGone = true));
 </script>
 
 <svelte:window onkeydown={cancelWithEscape} />

@@ -8,6 +8,7 @@
 	let { created, ondone }: { created: CreatedJoinProof; ondone: () => void } = $props();
 	const words = text.joining.created;
 	let title: HTMLElement;
+	let code: HTMLElement;
 	let copy = $state<'copied' | 'failed'>();
 
 	async function copyToken() {
@@ -19,6 +20,8 @@
 		} catch {
 			// The browser does not permit it, or has no clipboard for this address.
 			copy = 'failed';
+			// Then a person without a pointer can copy it with the keyboard.
+			getSelection()?.selectAllChildren(code);
 		}
 	}
 
@@ -30,6 +33,7 @@
 	<p class="mt-2 font-medium">{words.onlyNow}</p>
 	<p class="mt-1 text-text-2">{words.use(momentInWords(created.join_proof.expires_at))}</p>
 	<code
+		bind:this={code}
 		class="mt-4 block rounded-sm border border-rule bg-paper px-4 py-3 font-mono text-mono-small break-all select-all"
 	>
 		{created.token}

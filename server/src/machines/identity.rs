@@ -121,38 +121,101 @@ pub async fn fingerprint(transaction: &mut Transaction<'_, Postgres>) -> Result<
 
 #[cfg(test)]
 mod tests {
+    use std::io::{self, Read};
+    use std::sync::Arc;
+
     use super::*;
     use crate::secrets::KEY;
-    use base64::engine::general_purpose::STANDARD;
+    use aws_lc_rs::rand;
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
+    use tracing_subscriber::filter::LevelFilter;
 
-    fn master_key(byte: u8) -> MasterKey {
-        let text = STANDARD.encode([byte; 32]);
+    /// Made at run time, because CodeQL refuses a secret in the code of a test too.
+    fn master_key() -> MasterKey {
+        let mut key = [0; 32];
+        rand::fill(&mut key).unwrap();
+        let text = STANDARD.encode(key);
         MasterKey::read(|name| (name == KEY).then(|| text.clone())).unwrap()
     }
 
     #[test]
     fn an_authority_fits_only_its_master_key_and_its_own_row() {
-        let authority = Authority::create(&master_key(1)).unwrap();
-        assert!(authority.fits(&master_key(1)));
-        assert!(!authority.fits(&master_key(2)));
-        let other = Authority::create(&master_key(1)).unwrap();
+        let own_key = master_key();
+        let authority = Authority::create(&own_key).unwrap();
+        assert!(authority.fits(&own_key));
+        assert!(!authority.fits(&master_key()));
+        let other = Authority::create(&own_key).unwrap();
         let other_id = Authority {
             id: other.id,
             certificate: authority.certificate.clone(),
             sealed_key: authority.sealed_key.clone(),
         };
-        assert!(!other_id.fits(&master_key(1)));
+        assert!(!other_id.fits(&own_key));
         let other_certificate = Authority {
             certificate: other.certificate,
             ..authority
         };
-        assert!(!other_certificate.fits(&master_key(1)));
+        assert!(!other_certificate.fits(&own_key));
+    }
+
+    /// NOTE: only with nextest, as each test that follows the log: one process for each test.
+    #[test]
+    fn no_log_has_the_private_key() {
+        let master_key = master_key();
+        let (mut log, writer) = io::pipe().unwrap();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(LevelFilter::TRACE)
+            .with_ansi(false)
+            .with_writer(Arc::new(writer))
+            .finish();
+        let authority = tracing::subscriber::with_default(subscriber, || {
+            let authority = Authority::create(&master_key).unwrap();
+            assert!(authority.fits(&master_key));
+            tracing::trace!("the end of the test");
+            authority
+        });
+        let mut text = String::new();
+        log.read_to_string(&mut text).unwrap();
+        assert!(text.contains("the end of the test"), "no log");
+
+        let row = row(authority.id, &authority.certificate);
+        let key = master_key.open(Purpose::AuthorityKey, &row, &authority.sealed_key);
+        let key = key.unwrap();
+        // The messages give only the position, because CodeQL refuses a secret in the output of a test too.
+        for (position, form) in [
+            key.iter().map(|byte| format!("{byte:02x}")).collect(),
+            format!("{key:?}"),
+            STANDARD_NO_PAD.encode(&key),
+            URL_SAFE_NO_PAD.encode(&key),
+            // The title of PEM.
+            "PRIVATE KEY".to_owned(),
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert!(!text.contains(form), "the log has form {position}");
+        }
+    }
+
+    #[test]
+    fn an_authority_signs_only_certificates_and_has_no_practical_end() {
+        let authority = Authority::create(&master_key()).unwrap();
+        let (_, certificate) = parse_x509_certificate(&authority.certificate).unwrap();
+        let constraints = certificate.basic_constraints().unwrap().unwrap();
+        let limits = (constraints.value.ca, constraints.value.path_len_constraint);
+        assert_eq!(limits, (true, Some(0)), "an authority below it");
+        let usage = certificate.key_usage().unwrap().unwrap();
+        let certificate_signing_only = 1 << 5;
+        assert_eq!(usage.value.flags, certificate_signing_only);
+        let validity = certificate.validity();
+        let years = [validity.not_before, validity.not_after].map(|one| one.to_datetime().year());
+        assert_eq!(years, [1975, 4096]);
     }
 
     /// NOTE: the binding is written out here. A change of it locks each database that exists out of its authority.
     #[test]
     fn the_key_is_bound_to_the_id_and_then_to_the_hash_of_the_certificate() {
-        let master_key = master_key(1);
+        let master_key = master_key();
         let authority = Authority::create(&master_key).unwrap();
         let hash = digest::digest(&digest::SHA256, &authority.certificate);
         let bound = [authority.id.as_bytes().as_slice(), hash.as_ref()].concat();
@@ -172,7 +235,7 @@ mod tests {
     /// The key opens here, so only the comparison with the certificate can refuse it.
     #[test]
     fn a_key_that_opens_and_is_not_the_one_of_the_certificate_does_not_fit() {
-        let master_key = master_key(1);
+        let master_key = master_key();
         let mut authority = Authority::create(&master_key).unwrap();
         let row = row(authority.id, &authority.certificate);
         let purpose = Purpose::AuthorityKey;

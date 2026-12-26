@@ -1,17 +1,18 @@
 //! The identity of the Server: one certificate authority at the first start, and a master key that must fit it.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
 use serde_json::Value;
-use tokio::time::sleep;
 use uuid::Uuid;
 use x509_parser::parse_x509_certificate;
 
 use super::IDENTITY_CREATED;
 use crate::history::saved_together::{COMMIT_FAILS, ENTRY_FAILS, ENTRY_IS_LOST, LOSS, REFUSAL};
 use crate::history::{ENTRIES, entries};
-use crate::running_infra::{Database, Infra, Stopped, guard, master_key, start_that_stops};
+use crate::running_infra::{
+    Database, Infra, Stopped, guard, master_key, start_that_stops, wait_for_free_lock,
+};
 use crate::{TestResult, forms_in_a_log};
 
 const AUTHORITIES: &str = "SELECT count(*) FROM machines.certificate_authorities";
@@ -146,6 +147,9 @@ async fn container_a_first_start_without_its_entry_makes_no_certificate_authorit
         let stopped = start_that_stops(&database, &key).await?;
         assert_eq!(stopped.code, Some(1), "{name}: {}", stopped.log);
         assert!(!stopped.log.contains("panicked"), "{name}: {}", stopped.log);
+        let cause = cause_of(&stopped)?;
+        let is_the_identity = cause.contains("cannot open the identity of this Server");
+        assert!(is_the_identity, "{name}: {cause}");
         assert_eq!(database.number(AUTHORITIES).await?, 0, "{name}");
         assert_eq!(database.number(ENTRY_ROWS).await?, 0, "{name}");
         sqlx::raw_sql(planted.remove)
@@ -168,9 +172,6 @@ const LATE_AUTHORITY: &str = "
     CREATE TRIGGER answer_late BEFORE INSERT ON machines.certificate_authorities
         FOR EACH ROW EXECUTE FUNCTION machines.answer_late();";
 const NOT_LATE: &str = "DROP FUNCTION machines.answer_late() CASCADE"; // with its trigger
-/// The late write keeps the lock of its Server until PostgreSQL sees that the program is gone.
-const SERVER_LOCKS: &str = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
-    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
 
 /// Without the limit, the program waits with the lock and then listens, so `start_that_stops` fails.
 #[tokio::test]
@@ -184,11 +185,8 @@ async fn container_a_start_stops_when_the_database_answers_late_for_the_identity
     let cause = cause_of(&stopped)?;
     let names_the_limit = cause.contains("identity of this Server: no answer in 5 s");
     assert!(names_the_limit, "{cause}");
-    // The write that the program gave up is not saved. The next start fails when the lock stays.
-    let mut tries = 0..200;
-    while database.number(SERVER_LOCKS).await? > 0 && tries.next().is_some() {
-        sleep(Duration::from_millis(100)).await;
-    }
+    // The write that the program gave up is not saved. It keeps the lock until PostgreSQL ends it.
+    wait_for_free_lock(&database).await?;
     assert_eq!(database.number(AUTHORITIES).await?, 0);
     assert_eq!(database.number(ENTRY_ROWS).await?, 0);
 

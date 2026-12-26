@@ -20,17 +20,46 @@ pub fn master_key() -> TestResult<String> {
     Ok(STANDARD.encode(key))
 }
 
-/// The bytes of a master key, for the forms in which a log can have it.
-pub(super) fn bytes_of(master_key: &str) -> TestResult<Vec<u8>> {
-    Ok(STANDARD.decode(master_key)?)
+/// Fails when the log has one of the secrets, a proof to join, or the master key in one of its forms.
+pub fn assert_no_secret(log: &str, secrets: &[String], master_key: &str) -> TestResult {
+    // Each proof begins with this word, also one that no answer gave to the test.
+    let mut own = vec!["infra-agent.".to_owned()];
+    own.push(master_key.trim_end_matches('=').to_owned());
+    own.extend(crate::forms_in_a_log(&STANDARD.decode(master_key)?));
+    // The messages give only the position, because CodeQL refuses a secret in the output of a test too.
+    for (position, secret) in secrets.iter().chain(&own).enumerate() {
+        assert!(secret.len() >= 8, "secret {position} is too short");
+        assert!(
+            !log.contains(secret.as_str()),
+            "the log has secret {position}"
+        );
+    }
+    Ok(())
+}
+
+const SERVER_LOCKS: &str = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
+    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+
+/// Waits until no Server has the lock. PostgreSQL can need some time to see that a program is gone.
+pub async fn wait_for_free_lock(database: &Database) -> TestResult {
+    let begin = Instant::now();
+    while database.number(SERVER_LOCKS).await? > 0 {
+        if begin.elapsed() > START_LIMIT {
+            return Err("the lock of the Server before is still there".into());
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    Ok(())
 }
 
 /// The program with the settings of a test, and the log to which each start with this database adds.
-pub(super) fn program(
+/// No test starts two Servers together, so a lock that is there is of a start that ended.
+pub(super) async fn program(
     database: &Database,
     address: &str,
     master_key: &str,
 ) -> TestResult<(Command, PathBuf)> {
+    wait_for_free_lock(database).await?;
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(&database.name);
     std::fs::create_dir_all(&folder)?;
     std::fs::write(folder.join("index.html"), "<h1>Infra</h1>")?;
@@ -44,6 +73,8 @@ pub(super) fn program(
         .env("INFRA_URL", format!("http://{address}"))
         .env("INFRA_WEB_DIR", &folder)
         .env("INFRA_MASTER_KEY", master_key)
+        // Shows each line that the program itself can write, so that none of them has a secret.
+        .env("RUST_LOG", "info,infra_server=trace")
         // Also the standard error, where a panic writes.
         .stderr(output.try_clone()?)
         .stdout(output);
@@ -69,9 +100,10 @@ pub struct Stopped {
 
 /// Starts the program with this database and this master key, and waits until it stops by itself.
 /// Fails when the program listens, because a Server that must not start is then open to everybody.
+/// Also fails when the new lines of the log have this master key.
 pub async fn start_that_stops(database: &Database, master_key: &str) -> TestResult<Stopped> {
     let address = format!("127.0.0.1:{}", free_port()?);
-    let (mut program, log) = program(database, &address, master_key)?;
+    let (mut program, log) = program(database, &address, master_key).await?;
     let before = std::fs::read_to_string(&log)?.len();
     let mut program = Running(program.spawn()?);
     let begin = Instant::now();
@@ -80,6 +112,7 @@ pub async fn start_that_stops(database: &Database, master_key: &str) -> TestResu
         let said = std::fs::read_to_string(&log)?;
         let said = said.get(before..).unwrap_or_default();
         if let Some(status) = status {
+            assert_no_secret(said, &[], master_key)?;
             let (code, log) = (status.code(), said.to_owned());
             return Ok(Stopped { code, log });
         }
@@ -97,7 +130,7 @@ impl Infra {
     /// Starts the stopped program again, with the same database, address and master key.
     pub async fn start_again(&mut self) -> TestResult {
         let address = self.url.trim_start_matches("http://");
-        let (mut program, _) = program(&self.database, address, &self.master_key)?;
+        let (mut program, _) = program(&self.database, address, &self.master_key).await?;
         self.log_start = self.log()?.len();
         self.program = program.spawn()?;
         self.wait_until_ready().await
