@@ -2,6 +2,7 @@
 
 mod identity;
 mod list;
+mod lost_authority;
 mod proofs;
 
 use aws_lc_rs::digest;
@@ -16,7 +17,7 @@ use crate::{TestResult, forms_in_a_log, refusal};
 
 pub const PROOFS: &str = "/api/v1/join-proofs";
 pub const IDENTITY_CREATED: &str = "server_identity_created infra done";
-const CREATED: &str = "join_proof_created local_account done";
+pub const CREATED: &str = "join_proof_created local_account done";
 const WITHDRAWN: &str = "join_proof_withdrawn local_account done";
 const PROOF_ROWS: &str = "SELECT count(*) FROM machines.join_proofs";
 /// A time by the clock of the database, as the form sends it: RFC 3339 in UTC with seconds.
@@ -45,7 +46,7 @@ async fn create(browser: &mut Browser, expires_at: &str) -> TestResult<Answer> {
     browser.send_json("POST", PROOFS, &body).await
 }
 
-async fn withdraw(browser: &mut Browser, infra: &Infra, id: Uuid) -> TestResult<Answer> {
+pub async fn withdraw(browser: &mut Browser, infra: &Infra, id: Uuid) -> TestResult<Answer> {
     let path = format!("{PROOFS}/{id}");
     browser.send("DELETE", &path, &[&infra.url]).await
 }
@@ -64,8 +65,8 @@ pub struct NewProof {
     pub id: Uuid,
     /// What the list shows of this proof.
     join_proof: Value,
-    token: String,
-    fingerprint: String,
+    pub token: String,
+    pub fingerprint: String,
     /// The last part of the proof. The database has only its SHA-256.
     secret: String,
 }
@@ -79,7 +80,9 @@ impl NewProof {
         }
         let body = answer.json().map_err(|_| "Create answered no JSON")?;
         let fields: Vec<_> = body.as_object().into_iter().flatten().collect();
-        let names: Vec<_> = fields.iter().map(|(name, _)| name.as_str()).collect();
+        let names = fields.iter().map(|(name, _)| name.as_str());
+        // One test asks for the address, so that a Server without it fails that test and not each one with a proof.
+        let names: Vec<_> = names.filter(|name| *name != "agent_address").collect();
         if names != ["join_proof", "token"] {
             return Err(format!("Create answered the fields {names:?}").into());
         }
@@ -106,7 +109,7 @@ impl NewProof {
     }
 
     /// Each form in which a row or an answer can have the proof itself. Not its hash.
-    fn plain_forms(&self) -> Vec<String> {
+    pub fn plain_forms(&self) -> Vec<String> {
         let bytes = URL_SAFE_NO_PAD.decode(&self.secret).unwrap_or_default();
         let mut forms = vec![self.token.clone(), self.secret.clone()];
         forms.extend(forms_in_a_log(&bytes));
@@ -146,7 +149,7 @@ async fn list(browser: &mut Browser) -> TestResult<Vec<Value>> {
 }
 
 /// Each row of each table as text, with each `bytea` in hexadecimal digits.
-async fn each_row(database: &Database) -> TestResult<String> {
+pub async fn each_row(database: &Database) -> TestResult<String> {
     let tables: Vec<String> = sqlx::query_scalar(TABLES).fetch_all(&database.pool).await?;
     let mut rows = String::new();
     for table in tables {

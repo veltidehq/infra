@@ -1,163 +1,51 @@
 //! Starts the real program with a database of its own, and talks to it as a browser does.
 
 mod browser;
+mod database;
 pub mod guard;
 mod starts;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
+use std::io::ErrorKind;
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output};
-use std::str::FromStr;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 pub use browser::{Answer, Browser};
-use sqlx::postgres::{PgConnectOptions, PgPool};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
-pub use starts::{Stopped, assert_no_secret, master_key, start_that_stops, wait_for_free_lock};
+pub use database::Database;
+pub use starts::{
+    Stopped, assert_no_secret, forms_in_a_log, master_key, start_that_stops, wait_for_free_lock,
+};
 use tokio::time::sleep;
-use url::Url;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 const START_LIMIT: Duration = Duration::from_secs(60);
 const ANSWER_LIMIT: Duration = Duration::from_secs(20);
-const CONTAINER_PASSWORD: &str = "infra-test";
+const PORTS_OF_A_TEST: u16 = 8;
 pub const PASSWORD_LENGTH: usize = 26;
 
-/// The PostgreSQL server of `INFRA_TEST_DATABASE_URL`, or a container that goes away with the test.
-enum DatabaseServer {
-    Given,
-    Container(String),
-}
-
-impl Drop for DatabaseServer {
-    fn drop(&mut self) {
-        if let Self::Container(id) = self
-            && let Err(error) = docker(&["rm", "--force", "--volumes", id])
-        {
-            println!("the database container is still there: {error}");
+/// An address for browsers and one for Agents, which no other test of this run gets.
+/// NOTE: not from the system. It also gives such a port to an outgoing connection before the program has it.
+/// ponytail: two runs of these tests together can meet. Then add a part of `NEXTEST_RUN_ID`.
+fn free_addresses() -> TestResult<[String; 2]> {
+    let slot = std::env::var("NEXTEST_TEST_GLOBAL_SLOT");
+    let slot: u16 = slot.map_err(|_| "start this test with nextest")?.parse()?;
+    // Below the ports for outgoing connections of Linux and macOS.
+    let first = 20_000 + slot * PORTS_OF_A_TEST;
+    let mut free = Vec::new();
+    for port in first..first + PORTS_OF_A_TEST {
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Err(error) if error.kind() == ErrorKind::AddrInUse => {}
+            listener => free.push(listener?.local_addr()?.to_string()),
         }
     }
-}
-
-fn docker(arguments: &[&str]) -> TestResult<String> {
-    let output = Command::new("docker").args(arguments).output()?;
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if !output.status.success() {
-        let errors = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("docker {arguments:?} failed:\n{text}{errors}").into());
-    }
-    Ok(text)
-}
-
-/// Starts the PostgreSQL image of the installation. Gives the address of its first database.
-fn start_container() -> TestResult<(DatabaseServer, String)> {
-    let compose = concat!(env!("CARGO_MANIFEST_DIR"), "/../deploy/compose.yaml");
-    let compose = std::fs::read_to_string(compose)?;
-    let image = compose
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("image: "))
-        .find(|image| image.starts_with("postgres:"))
-        .ok_or("deploy/compose.yaml names no PostgreSQL image")?;
-    let password = format!("POSTGRES_PASSWORD={CONTAINER_PASSWORD}");
-    let publish = ["--publish", "127.0.0.1::5432", "--env", &password];
-    let id = docker(&[&["run", "--detach"], &publish[..], &[image]].concat())?;
-    let server = DatabaseServer::Container(id.clone());
-    let address = docker(&["port", &id, "5432/tcp"])?;
-    let address = address.lines().next().ok_or("the container has no port")?;
-    let url = format!("postgres://postgres:{CONTAINER_PASSWORD}@{address}/postgres");
-    Ok((server, url))
-}
-
-/// Waits for the server, because the image starts PostgreSQL some seconds after the container.
-async fn connect(url: &str) -> TestResult<PgConnection> {
-    let begin = Instant::now();
-    loop {
-        match PgConnection::connect(url).await {
-            Ok(connection) => return Ok(connection),
-            Err(error) if begin.elapsed() > START_LIMIT => return Err(error.into()),
-            Err(_) => sleep(Duration::from_millis(200)).await,
-        }
-    }
-}
-
-fn free_port() -> TestResult<u16> {
-    Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
-}
-
-/// A database that only this test uses. It is empty until a Server starts with it.
-pub struct Database {
-    /// The `DATABASE_URL` of this database.
-    pub url: String,
-    /// The connections of the test, which have a name that the guard ignores.
-    pub pool: PgPool,
-    name: String,
-    /// The first database of the server, in which this test made its own one.
-    made_in: String,
-    _server: DatabaseServer,
-}
-
-impl Database {
-    /// `test` is a name of small letters and `_`, because the database gets it.
-    pub async fn create(test: &str) -> TestResult<Self> {
-        let (server, made_in) = match std::env::var("INFRA_TEST_DATABASE_URL") {
-            Ok(url) if !url.is_empty() => (DatabaseServer::Given, url),
-            _ => start_container()?,
-        };
-        let moment = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let name = format!("infra_test_{test}_{moment:x}");
-        let mut connection = connect(&made_in).await?;
-        sqlx::query(AssertSqlSafe(format!("CREATE DATABASE {name}")))
-            .execute(&mut connection)
-            .await?;
-        connection.close().await?;
-        let mut url = Url::parse(&made_in)?;
-        url.set_path(&name);
-        let as_test = PgConnectOptions::from_str(url.as_str())?;
-        let as_test = as_test.application_name(guard::TEST_CONNECTION);
-        Ok(Self {
-            pool: PgPool::connect_lazy_with(as_test),
-            url: url.into(),
-            name,
-            made_in,
-            _server: server,
-        })
-    }
-
-    /// The number that one SQL question gives, for example a count of rows.
-    pub async fn number(&self, question: &'static str) -> TestResult<i64> {
-        Ok(sqlx::query_scalar(question).fetch_one(&self.pool).await?)
-    }
-
-    /// The number of one SQL question that can have no answer, for example a time that is not set.
-    pub async fn number_if_set(&self, question: &'static str) -> TestResult<Option<i64>> {
-        Ok(sqlx::query_scalar(question).fetch_one(&self.pool).await?)
-    }
-
-    pub async fn text(&self, question: &'static str) -> TestResult<String> {
-        Ok(sqlx::query_scalar(question).fetch_one(&self.pool).await?)
-    }
-
-    /// Makes one change. Fails when the change found no row, so that a test cannot go on without it.
-    pub async fn change(&self, statement: &'static str) -> TestResult {
-        let changed = sqlx::query(statement).execute(&self.pool).await?;
-        if changed.rows_affected() == 0 {
-            return Err(format!("no row changed: {statement}").into());
-        }
-        Ok(())
-    }
-
-    /// Removes the database, which a test that fails keeps for the search.
-    pub async fn remove(&self) -> TestResult {
-        self.pool.close().await;
-        let mut connection = connect(&self.made_in).await?;
-        sqlx::query(AssertSqlSafe(format!("DROP DATABASE {}", self.name)))
-            .execute(&mut connection)
-            .await?;
-        Ok(connection.close().await?)
-    }
+    let [web, agent, ..] = &free[..] else {
+        return Err(format!("no two free ports from {first} on").into());
+    };
+    Ok([web.clone(), agent.clone()])
 }
 
 /// Runs `infra-server <arguments>` with the database setting only, as an Administrator does on the host.
@@ -180,6 +68,8 @@ pub struct Infra {
     log_start: usize,
     /// The address at which the program listens, which is also `INFRA_URL`.
     pub url: String,
+    /// The `INFRA_AGENT_LISTEN` of this Server: the address and the port at which an Agent joins.
+    pub agent_port: String,
     pub database: Database,
     /// The `INFRA_MASTER_KEY` of this Server. Each test has another one.
     pub master_key: String,
@@ -193,14 +83,16 @@ impl Infra {
 
     /// Starts the program with a database that the test prepared, for example with a planted failure.
     pub async fn start_with(database: Database) -> TestResult<Self> {
-        let address = format!("127.0.0.1:{}", free_port()?);
+        let [address, agent_port] = free_addresses()?;
         let master_key = master_key()?;
-        let (mut program, log) = starts::program(&database, &address, &master_key).await?;
+        let (mut program, log) =
+            starts::program(&database, [&address, &agent_port], &master_key).await?;
         let mut infra = Self {
             log_start: std::fs::read_to_string(&log)?.len(),
             program: program.spawn()?,
             log,
             url: format!("http://{address}"),
+            agent_port,
             database,
             master_key,
         };

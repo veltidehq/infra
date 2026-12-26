@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use aws_lc_rs::rand;
 use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use tokio::time::sleep;
 
-use super::{Database, Infra, START_LIMIT, TestResult, free_port};
+use super::{Database, Infra, START_LIMIT, TestResult, free_addresses};
 
 /// A new master key: 32 random bytes in base64.
 /// Made at run time, because CodeQL refuses a secret in the code of a test too.
@@ -20,12 +20,22 @@ pub fn master_key() -> TestResult<String> {
     Ok(STANDARD.encode(key))
 }
 
+/// The forms in which a log can show a hash: hexadecimal digits, a list of numbers and base64.
+pub fn forms_in_a_log(hash: &[u8]) -> [String; 4] {
+    [
+        hash.iter().map(|byte| format!("{byte:02x}")).collect(),
+        format!("{hash:?}"),
+        STANDARD_NO_PAD.encode(hash),
+        URL_SAFE_NO_PAD.encode(hash),
+    ]
+}
+
 /// Fails when the log has one of the secrets, a proof to join, or the master key in one of its forms.
 pub fn assert_no_secret(log: &str, secrets: &[String], master_key: &str) -> TestResult {
     // Each proof begins with this word, also one that no answer gave to the test.
     let mut own = vec!["infra-agent.".to_owned()];
     own.push(master_key.trim_end_matches('=').to_owned());
-    own.extend(crate::forms_in_a_log(&STANDARD.decode(master_key)?));
+    own.extend(forms_in_a_log(&STANDARD.decode(master_key)?));
     // The messages give only the position, because CodeQL refuses a secret in the output of a test too.
     for (position, secret) in secrets.iter().chain(&own).enumerate() {
         assert!(secret.len() >= 8, "secret {position} is too short");
@@ -52,11 +62,11 @@ pub async fn wait_for_free_lock(database: &Database) -> TestResult {
     Ok(())
 }
 
-/// The program with the settings of a test, and the log to which each start with this database adds.
+/// The program with the settings of a test, its address for a browser and the one for Agents, and the log to which each start with this database adds.
 /// No test starts two Servers together, so a lock that is there is of a start that ended.
 pub(super) async fn program(
     database: &Database,
-    address: &str,
+    [web, agent]: [&str; 2],
     master_key: &str,
 ) -> TestResult<(Command, PathBuf)> {
     wait_for_free_lock(database).await?;
@@ -69,8 +79,10 @@ pub(super) async fn program(
     program
         .env_clear()
         .env("DATABASE_URL", &database.url)
-        .env("INFRA_LISTEN", address)
-        .env("INFRA_URL", format!("http://{address}"))
+        .env("INFRA_LISTEN", web)
+        .env("INFRA_URL", format!("http://{web}"))
+        // Never the default, because tests run together.
+        .env("INFRA_AGENT_LISTEN", agent)
         .env("INFRA_WEB_DIR", &folder)
         .env("INFRA_MASTER_KEY", master_key)
         // Shows each line that the program itself can write, so that none of them has a secret.
@@ -101,8 +113,8 @@ pub struct Stopped {
 /// Starts the program with this database and this master key, and waits until it stops by itself.
 /// Fails when the program listens, or when the new lines of the log have this master key.
 pub async fn start_that_stops(database: &Database, master_key: &str) -> TestResult<Stopped> {
-    let address = format!("127.0.0.1:{}", free_port()?);
-    let (mut program, log) = program(database, &address, master_key).await?;
+    let [web, agent] = free_addresses()?;
+    let (mut program, log) = program(database, [&web, &agent], master_key).await?;
     let before = std::fs::read_to_string(&log)?.len();
     let mut program = Running(program.spawn()?);
     let begin = Instant::now();
@@ -126,10 +138,11 @@ pub async fn start_that_stops(database: &Database, master_key: &str) -> TestResu
 }
 
 impl Infra {
-    /// Starts the stopped program again, with the same database, address and master key.
+    /// Starts the stopped program again, with the same database, addresses and master key.
     pub async fn start_again(&mut self) -> TestResult {
         let address = self.url.trim_start_matches("http://");
-        let (mut program, _) = program(&self.database, address, &self.master_key).await?;
+        let addresses = [address, &self.agent_port];
+        let (mut program, _) = program(&self.database, addresses, &self.master_key).await?;
         self.log_start = self.log()?.len();
         self.program = program.spawn()?;
         self.wait_until_ready().await

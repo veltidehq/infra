@@ -20,6 +20,7 @@ const RECORDED: &str = "      x-history: sign_in\n";
 
 const PROOFS: &str = "/api/v1/join-proofs";
 const PROOF: &str = "/api/v1/join-proofs/{id}";
+const MACHINES: &str = "/api/v1/machines";
 
 /// A contract with one operation, whose `x-access` is the text of `access`.
 fn planted(access: &str) -> String {
@@ -39,6 +40,14 @@ fn access(permission: &str, recent_sign_in: bool) -> Access {
         permission: permission.to_owned(),
         limited_to_machines: false,
         recent_sign_in,
+    }
+}
+
+/// The same access, only for the Machines of the person (AD-17).
+fn limited(access: Access) -> Access {
+    Access {
+        limited_to_machines: true,
+        ..access
     }
 }
 
@@ -63,6 +72,8 @@ fn each_operation_declares_its_access() {
         let expected = (method, path, &access(permission, recent_sign_in));
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
+    let expected = ("GET", MACHINES, &limited(access("view", false)));
+    assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
 }
 
 #[test]
@@ -82,10 +93,12 @@ fn each_change_declares_its_action() {
         ("GET", PROOFS, None),
         ("POST", PROOFS, Some("join_proof_created")),
         ("DELETE", PROOF, Some("join_proof_withdrawn")),
+        ("GET", MACHINES, None),
     ] {
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
-    // The command on the host sets the password, and the first start makes the identity, so no operation has these two.
+    // The command on the host sets the password, the first start makes the identity, and an Agent joins at its own port.
+    // So no operation has these three.
     let actions = openapi::history_actions(&contract).unwrap();
     let expected = [
         "sign_in",
@@ -94,11 +107,18 @@ fn each_change_declares_its_action() {
         "join_proof_created",
         "join_proof_withdrawn",
         "server_identity_created",
+        "machine_joined",
     ];
     assert_eq!(actions, expected);
-    // `infra` is the Server itself, which makes its identity with nobody there.
+    // `infra` is the Server itself, which makes its identity with nobody there. `agent` is the Agent of a Machine.
     let persons = openapi::history_persons(&contract).unwrap();
-    let expected = ["local_account", "host_command", "not_signed_in", "infra"];
+    let expected = [
+        "local_account",
+        "host_command",
+        "not_signed_in",
+        "infra",
+        "agent",
+    ];
     assert_eq!(persons, expected);
 }
 
@@ -159,6 +179,7 @@ fn the_server_enforces_what_the_contract_declares() {
                     (permission, needs_recent_sign_in)
                 }
             };
+            // TODO: `limited_to_machines` of the row, as soon as `operations::Access::SignedIn` has it.
             let access = access(&permission, recent_sign_in);
             let action = row.action().map(|action| action.name().to_owned());
             let address = (row.path.to_owned(), row.method().to_string());
@@ -219,6 +240,9 @@ fn a_wrong_declaration_fails_the_same_check() {
         let read = openapi::read(&planted(&declared)).unwrap();
         assert_eq!(read[0].access, access(permission, true));
     }
+    let only_own = openapi::read(&planted(&with("machines: false", "machines: true"))).unwrap();
+    let expected = limited(access("manage_machines", true));
+    assert_eq!(only_own[0].access, expected);
     let no_session = "      security: []\n";
     let public = with("manage_machines", "public").replace("in: true", "in: false");
     let open = openapi::read(&planted(&(public.clone() + no_session))).unwrap();
@@ -245,8 +269,8 @@ fn a_wrong_declaration_fails_the_same_check() {
         ),
         (with("manage_machines", "12"), "permission is not a word"),
         (
-            with("machines: false", "machines: true"),
-            "cannot enforce limited_to_machines",
+            public.replace("machines: false", "machines: true") + no_session,
+            "nobody whose Machines limit it",
         ),
         (
             with("machines: false", "machines: none"),

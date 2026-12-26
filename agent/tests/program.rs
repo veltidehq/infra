@@ -1,6 +1,6 @@
 //! Starts the real program. It runs only on Linux.
 
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 #[test]
 fn the_program_says_its_name_and_version() -> std::io::Result<()> {
@@ -26,6 +26,43 @@ fn the_program_does_nothing_without_a_known_argument() -> std::io::Result<()> {
             .output()?;
         assert_eq!(output.status.code(), Some(1), "{arguments:?}");
         assert!(output.stdout.is_empty(), "{arguments:?}");
+    }
+    Ok(())
+}
+
+/// The words of a wrong use. NOTE: without a proof on the standard input, so no run here can join or change this computer.
+fn wrong_use(arguments: &[&str]) -> std::io::Result<String> {
+    let output = Command::new(env!("CARGO_BIN_EXE_infra-agent"))
+        .args(arguments)
+        .stdin(Stdio::null())
+        .output()?;
+    assert_eq!(output.status.code(), Some(1), "{} words", arguments.len());
+    assert!(output.stdout.is_empty(), "{} words", arguments.len());
+    Ok(String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+/// Each word can be a proof that somebody typed at the wrong place, so the program never repeats one.
+#[test]
+fn a_wrong_join_shows_the_usage_and_not_the_words() -> std::io::Result<()> {
+    let proof = "infra-agent.do-not-repeat-me.do-not-repeat-me";
+    for arguments in [
+        &["join"][..],
+        &["join", ""],
+        &["join", proof],
+        &["join", "infra.example:8443", proof],
+        &["join", "--proof", proof, "infra.example:8443"],
+        &["join", "do-not-repeat-me.example"],
+        &["join", "https://do-not-repeat-me.example:8443"],
+        &["join", "do-not-repeat-me.example:8443/agent"],
+        &["join", "somebody@do-not-repeat-me.example:8443"],
+        &["join", "do-not-repeat-me.example:0"],
+        &["join", "do-not-repeat-me.example:99999"],
+        &["Join", "do-not-repeat-me.example:8443"],
+    ] {
+        let said = wrong_use(arguments)?;
+        let has_usage = said.contains("infra-agent join <address>");
+        assert!(has_usage, "{arguments:?}: {said}");
+        assert!(!said.contains("do-not-repeat-me"), "{said}");
     }
     Ok(())
 }

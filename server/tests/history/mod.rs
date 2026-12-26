@@ -10,6 +10,7 @@ use sqlx::{Connection, PgConnection};
 use super::{CURRENT, SESSION_ROWS, TestResult, secrets, signed_in_browser};
 use crate::contract;
 use crate::joining::{self, IDENTITY_CREATED};
+use crate::machines;
 use crate::running_infra::{Infra, guard};
 
 pub const PASSWORD_SET: &str = "password_set host_command done";
@@ -100,7 +101,7 @@ async fn container_each_change_has_one_entry() -> TestResult {
     let times: Vec<i64> = sqlx::query_scalar(TIMES).fetch_all(pool).await?;
     let is_from_the_database = times.iter().all(|time| (before..=after).contains(time));
     assert!(is_from_the_database, "{before} {times:?} {after}");
-    let columns = "action id is_limit_reached occurred_at person refusal result";
+    let columns = "action id is_limit_reached machine_id occurred_at person refusal result";
     assert_eq!(infra.database.text(COLUMNS).await?, columns);
     let rows = infra.database.text(ROWS).await?;
     let secrets = secrets(&[&old, &new], &[&browser, &other]);
@@ -250,6 +251,15 @@ async fn container_each_action_of_the_contract_has_an_entry() -> TestResult {
                     assert_eq!(ended.status, 204, "{ended:?}");
                 }
                 proofs.extend(proof.secrets());
+                browsers.push(browser);
+            }
+            "machine_joined" => {
+                let password = passwords.last().ok_or("no password")?;
+                let mut browser = signed_in_browser(&infra, password).await?;
+                let proof = joining::new_proof(&mut browser, &infra.database, "7 days").await?;
+                let (agent, _) = machines::join(&infra, &proof.token, "web-01").await?;
+                proofs.extend(proof.secrets());
+                proofs.extend(agent.secrets());
                 browsers.push(browser);
             }
             "sign_in" | "sign_out" => {

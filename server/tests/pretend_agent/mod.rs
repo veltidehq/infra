@@ -1,0 +1,159 @@
+//! A pretend Agent: its key, its certificate request, and the one request that it sends over TLS to the Agent port.
+
+use std::io::ErrorKind;
+use std::sync::Arc;
+use std::time::Duration;
+
+use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P384_SHA384};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::{ClientConfig, RootCertStore, SupportedProtocolVersion};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::time::timeout;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
+use uuid::Uuid;
+
+use crate::running_infra::{Answer, forms_in_a_log};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+pub const JOIN: &str = "/agent/v1/join";
+/// The one name in the certificate of each Server, at each address.
+pub const SERVER_NAME: &str = "server.infra.internal";
+/// The Server gives each connection 10 s, and each join 5 s.
+const ANSWER_LIMIT: Duration = Duration::from_secs(20);
+
+/// What a Machine makes for one join.
+pub struct PretendAgent {
+    pub key: KeyPair,
+    /// PKCS#10 in PEM.
+    pub request: String,
+}
+
+impl PretendAgent {
+    pub fn new() -> TestResult<Self> {
+        Self::asking_for(&CertificateParams::default())
+    }
+
+    /// An Agent whose certificate request also asks for the names and the uses of `params`.
+    pub fn asking_for(params: &CertificateParams) -> TestResult<Self> {
+        let key = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)?;
+        let request = params.serialize_request(&key)?.pem()?;
+        Ok(Self { key, request })
+    }
+
+    /// The body of a join in version 1.
+    pub fn body(&self, proof: &str, name: &str) -> Value {
+        json!({
+            "protocol_version": 1,
+            "proof": proof,
+            "certificate_request": self.request,
+            "name": name,
+        })
+    }
+
+    /// Each form in which a log can have the private key or the request.
+    pub fn secrets(&self) -> Vec<String> {
+        let pem = self.key.serialize_pem() + &self.request;
+        // The last line of a PEM text can be short, and the titles are the same for each key.
+        let lines = pem.lines().filter(|line| line.len() == 64);
+        let mut forms: Vec<_> = lines.map(str::to_owned).collect();
+        forms.extend(forms_in_a_log(self.key.serialized_der()));
+        forms
+    }
+}
+
+/// The good answer of a join.
+pub struct Joined {
+    pub machine_id: Uuid,
+    /// X.509 in DER, as the authority.
+    pub certificate: Vec<u8>,
+    pub authority: Vec<u8>,
+}
+
+impl Joined {
+    pub fn read(answer: &Answer) -> TestResult<Self> {
+        if answer.status != 201 {
+            return Err(format!("the join answered {answer:?}").into());
+        }
+        let body = answer.json()?;
+        let fields: Vec<_> = body.as_object().into_iter().flatten().collect();
+        let names: Vec<_> = fields.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["certificate", "certificate_authority", "machine_id"]
+        );
+        let certificate = |field: &str| -> TestResult<Vec<u8>> {
+            let pem = body[field].as_str().ok_or("a certificate is no text")?;
+            Ok(CertificateDer::from_pem_slice(pem.as_bytes())?.to_vec())
+        };
+        Ok(Self {
+            machine_id: body["machine_id"].as_str().ok_or("no ID")?.parse()?,
+            certificate: certificate("certificate")?,
+            authority: certificate("certificate_authority")?,
+        })
+    }
+}
+
+/// A connection that trusts only this authority and `SERVER_NAME`. The handshake fails for each other Server.
+pub async fn connect(address: &str, authority: &[u8]) -> TestResult<TlsStream<TcpStream>> {
+    connect_with(address, authority, &rustls::version::TLS13).await
+}
+
+pub async fn connect_with(
+    address: &str,
+    authority: &[u8],
+    version: &'static SupportedProtocolVersion,
+) -> TestResult<TlsStream<TcpStream>> {
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from(authority.to_vec()))?;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[version])?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let connector = TlsConnector::from(Arc::new(config));
+    let stream = TcpStream::connect(address).await?;
+    let connecting = connector.connect(ServerName::try_from(SERVER_NAME)?, stream);
+    Ok(timeout(ANSWER_LIMIT, connecting).await??)
+}
+
+/// The certificates that the Server showed, its own one first.
+pub fn chain(stream: &TlsStream<TcpStream>) -> TestResult<Vec<CertificateDer<'static>>> {
+    let (_, session) = stream.get_ref();
+    let chain = session.peer_certificates().ok_or("no certificate")?;
+    Ok(chain.iter().map(|one| one.clone().into_owned()).collect())
+}
+
+/// Sends a request as text. Its `head` has no line end after the last header.
+pub async fn send(stream: &mut TlsStream<TcpStream>, head: &str, body: &str) -> TestResult<Answer> {
+    let request = format!("{head}\r\nHost: {SERVER_NAME}\r\nConnection: close\r\n\r\n{body}");
+    stream.write_all(request.as_bytes()).await?;
+    stream.flush().await?;
+    let mut answer = Vec::new();
+    match timeout(ANSWER_LIMIT, stream.read_to_end(&mut answer)).await? {
+        // The answer itself shows whether it is complete.
+        Err(error) if error.kind() != ErrorKind::UnexpectedEof => return Err(error.into()),
+        _ => {}
+    }
+    Answer::read(&String::from_utf8(answer)?)
+}
+
+/// One request with a JSON body on a connection of its own.
+pub async fn ask(
+    address: &str,
+    authority: &[u8],
+    method: &str,
+    path: &str,
+    body: &str,
+) -> TestResult<Answer> {
+    let mut stream = connect(address, authority).await?;
+    let length = body.len();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {length}"
+    );
+    send(&mut stream, &head, body).await
+}

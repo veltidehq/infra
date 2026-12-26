@@ -12,7 +12,7 @@ import {
 	hold,
 	test
 } from './built-interface';
-import { daysFromNow, joinProof, useServerClock } from './join-proofs';
+import { AGENT_ADDRESS, daysFromNow, joinProof, useServerClock } from './join-proofs';
 
 const NEEDS_SIGN_IN = 'This needs a sign-in from the last 15 minutes.';
 const CONFIRMATION = 'No new Machine can join with this proof. Machines that joined stay.';
@@ -70,7 +70,10 @@ test('Create sends one request, and Cancel waits for the proof that only its ans
 	await createProof(page).click();
 	const created = joinProof(daysFromNow(7), daysFromNow(0));
 	const held = hold((route) =>
-		route.fulfill({ status: 201, json: { join_proof: created, token: 'infra-agent.a.b' } })
+		route.fulfill({
+			status: 201,
+			json: { join_proof: created, token: 'infra-agent.a.b', agent_address: AGENT_ADDRESS }
+		})
 	);
 	server.joining.createAnswer = held.answer;
 	await button(page, 'Create').focus();

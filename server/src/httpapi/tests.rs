@@ -5,6 +5,7 @@ mod answers;
 mod contract;
 mod joining;
 mod log;
+mod machine_list;
 mod refusals;
 
 use super::*;

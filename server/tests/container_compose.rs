@@ -1,8 +1,10 @@
 //! Starts the Compose file of the installation and watches the traffic of the server. It runs only in CI.
 
+mod captured_traffic;
+
 use std::error::Error;
 use std::io::{Read, Write};
-use std::net::{IpAddr, TcpStream};
+use std::net::TcpStream;
 use std::process::{Command, Output};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -10,13 +12,11 @@ use std::time::{Duration, Instant};
 use aws_lc_rs::digest;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use captured_traffic::{DATABASE_PORT, packets};
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 const ADDRESS: &str = "127.0.0.1:8080";
-const DATABASE_PORT: u16 = 5432;
-const LOOKUP_PORT: u16 = 53;
-const SERVER_PORT: u16 = 8080;
 const PASSWORD: &str = "do-not-log-me/?#";
 /// The same key as in `server/src/main.rs`.
 const LOCK_KEY: i64 = 0x494E_4652;
@@ -271,6 +271,7 @@ fn assert_settings_name_no_licence() -> TestResult {
     let names: Vec<_> = settings.keys().collect();
     let expected = [
         "DATABASE_URL",
+        "INFRA_AGENT_ADDRESS",
         "INFRA_MASTER_KEY",
         "INFRA_URL",
         "PGPASSWORD",
@@ -280,6 +281,8 @@ fn assert_settings_name_no_licence() -> TestResult {
     let passes_the_key_on = settings["INFRA_MASTER_KEY"] == master_key();
     assert!(passes_the_key_on, "the Server gets another master key");
     assert_eq!(settings["DATABASE_URL"], "postgres://infra@db:5432/infra");
+    // Empty, so the command of a new proof has the host of `INFRA_URL` and the port that the Compose file publishes.
+    assert_eq!(settings["INFRA_AGENT_ADDRESS"], "");
     // The address that the Compose file publishes, so that the sign-in works directly after the start.
     assert_eq!(settings["INFRA_URL"], "http://127.0.0.1:8080");
     Ok(())
@@ -340,53 +343,6 @@ fn assert_stops_cleanly() -> TestResult {
     Ok(())
 }
 
-#[derive(Debug, PartialEq)]
-struct Packet {
-    to: IpAddr,
-    port: u16,
-    opens_connection: bool,
-    asks_for_database: bool,
-}
-
-impl Packet {
-    fn is_expected(&self) -> bool {
-        // NOTE: Docker sends the name `db` to the name server of the host while the database is stopped.
-        if self.port == LOOKUP_PORT {
-            return self.asks_for_database;
-        }
-        let known_port = [DATABASE_PORT, SERVER_PORT].contains(&self.port);
-        is_local(self.to) && (known_port || !self.opens_connection)
-    }
-}
-
-/// Reads lines such as `12:00:00.1 eth0  Out IP 172.18.0.3.41 > 172.18.0.2.5432: Flags [S], seq 1`.
-/// `None` means that a packet has another form, so that no packet passes without a check.
-fn packets(capture: &str) -> Option<Vec<Packet>> {
-    capture
-        .lines()
-        .filter(|line| line.starts_with(|first: char| first.is_ascii_digit()))
-        .filter(|line| line.contains(" IP ") || line.contains(" IP6 "))
-        .map(|line| {
-            let (to, content) = line.split_once(" > ")?.1.split_once(": ")?;
-            let (to, port) = to.rsplit_once('.')?;
-            Some(Packet {
-                to: to.parse().ok()?,
-                port: port.parse().ok()?,
-                opens_connection: content.starts_with("Flags [S"),
-                asks_for_database: content.contains(" A? db. (")
-                    || content.contains(" AAAA? db. ("),
-            })
-        })
-        .collect()
-}
-
-fn is_local(address: IpAddr) -> bool {
-    match address {
-        IpAddr::V4(address) => address.is_private() || address.is_loopback(),
-        IpAddr::V6(address) => address.is_unique_local() || address.is_loopback(),
-    }
-}
-
 fn assert_only_expected_traffic() -> TestResult {
     let capture = compose(&["logs", "--no-log-prefix", "watch"])?;
     let packets = packets(&capture).ok_or_else(|| format!("unknown packet in:\n{capture}"))?;
@@ -423,15 +379,20 @@ fn container_compose_starts_infra() -> TestResult {
 
 /// The other test replaces the ports, so this one reads the file that an Admin uses.
 #[test]
-fn container_compose_publishes_only_the_interface_on_this_machine() -> TestResult {
+fn container_compose_publishes_the_interface_here_and_the_agent_port_everywhere() -> TestResult {
     let config = docker_compose(&[COMPOSE_FILE], &["config", "--format", "json"])?;
     let config: serde_json::Value = serde_json::from_str(&config)?;
     let ports = config["services"]["server"]["ports"]
         .as_array()
         .ok_or("the server has no port")?;
-    assert_eq!(ports.len(), 1, "{ports:?}");
-    assert_eq!(ports[0]["host_ip"], "127.0.0.1");
-    assert_eq!(ports[0]["published"], "8080");
+    let mut published: Vec<_> = ports
+        .iter()
+        .map(|one| (one["published"].as_str(), one["host_ip"].as_str()))
+        .collect();
+    published.sort_unstable();
+    // Other Machines must reach the Agent port. It has TLS and answers only a join.
+    let expected = [(Some("8080"), Some("127.0.0.1")), (Some("8443"), None)];
+    assert_eq!(published, expected);
     assert!(config["services"]["db"]["ports"].is_null());
     Ok(())
 }
@@ -439,15 +400,17 @@ fn container_compose_publishes_only_the_interface_on_this_machine() -> TestResul
 /// Behind a proxy, Infra refuses each sign-in when the address of the operator does not arrive.
 #[test]
 fn container_compose_passes_the_address_of_infra_on() -> TestResult {
-    let address = "https://infra.example";
+    let (address, agent_address) = ("https://infra.example", "agents.example:9443");
     let output = compose_command(&[COMPOSE_FILE], &["config", "--format", "json"])
         .env("INFRA_URL", address)
+        .env("INFRA_AGENT_ADDRESS", agent_address)
         .output()?;
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "no configuration: {errors}");
     let config: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     let settings = &config["services"]["server"]["environment"];
     assert_eq!(settings["INFRA_URL"], address);
+    assert_eq!(settings["INFRA_AGENT_ADDRESS"], agent_address);
     Ok(())
 }
 
@@ -461,36 +424,4 @@ fn container_compose_stops_without_a_master_key() -> TestResult {
     assert!(!output.status.success(), "a configuration without a key");
     assert!(errors.contains("INFRA_MASTER_KEY"), "{errors}");
     Ok(())
-}
-
-#[test]
-fn each_captured_packet_is_checked() {
-    let capture = "tcpdump: listening on any\n\
-        12:00:00.1 eth0  Out IP 172.18.0.3.41 > 172.18.0.2.5432: Flags [S], seq 1\n\
-        E..<..@.@.  > payload: text\n\
-        12:00:00.2 lo    In  IP 127.0.0.1.42 > 127.0.0.11.53: 1+ A? db. (20)\n\
-        12:00:00.3 eth0  Out IP6 2001:db8::3.43 > 2001:db8::2.443: Flags [SEW], seq 1\n\
-        12:00:00.4 eth0  Out IP 172.18.0.3.44 > 168.63.129.16.53: 2+ [1au] AAAA? db. (31)\n\
-        12:00:00.5 eth0  Out IP 172.18.0.3.45 > 168.63.129.16.53: 3+ [1au] A? db.example.com. (43)\n\
-        12:00:00.6 eth0  Out IP 172.18.0.3.46 > 10.0.0.2.53: 4+ A? example.com. (29)\n\
-        12:00:00.7 eth0  Out IP 172.18.0.3.47 > 168.63.129.16.53: Flags [S], seq 1\n\
-        12:00:00.8 eth0  Out IP 172.18.0.3.48 > 168.63.129.16.123: NTPv4, Client, length 48\n\
-        12:00:00.9 eth0  Out IP 172.18.0.3.49 > 172.18.0.2.443: Flags [S], seq 1\n\
-        12:00:01.0 eth0  Out IP6 fd00::3.50 > fd00::2.443: Flags [SEW], seq 1\n\
-        12:00:01.1 eth0  In  IP 168.63.129.16.53 > 172.18.0.3.44: 2 NXDomain 0/1/1 (106)\n";
-    let expected: Vec<_> = packets(capture)
-        .unwrap_or_default()
-        .iter()
-        .map(Packet::is_expected)
-        .collect();
-    assert_eq!(
-        expected,
-        [
-            true, true, false, true, false, false, false, false, false, false, true
-        ]
-    );
-    assert_eq!(
-        packets("12:00:00.4 eth0  Out IP 10.0.0.3 > 8.8.8.8: udp"),
-        None
-    );
 }

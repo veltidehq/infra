@@ -2,6 +2,7 @@
 import { type Locator, type Page, type Route, expect, test as base } from '@playwright/test';
 import type { components } from '#lib/api/generated/schema.js';
 import { JoinProofs } from './join-proofs';
+import { Machines } from './machines';
 import { done, refusals } from './server-answers';
 
 export { expect };
@@ -162,6 +163,8 @@ export class Server {
 	historyAsked: (string | null)[] = [];
 	/** The proofs to join. No proof at the start, so a page has the same stops for the Tab key in each test. */
 	joining = new JoinProofs();
+	/** The Machines that joined. None at the start, as on a new Server. */
+	machines = new Machines();
 
 	async handle(route: Route): Promise<void> {
 		const { origin, pathname } = new URL(route.request().url());
@@ -211,6 +214,8 @@ export class Server {
 				return route.fulfill({ status: done['DELETE /api/v1/sessions/current'] });
 			case 'GET /api/v1/history-entries':
 				return this.#history(route, session);
+			case 'GET /api/v1/machines':
+				return this.machines.handle(route, session);
 			default:
 				if (operation.includes('/api/v1/join-proofs')) return this.joining.handle(route, session);
 				return answers.notFound(route);

@@ -116,9 +116,8 @@ fn access(declared: &Value) -> Result<Access, String> {
         return Err(format!("x-access has the unknown permission {permission}"));
     }
     let limited_to_machines = truth(declared, "limited_to_machines")?;
-    if limited_to_machines {
-        // NOTE: the first story with an operation about Machines adds the scope of AD-17, then removes this refusal.
-        return Err("the Server cannot enforce limited_to_machines yet".to_owned());
+    if permission == "public" && limited_to_machines {
+        return Err("a public operation has nobody whose Machines limit it".to_owned());
     }
     let recent_sign_in = truth(declared, "recent_sign_in")?;
     if permission == "public" && recent_sign_in {

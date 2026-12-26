@@ -15,7 +15,7 @@ use crate::running_infra::{
 };
 use crate::{TestResult, forms_in_a_log};
 
-const AUTHORITIES: &str = "SELECT count(*) FROM machines.certificate_authorities";
+pub const AUTHORITIES: &str = "SELECT count(*) FROM machines.certificate_authorities";
 const AUTHORITY: &str = "SELECT id, certificate, sealed_key FROM machines.certificate_authorities";
 /// The row with its version, which also changes when a write keeps the values.
 const ROW: &str = "SELECT one.xmin::text || one::text FROM machines.certificate_authorities AS one";
@@ -35,9 +35,9 @@ const CERTIFICATE_SIGNING_ONLY: u16 = 1 << 5;
 const CENTURY: i64 = 100 * 365 * 24 * 60 * 60;
 const NOT_FITTING: &str = "the master key does not fit this database";
 
-type Authority = (Uuid, Vec<u8>, Vec<u8>);
+pub type Authority = (Uuid, Vec<u8>, Vec<u8>);
 
-async fn authority(database: &Database) -> TestResult<Authority> {
+pub async fn authority(database: &Database) -> TestResult<Authority> {
     Ok(sqlx::query_as(AUTHORITY).fetch_one(&database.pool).await?)
 }
 
@@ -79,7 +79,7 @@ fn assert_is_an_authority(certificate: &[u8]) -> TestResult<Vec<u8>> {
 }
 
 /// The cause of the one error line of a start that stopped.
-fn cause_of(stopped: &Stopped) -> TestResult<String> {
+pub fn cause_of(stopped: &Stopped) -> TestResult<String> {
     let lines = stopped.log.lines().map(serde_json::from_str::<Value>);
     let lines: Vec<Value> = lines.collect::<Result<_, _>>()?;
     let errors: Vec<_> = lines

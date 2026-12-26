@@ -1,4 +1,4 @@
-//! Sign-in and the History with the real program and PostgreSQL.
+//! Sign-in, the History and joining with the real program and PostgreSQL.
 //! It runs in CI, and on a workstation with a PostgreSQL server in `INFRA_TEST_DATABASE_URL`.
 
 mod attempts;
@@ -6,6 +6,8 @@ mod closed;
 mod contract;
 mod history;
 mod joining;
+mod machines;
+mod pretend_agent;
 mod running_infra;
 mod tables;
 
@@ -13,9 +15,7 @@ use std::error::Error;
 use std::num::NonZeroU32;
 
 use aws_lc_rs::{digest, pbkdf2};
-use base64::Engine;
-use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
-use running_infra::{Answer, Browser, Database, Infra, command};
+use running_infra::{Answer, Browser, Database, Infra, command, forms_in_a_log};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -139,16 +139,6 @@ fn secrets(passwords: &[&str], browsers: &[&Browser]) -> Vec<String> {
         }
     }
     secrets
-}
-
-/// The forms in which a log can show a hash: hexadecimal digits, a list of numbers and base64.
-fn forms_in_a_log(hash: &[u8]) -> [String; 4] {
-    [
-        hash.iter().map(|byte| format!("{byte:02x}")).collect(),
-        format!("{hash:?}"),
-        STANDARD_NO_PAD.encode(hash),
-        URL_SAFE_NO_PAD.encode(hash),
-    ]
 }
 
 #[tokio::test]

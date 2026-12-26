@@ -63,12 +63,13 @@ const badEntry =
 		return route.fulfill({ json: { history_entries, next_cursor: null } });
 	};
 
-test('History is between Home and Settings, and says that nobody can change an entry', async ({
+test('History is between Machines and Settings, and says that nobody can change an entry', async ({
 	page
 }) => {
 	await page.goto('/');
 	const link = sidebar(page).getByRole('link', { name: 'History' });
-	await expect(sidebar(page).getByRole('link')).toHaveText(['Home', 'History', 'Settings']);
+	const names = ['Home', 'Machines', 'History', 'Settings'];
+	await expect(sidebar(page).getByRole('link')).toHaveText(names);
 	await link.click();
 	await expect(page).toHaveURL('/history');
 	await expect(page).toHaveTitle('History - Infra');

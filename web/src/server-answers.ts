@@ -10,6 +10,7 @@ const PROOFS = 'GET /api/v1/join-proofs';
 const CREATE_PROOF = 'POST /api/v1/join-proofs';
 const WITHDRAW_PROOF = 'DELETE /api/v1/join-proofs/{id}';
 const JOINING = [PROOFS, CREATE_PROOF, WITHDRAW_PROOF];
+const MACHINES = 'GET /api/v1/machines';
 
 /** The status of each operation that did what the request asked. */
 export const done = {
@@ -20,7 +21,8 @@ export const done = {
 	[HISTORY]: 200,
 	[PROOFS]: 200,
 	[CREATE_PROOF]: 201,
-	[WITHDRAW_PROOF]: 204
+	[WITHDRAW_PROOF]: 204,
+	[MACHINES]: 200
 } as const;
 
 /** Each refusal, and the operations `from` which the browser tests get it. */
@@ -28,14 +30,18 @@ export const refusals = {
 	databaseDown: {
 		status: 503,
 		code: 'not_ready',
-		from: [METHODS, SIGN_IN, SESSION, SIGN_OUT, HISTORY, ...JOINING]
+		from: [METHODS, SIGN_IN, SESSION, SIGN_OUT, HISTORY, ...JOINING, MACHINES]
 	},
-	signedOut: { status: 401, code: 'signed_out', from: [SESSION, SIGN_OUT, HISTORY, ...JOINING] },
+	signedOut: {
+		status: 401,
+		code: 'signed_out',
+		from: [SESSION, SIGN_OUT, HISTORY, ...JOINING, MACHINES]
+	},
 	signInRefused: { status: 401, code: 'sign_in_refused', from: [SIGN_IN] },
 	tooManyAttempts: { status: 429, code: 'too_many_attempts', from: [SIGN_IN] },
 	wrongOrigin: { status: 403, code: 'wrong_origin', from: [SIGN_IN] },
 	invalidRequest: { status: 400, code: 'invalid_request', from: [SIGN_IN, HISTORY, CREATE_PROOF] },
-	forbidden: { status: 403, code: 'forbidden', from: JOINING },
+	forbidden: { status: 403, code: 'forbidden', from: [...JOINING, MACHINES] },
 	signInTooOld: { status: 403, code: 'sign_in_too_old', from: [CREATE_PROOF, WITHDRAW_PROOF] },
 	endNotPermitted: { status: 400, code: 'end_not_permitted', from: [CREATE_PROOF] }
 } as const satisfies Record<string, Refusal>;

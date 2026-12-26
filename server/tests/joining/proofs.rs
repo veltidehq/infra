@@ -23,7 +23,7 @@ const CREATED_AT: &str = "SELECT to_char(created_at AT TIME ZONE 'UTC', \
 const COPY: &str = "INSERT INTO machines.join_proofs
     SELECT (jsonb_populate_record(one, jsonb_build_object('id', gen_random_uuid()))).*
     FROM machines.join_proofs AS one WHERE one.id = $1";
-/// What the join of Story 1.6 does for each Machine that uses the proof.
+/// What the join does for each Machine that uses the proof.
 const THREE_MACHINES: &str = "UPDATE machines.join_proofs SET machine_count = 3 WHERE id = $1";
 const OLD_SIGN_IN: &str =
     "UPDATE access.sessions SET signed_in_at = now() - interval '15 minutes 1 second'";
@@ -44,6 +44,9 @@ async fn container_a_proof_has_an_end_date_the_fingerprint_and_the_kind() -> Tes
     assert_eq!(answer.header("cache-control"), Some("no-store"));
     assert_eq!(answer.header("content-type"), Some("application/json"));
     let first = NewProof::read(&answer)?;
+    // The command has this address. Without `INFRA_AGENT_ADDRESS`, it is the host of `INFRA_URL` with the usual port.
+    let address = answer.json()?["agent_address"].clone();
+    assert_eq!(address, "127.0.0.1:8443", "agent_address");
     let created_at: String = sqlx::query_scalar(CREATED_AT)
         .bind(first.id)
         .fetch_one(pool)
@@ -59,7 +62,7 @@ async fn container_a_proof_has_an_end_date_the_fingerprint_and_the_kind() -> Tes
     });
     assert_eq!(first.join_proof, expected);
 
-    // The Agent of Story 1.6 compares the middle part with the certificate before it sends the proof.
+    // The Agent compares the middle part with the certificate before it sends the proof.
     let certificate: Vec<u8> = sqlx::query_scalar(CERTIFICATE).fetch_one(pool).await?;
     let fingerprint = digest::digest(&digest::SHA256, &certificate);
     let fingerprint = URL_SAFE_NO_PAD.encode(fingerprint);

@@ -112,7 +112,7 @@ impl std::fmt::Debug for Answer {
 }
 
 impl Answer {
-    fn read(response: &str) -> TestResult<Self> {
+    pub fn read(response: &str) -> TestResult<Self> {
         let (head, body) = response.split_once("\r\n\r\n").ok_or("no HTTP response")?;
         let mut lines = head.split("\r\n");
         let status = lines.next().and_then(|line| line.split(' ').nth(1));

@@ -3,7 +3,8 @@ import type { Locator, Page } from '@playwright/test';
 import { answers, expect, test } from './built-interface';
 
 const pages = [
-	{ path: '/', name: 'Home', summary: 'Infra has no Machines yet.' },
+	{ path: '/', name: 'Home', summary: 'Your Machines are on the page Machines.' },
+	{ path: '/machines', name: 'Machines', summary: 'Each Machine that joined Infra is here.' },
 	{
 		path: '/history',
 		name: 'History',
@@ -17,6 +18,7 @@ const pages = [
 ];
 const allPaths = [
 	'/',
+	'/machines',
 	'/history',
 	'/settings',
 	'/settings/joining',
@@ -53,6 +55,12 @@ test('each page has its sidebar name as the title and one summary sentence', asy
 	await expect(page).toHaveTitle('Personal - Settings - Infra');
 	await page.goto('/settings/joining');
 	await expect(page).toHaveTitle('Joining - Settings - Infra');
+});
+
+test('Home does not say that this version cannot add a Machine', async ({ page }) => {
+	await page.goto('/');
+	await expect(list(page)).toContainText('Your Machines are on the page Machines.');
+	await expect(page.locator('body')).not.toContainText('cannot add a Machine');
 });
 
 test('a wide window shows three columns with the Light theme and IBM Plex', async ({ page }) => {

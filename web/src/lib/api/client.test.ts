@@ -65,11 +65,12 @@ const proof = {
 	machine_count: 0
 };
 const token = 'infra-agent.a.b';
+const agent_address = 'infra.example:8443';
 
 test('the page takes a list of proofs, and a new proof', async () => {
 	page = { join_proofs: [proof, { ...proof, withdrawn_at: proof.created_at, is_valid: false }] };
 	expect(await getJoinProofs()).toEqual({ data: page });
-	page = { join_proof: proof, token };
+	page = { join_proof: proof, token, agent_address };
 	expect(await createJoinProof(proof.expires_at)).toEqual({ data: page });
 });
 
@@ -85,13 +86,15 @@ test.each([
 ])('the page refuses a proof with a wrong %s', async (_, change) => {
 	page = { join_proofs: [proof, { ...proof, ...change }] };
 	expect(await getJoinProofs()).toBeUndefined();
-	page = { join_proof: { ...proof, ...change }, token };
+	page = { join_proof: { ...proof, ...change }, token, agent_address };
 	expect(await createJoinProof(proof.expires_at)).toBeUndefined();
 });
 
-test('the page refuses a list that is no list, and an answer without the new proof itself', async () => {
+test('the page refuses a list that is no list, and a new proof without itself or its address', async () => {
 	page = { join_proofs: proof };
 	expect(await getJoinProofs()).toBeUndefined();
-	page = { join_proof: proof };
+	page = { join_proof: proof, agent_address };
+	expect(await createJoinProof(proof.expires_at)).toBeUndefined();
+	page = { join_proof: proof, token };
 	expect(await createJoinProof(proof.expires_at)).toBeUndefined();
 });

@@ -13,6 +13,12 @@ export const NOW = '2026-03-10T09:12:30.500Z';
 const DAY_MS = 86_400_000;
 const noStore = { 'cache-control': 'no-store' };
 const LONGEST_MS = 365 * DAY_MS;
+/** The address of the Agent port. Not the one of the page, so a test sees which one a command has. */
+export const AGENT_ADDRESS = 'infra.example:8443';
+
+/** The one command that joins a Machine with this proof. NOTE: it has the proof, so never print it. */
+export const joinCommand = (token: string) =>
+	`echo '${token}' | sudo infra-agent join ${AGENT_ADDRESS}`;
 
 /** Gives the browser the clock of the pretend server. Timers still run. */
 export const useServerClock = (page: Page) => page.clock.setFixedTime(new Date(NOW));
@@ -45,7 +51,8 @@ function newToken(): string {
 	return `infra-agent.${part()}.${part()}`;
 }
 
-const refuse =
+/** A refusal with this code. The page must show its own sentence, so the message is not for a person. */
+export const refuse =
 	({ status, code }: { status: number; code: string }): Answer =>
 	(route) => {
 		const error = { code, message: 'message-of-the-server', details: {} };
@@ -128,7 +135,8 @@ export class JoinProofs {
 		this.all.push(join_proof);
 		this.tokens.push(token);
 		const status = done['POST /api/v1/join-proofs'];
-		return route.fulfill({ status, json: { join_proof, token }, headers: noStore });
+		const json = { join_proof, token, agent_address: AGENT_ADDRESS };
+		return route.fulfill({ status, json, headers: noStore });
 	}
 
 	#withdraw(id: string, session: Session | undefined): Answer {
