@@ -1,22 +1,22 @@
 //! Starts the real program with a database of its own, and talks to it as a browser does.
 
+mod browser;
 pub mod guard;
+mod starts;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
-use std::fs::File;
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command, Output};
 use std::str::FromStr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde_json::{Value, json};
+pub use browser::{Answer, Browser};
 use sqlx::postgres::{PgConnectOptions, PgPool};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
-use tokio::time::{sleep, timeout};
+pub use starts::{Stopped, master_key, start_that_stops};
+use tokio::time::sleep;
 use url::Url;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
@@ -24,8 +24,6 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 const START_LIMIT: Duration = Duration::from_secs(60);
 const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 const CONTAINER_PASSWORD: &str = "infra-test";
-/// The largest name and value of one cookie that each browser keeps.
-const COOKIE_LIMIT: usize = 4096;
 pub const PASSWORD_LENGTH: usize = 26;
 
 /// The PostgreSQL server of `INFRA_TEST_DATABASE_URL`, or a container that goes away with the test.
@@ -163,6 +161,7 @@ impl Database {
 }
 
 /// Runs `infra-server <arguments>` with the database setting only, as an Administrator does on the host.
+/// NOTE: without the master key, which the command does not need.
 pub fn command(database_url: &str, arguments: &[&str]) -> std::io::Result<Output> {
     Command::new(env!("CARGO_BIN_EXE_infra-server"))
         .args(arguments)
@@ -177,38 +176,33 @@ pub fn command(database_url: &str, arguments: &[&str]) -> std::io::Result<Output
 pub struct Infra {
     program: Child,
     log: PathBuf,
+    /// The length of the log before the last start, because each start adds to the same file.
+    log_start: usize,
     /// The address at which the program listens, which is also `INFRA_URL`.
     pub url: String,
     pub database: Database,
+    /// The `INFRA_MASTER_KEY` of this Server. Each test has another one.
+    pub master_key: String,
 }
 
 impl Infra {
     /// `test` is a name of small letters and `_`, because the database gets it.
     pub async fn start(test: &str) -> TestResult<Self> {
-        let database = Database::create(test).await?;
-        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(&database.name);
-        std::fs::create_dir_all(&folder)?;
-        std::fs::write(folder.join("index.html"), "<h1>Infra</h1>")?;
-        let log = folder.join("log.jsonl");
-        let output = File::create(&log)?;
-        let address = format!("127.0.0.1:{}", free_port()?);
-        let url = format!("http://{address}");
+        Self::start_with(Database::create(test).await?).await
+    }
 
-        let mut program = Command::new(env!("CARGO_BIN_EXE_infra-server"));
-        program
-            .env_clear()
-            .env("DATABASE_URL", &database.url)
-            .env("INFRA_LISTEN", &address)
-            .env("INFRA_URL", &url)
-            .env("INFRA_WEB_DIR", &folder)
-            // Also the standard error, where a panic writes.
-            .stderr(output.try_clone()?)
-            .stdout(output);
+    /// Starts the program with a database that the test prepared, for example with a planted failure.
+    pub async fn start_with(database: Database) -> TestResult<Self> {
+        let address = format!("127.0.0.1:{}", free_port()?);
+        let master_key = master_key()?;
+        let (mut program, log) = starts::program(&database, &address, &master_key)?;
         let mut infra = Self {
+            log_start: std::fs::read_to_string(&log)?.len(),
             program: program.spawn()?,
             log,
-            url,
+            url: format!("http://{address}"),
             database,
+            master_key,
         };
         infra.wait_until_ready().await?;
         guard::install(&infra.database.pool).await?;
@@ -229,7 +223,9 @@ impl Infra {
                 return Err(format!("the program stopped at the start: {status}").into());
             }
             // NOTE: the own log too, because after a port collision the program of another test answers.
-            if is_ready && std::fs::read_to_string(&self.log)?.contains("Infra listens") {
+            let log = self.log()?;
+            let of_this_start = log.get(self.log_start..).unwrap_or_default();
+            if is_ready && of_this_start.contains("Infra listens") {
                 return Ok(());
             }
             if begin.elapsed() > START_LIMIT {
@@ -301,12 +297,14 @@ impl Infra {
         Ok(log)
     }
 
-    /// Stops the program and fails when its log has one of the secrets.
+    /// Stops the program and fails when its log has one of the secrets, or the master key in one of its forms.
     pub async fn stop_without_a_secret_in_the_log(self, secrets: &[String]) -> TestResult {
+        let mut own = vec![self.master_key.trim_end_matches('=').to_owned()];
+        own.extend(crate::forms_in_a_log(&starts::bytes_of(&self.master_key)?));
         let log = self.stop().await?;
         assert!(!secrets.is_empty(), "the test names no secret");
         // The messages give only the position, because CodeQL refuses a secret in the output of a test too.
-        for (position, secret) in secrets.iter().enumerate() {
+        for (position, secret) in secrets.iter().chain(&own).enumerate() {
             assert!(secret.len() >= 8, "secret {position} is too short");
             assert!(
                 !log.contains(secret.as_str()),
@@ -327,141 +325,5 @@ impl Drop for Infra {
             Ok(log) => println!("{log}"),
             Err(error) => println!("no log: {error}"),
         }
-    }
-}
-
-/// Keeps cookies and sends them back, as a browser does. It follows no redirect.
-pub struct Browser {
-    url: String,
-    pub cookies: BTreeMap<String, String>,
-    /// Each cookie value that the program sent, also the ones that it cleared later.
-    pub cookie_values: Vec<String>,
-}
-
-impl Browser {
-    pub async fn get(&mut self, path: &str) -> TestResult<Answer> {
-        self.send("GET", path, &[]).await
-    }
-
-    /// A request with the `Origin` headers of `origins`. A browser adds one to a request that is not a GET.
-    pub async fn send(&mut self, method: &str, path: &str, origins: &[&str]) -> TestResult<Answer> {
-        self.send_body(method, path, origins, None).await
-    }
-
-    /// A request from a page of Infra with a JSON body.
-    pub async fn send_json(&mut self, method: &str, path: &str, body: &str) -> TestResult<Answer> {
-        let (origin, content) = (self.url.clone(), ("application/json", body));
-        self.send_body(method, path, &[&origin], Some(content))
-            .await
-    }
-
-    /// What the sign-in form sends.
-    pub async fn sign_in(&mut self, password: &str) -> TestResult<Answer> {
-        let body = json!({ "password": password }).to_string();
-        self.send_json("POST", "/api/v1/sessions", &body).await
-    }
-
-    /// `content` is the `Content-Type`, which a request can leave out, and the body.
-    pub async fn send_body(
-        &mut self,
-        method: &str,
-        path: &str,
-        origins: &[&str],
-        content: Option<(&str, &str)>,
-    ) -> TestResult<Answer> {
-        let address = self.url.trim_start_matches("http://");
-        let mut request = format!("{method} {path} HTTP/1.1\r\nHost: {address}\r\n");
-        if let Some((content_type, body)) = content {
-            if !content_type.is_empty() {
-                request += &format!("Content-Type: {content_type}\r\n");
-            }
-            request += &format!("Content-Length: {}\r\n", body.len());
-        }
-        for origin in origins {
-            request += &format!("Origin: {origin}\r\n");
-        }
-        if !self.cookies.is_empty() {
-            let cookies: Vec<_> = self.cookies.iter().collect();
-            let cookies = cookies
-                .iter()
-                .map(|(name, value)| format!("{name}={value}"));
-            request += &format!("Cookie: {}\r\n", cookies.collect::<Vec<_>>().join("; "));
-        }
-        request += "Connection: close\r\n\r\n";
-        request += content.map_or("", |(_, body)| body);
-
-        let mut stream = TcpStream::connect(address).await?;
-        stream.write_all(request.as_bytes()).await?;
-        let mut response = String::new();
-        timeout(ANSWER_LIMIT, stream.read_to_string(&mut response)).await??;
-        let answer = Answer::read(&response)?;
-        for cookie in answer.headers("set-cookie") {
-            let (pair, attributes) = cookie.split_once(';').unwrap_or((cookie, ""));
-            let (name, value) = pair.split_once('=').ok_or("a cookie without a value")?;
-            if pair.len() > COOKIE_LIMIT {
-                return Err(format!("a browser drops {name}: {} bytes", pair.len()).into());
-            }
-            let has = |wanted| attributes.split(';').any(|one| one.trim() == wanted);
-            if name.starts_with("__Host-") && !(has("Secure") && has("Path=/")) {
-                return Err(format!("a browser refuses {name}: {attributes}").into());
-            }
-            if value.is_empty() || attributes.contains("Max-Age=0") {
-                self.cookies.remove(name);
-            } else {
-                self.cookies.insert(name.to_owned(), value.to_owned());
-                self.cookie_values.push(value.to_owned());
-            }
-        }
-        Ok(answer)
-    }
-}
-
-pub struct Answer {
-    pub status: u16,
-    headers: Vec<(String, String)>,
-    pub body: String,
-}
-
-/// Without the headers, because a failed test must not print the value of a cookie.
-impl std::fmt::Debug for Answer {
-    fn fmt(&self, text: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(text, "{} {}", self.status, self.body)
-    }
-}
-
-impl Answer {
-    fn read(response: &str) -> TestResult<Self> {
-        let (head, body) = response.split_once("\r\n\r\n").ok_or("no HTTP response")?;
-        let mut lines = head.split("\r\n");
-        let status = lines.next().and_then(|line| line.split(' ').nth(1));
-        let headers = lines
-            .filter_map(|line| line.split_once(':'))
-            .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_owned()))
-            .collect();
-        Ok(Self {
-            status: status.ok_or("no HTTP status")?.parse()?,
-            headers,
-            body: body.to_owned(),
-        })
-    }
-
-    /// Each value of the header `name`, which is in small letters.
-    pub fn headers(&self, name: &str) -> Vec<&str> {
-        let named = self.headers.iter().filter(|(header, _)| header == name);
-        named.map(|(_, value)| value.as_str()).collect()
-    }
-
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers(name).first().copied()
-    }
-
-    /// The whole `Set-Cookie` value of the cookie `name`.
-    pub fn cookie(&self, name: &str) -> Option<&str> {
-        let mut cookies = self.headers("set-cookie").into_iter();
-        cookies.find(|cookie| cookie.starts_with(&format!("{name}=")))
-    }
-
-    pub fn json(&self) -> TestResult<Value> {
-        Ok(serde_json::from_str(&self.body)?)
     }
 }

@@ -7,6 +7,10 @@ use std::process::{Command, Output};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use aws_lc_rs::digest;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 const ADDRESS: &str = "127.0.0.1:8080";
@@ -39,6 +43,13 @@ fn run_compose(files: &[&str], arguments: &[&str]) -> std::io::Result<Output> {
     compose_command(files, arguments).output()
 }
 
+/// 32 bytes in base64, the same in each call of this run.
+/// Made at run time, because CodeQL refuses a secret in the code of a test too.
+fn master_key() -> String {
+    let run = format!("infra-test {}", std::process::id());
+    STANDARD.encode(digest::digest(&digest::SHA256, run.as_bytes()))
+}
+
 fn compose_command(files: &[&str], arguments: &[&str]) -> Command {
     let mut command = Command::new("docker");
     command
@@ -47,6 +58,7 @@ fn compose_command(files: &[&str], arguments: &[&str]) -> Command {
         .args(files.iter().flat_map(|file| ["--file", file]))
         .args(arguments)
         .env("INFRA_DATABASE_PASSWORD", PASSWORD)
+        .env("INFRA_MASTER_KEY", master_key())
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
     command
 }
@@ -245,6 +257,7 @@ fn assert_log_is_json() -> TestResult {
             .map_err(|error| format!("{error}: {line}"))?;
     }
     assert!(!log.contains(PASSWORD), "{log}");
+    assert!(!log.contains(&master_key()), "the log has the master key");
     Ok(())
 }
 
@@ -255,12 +268,17 @@ fn assert_settings_name_no_licence() -> TestResult {
     let settings = config["services"]["server"]["environment"]
         .as_object()
         .ok_or("the Server has no settings")?;
-    assert!(
-        settings
-            .keys()
-            .eq(["DATABASE_URL", "INFRA_URL", "PGPASSWORD"]),
-        "{settings:?}"
-    );
+    let names: Vec<_> = settings.keys().collect();
+    let expected = [
+        "DATABASE_URL",
+        "INFRA_MASTER_KEY",
+        "INFRA_URL",
+        "PGPASSWORD",
+    ];
+    assert_eq!(names, expected);
+    // NOTE: no message shows the value, because CodeQL refuses a secret in the output of a test too.
+    let passes_the_key_on = settings["INFRA_MASTER_KEY"] == master_key();
+    assert!(passes_the_key_on, "the Server gets another master key");
     assert_eq!(settings["DATABASE_URL"], "postgres://infra@db:5432/infra");
     // The address that the Compose file publishes, so that the sign-in works directly after the start.
     assert_eq!(settings["INFRA_URL"], "http://127.0.0.1:8080");
@@ -430,6 +448,18 @@ fn container_compose_passes_the_address_of_infra_on() -> TestResult {
     let config: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     let settings = &config["services"]["server"]["environment"];
     assert_eq!(settings["INFRA_URL"], address);
+    Ok(())
+}
+
+/// A default key would be the same in each installation, and Infra with no key would stop only after the build.
+#[test]
+fn container_compose_stops_without_a_master_key() -> TestResult {
+    let mut config = compose_command(&[COMPOSE_FILE], &["config"]);
+    // Empty, because a file `deploy/.env` can have a key, and the environment comes first.
+    let output = config.env("INFRA_MASTER_KEY", "").output()?;
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "a configuration without a key");
+    assert!(errors.contains("INFRA_MASTER_KEY"), "{errors}");
     Ok(())
 }
 

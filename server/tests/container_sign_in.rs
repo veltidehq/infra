@@ -5,6 +5,7 @@ mod attempts;
 mod closed;
 mod contract;
 mod history;
+mod joining;
 mod running_infra;
 mod tables;
 

@@ -1,6 +1,7 @@
 // Opens the built interface with a pretend server, for the browser tests.
 import { type Locator, type Page, type Route, expect, test as base } from '@playwright/test';
 import type { components } from '#lib/api/generated/schema.js';
+import { JoinProofs } from './join-proofs';
 import { done, refusals } from './server-answers';
 
 export { expect };
@@ -153,6 +154,8 @@ export class Server {
 	history: HistoryEntry[] = historyEntries(30);
 	/** The cursor of each question for entries. `null` asks for the newest ones. */
 	historyAsked: (string | null)[] = [];
+	/** The proofs to join. No proof at the start, so a page has the same stops for the Tab key in each test. */
+	joining = new JoinProofs();
 
 	async handle(route: Route): Promise<void> {
 		const { origin, pathname } = new URL(route.request().url());
@@ -203,6 +206,7 @@ export class Server {
 			case 'GET /api/v1/history-entries':
 				return this.#history(route, session);
 			default:
+				if (operation.includes('/api/v1/join-proofs')) return this.joining.handle(route, session);
 				return answers.notFound(route);
 		}
 	}

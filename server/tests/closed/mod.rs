@@ -7,6 +7,7 @@ use super::{
     signed_in_browser,
 };
 use crate::contract;
+use crate::joining::address_of;
 use crate::running_infra::Infra;
 
 #[tokio::test]
@@ -93,9 +94,10 @@ async fn container_each_operation_is_closed_as_the_contract_says() -> TestResult
     let operations = contract::read(&contract::file()?)?;
     let methods = ["GET", "PUT", "POST", "PATCH", "DELETE"];
     for operation in &operations {
+        // `path` is the template of the contract. The request goes to an address with a value for each parameter.
         let (method, path) = (operation.method.as_str(), operation.path.as_str());
-        assert!(!path.contains('{'), "this test has no value for {path}");
-        let without_session = browser.send(method, path, &[&own]).await?;
+        let address = address_of(path);
+        let without_session = browser.send(method, &address, &[&own]).await?;
         let (status, code) = refusal(&without_session);
         if operation.access.permission == "public" {
             let is_open = ![401, 403, 404, 405].contains(&status);
@@ -109,7 +111,7 @@ async fn container_each_operation_is_closed_as_the_contract_says() -> TestResult
             assert!(operation.declares(401, "signed_out"), "{method} {path}");
         }
         if method != "GET" {
-            let other_site = browser.send(method, path, &["https://evil.example"]);
+            let other_site = browser.send(method, &address, &["https://evil.example"]);
             assert_eq!(refusal(&other_site.await?), refused(403, "wrong_origin"));
             assert!(operation.declares(403, "wrong_origin"), "{method} {path}");
         }
@@ -120,7 +122,7 @@ async fn container_each_operation_is_closed_as_the_contract_says() -> TestResult
                 .any(|one| one.path == path && one.method == *other)
         };
         for other in methods.iter().filter(|other| !is_declared(other)) {
-            let answer = browser.send(other, path, &[&own]).await?;
+            let answer = browser.send(other, &address, &[&own]).await?;
             let expected = refused(405, "method_not_allowed");
             assert_eq!(refusal(&answer), expected, "{other} {path}");
         }

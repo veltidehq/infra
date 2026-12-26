@@ -11,6 +11,7 @@ use tokio::time::sleep;
 use super::saved_together::{ENTRY_FAILS, REFUSAL};
 use super::{PASSWORD_SET, entries};
 use crate::contract;
+use crate::joining::address_of;
 use crate::running_infra::{Infra, guard};
 use crate::{
     CURRENT, FAILURES, SESSIONS, TestResult, refusal, refused, secrets, signed_in_browser,
@@ -59,8 +60,7 @@ async fn container_each_refused_change_has_an_entry() -> TestResult {
     expected.push(entry("sign_out", "signed_out"));
 
     // Each change of the contract, also of a later story: a refusal has the action that the operation declares.
-    // ponytail: one Server keeps 10 refusals of a code, and no path has a parameter. With more changes, start a
-    // Server for each 10. Give the first path with a parameter its value here.
+    // ponytail: one Server keeps 10 refusals of a code. With more changes, start a Server for each 10.
     let operations = contract::read(&contract::file()?)?;
     let actions = operations.iter().filter_map(|one| one.history.as_deref());
     assert!(
@@ -71,9 +71,8 @@ async fn container_each_refused_change_has_an_entry() -> TestResult {
         let Some(action) = &operation.history else {
             continue;
         };
-        let (method, path) = (operation.method.as_str(), operation.path.as_str());
-        assert!(!path.contains('{'), "this test has no value for {path}");
-        let other_site = browser.send(method, path, &[EVIL]).await?;
+        let (method, path) = (operation.method.as_str(), address_of(&operation.path));
+        let other_site = browser.send(method, &path, &[EVIL]).await?;
         assert_eq!(refusal(&other_site), refused(403, "wrong_origin"));
         expected.push(entry(action, "wrong_origin"));
     }

@@ -18,6 +18,9 @@ const ACTIONS: &str =
 
 const RECORDED: &str = "      x-history: sign_in\n";
 
+const PROOFS: &str = "/api/v1/join-proofs";
+const PROOF: &str = "/api/v1/join-proofs/{id}";
+
 /// A contract with one operation, whose `x-access` is the text of `access`.
 fn planted(access: &str) -> String {
     planted_change(access, RECORDED)
@@ -46,14 +49,18 @@ fn each_operation_declares_its_access() {
         .iter()
         .map(|operation| (&*operation.method, &*operation.path, &operation.access))
         .collect();
-    for (method, path, permission) in [
-        ("GET", "/api/v1/sign-in-methods", "public"),
-        ("POST", "/api/v1/sessions", "public"),
-        ("GET", "/api/v1/sessions/current", "signed_in"),
-        ("DELETE", "/api/v1/sessions/current", "signed_in"),
-        ("GET", "/api/v1/history-entries", "view"),
+    // A change of a proof needs the password entry of the last 15 minutes. The list needs the permission only.
+    for (method, path, permission, recent_sign_in) in [
+        ("GET", "/api/v1/sign-in-methods", "public", false),
+        ("POST", "/api/v1/sessions", "public", false),
+        ("GET", "/api/v1/sessions/current", "signed_in", false),
+        ("DELETE", "/api/v1/sessions/current", "signed_in", false),
+        ("GET", "/api/v1/history-entries", "view", false),
+        ("GET", PROOFS, "manage_machines", false),
+        ("POST", PROOFS, "manage_machines", true),
+        ("DELETE", PROOF, "manage_machines", true),
     ] {
-        let expected = (method, path, &access(permission, false));
+        let expected = (method, path, &access(permission, recent_sign_in));
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
 }
@@ -72,12 +79,27 @@ fn each_change_declares_its_action() {
         ("GET", "/api/v1/sessions/current", None),
         ("DELETE", "/api/v1/sessions/current", Some("sign_out")),
         ("GET", "/api/v1/history-entries", None),
+        ("GET", PROOFS, None),
+        ("POST", PROOFS, Some("join_proof_created")),
+        ("DELETE", PROOF, Some("join_proof_withdrawn")),
     ] {
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
-    // The command on the host sets the password, so no operation has the third action.
+    // The command on the host sets the password, and the first start makes the identity, so no operation has these two.
     let actions = openapi::history_actions(&contract).unwrap();
-    assert_eq!(actions, ["sign_in", "sign_out", "password_set"]);
+    let expected = [
+        "sign_in",
+        "sign_out",
+        "password_set",
+        "join_proof_created",
+        "join_proof_withdrawn",
+        "server_identity_created",
+    ];
+    assert_eq!(actions, expected);
+    // `infra` is the Server itself, which makes its identity with nobody there.
+    let persons = openapi::history_persons(&contract).unwrap();
+    let expected = ["local_account", "host_command", "not_signed_in", "infra"];
+    assert_eq!(persons, expected);
 }
 
 #[test]
@@ -149,6 +171,8 @@ fn the_server_enforces_what_the_contract_declares() {
         let access = &operation.access;
         let is_sign_in = (&*operation.method, &*operation.path) == ("POST", "/api/v1/sessions");
         let is_list = operation.path == "/api/v1/history-entries";
+        let is_create = (&*operation.method, &*operation.path) == ("POST", PROOFS);
+        let is_withdraw = operation.path == PROOF;
         let needs_permission = openapi::PERMISSIONS.contains(&&*access.permission);
         for (is_possible, status, code) in [
             (true, 503, "not_ready"),
@@ -157,6 +181,9 @@ fn the_server_enforces_what_the_contract_declares() {
             (access.recent_sign_in, 403, "sign_in_too_old"),
             (operation.method != "GET", 403, "wrong_origin"),
             (is_sign_in || is_list, 400, "invalid_request"),
+            (is_create || is_withdraw, 400, "invalid_request"),
+            (is_create, 400, "end_not_permitted"),
+            (is_withdraw, 404, "not_found"),
             (is_sign_in, 401, "sign_in_refused"),
             (is_sign_in, 429, "too_many_attempts"),
         ] {

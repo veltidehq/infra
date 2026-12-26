@@ -9,7 +9,7 @@ use crate::{CURRENT, SESSION_ROWS, TestResult, refusal, refused, secrets, signed
 pub const REFUSAL: &str = "CREATE FUNCTION history.planted_refusal() RETURNS trigger
     LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'planted by a test'; END $$";
 /// PostgreSQL writes no row and reports no error.
-const LOSS: &str = "CREATE FUNCTION history.planted_loss() RETURNS trigger
+pub const LOSS: &str = "CREATE FUNCTION history.planted_loss() RETURNS trigger
     LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$";
 /// A sign-in that failed after its count leaves the count, which is not the subject of this test.
 const NO_ATTEMPTS: &str =
@@ -29,14 +29,14 @@ pub const ENTRY_FAILS: Planted = Planted {
         FOR EACH ROW EXECUTE FUNCTION history.planted_refusal()",
     remove: "DROP TRIGGER planted ON history.entries",
 };
-const ENTRY_IS_LOST: Planted = Planted {
+pub const ENTRY_IS_LOST: Planted = Planted {
     name: "the entry is not written, and PostgreSQL gives no error",
     plant: "CREATE TRIGGER planted BEFORE INSERT ON history.entries
         FOR EACH ROW EXECUTE FUNCTION history.planted_loss()",
     remove: "DROP TRIGGER planted ON history.entries",
 };
 /// Fails at the commit, which is after the entry and after the change.
-const COMMIT_FAILS: Planted = Planted {
+pub const COMMIT_FAILS: Planted = Planted {
     name: "the commit fails after the entry",
     plant: "CREATE CONSTRAINT TRIGGER planted AFTER INSERT ON history.entries
         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION history.planted_refusal()",

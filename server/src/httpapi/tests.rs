@@ -3,6 +3,7 @@
 mod access_check;
 mod answers;
 mod contract;
+mod joining;
 mod log;
 mod refusals;
 

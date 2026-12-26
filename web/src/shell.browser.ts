@@ -11,7 +11,14 @@ const pages = [
 	},
 	{ path: '/settings', name: 'Settings', summary: 'Your own settings are here.' }
 ];
-const allPaths = ['/', '/history', '/settings', '/settings/personal', '/nothing-here'];
+const allPaths = [
+	'/',
+	'/history',
+	'/settings',
+	'/settings/joining',
+	'/settings/personal',
+	'/nothing-here'
+];
 
 const width = async (locator: Locator) => (await locator.boundingBox())?.width;
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Main' });
@@ -40,6 +47,8 @@ test('each page has its sidebar name as the title and one summary sentence', asy
 	}
 	await page.goto('/settings/personal');
 	await expect(page).toHaveTitle('Personal - Settings - Infra');
+	await page.goto('/settings/joining');
+	await expect(page).toHaveTitle('Joining - Settings - Infra');
 });
 
 test('a wide window shows three columns with the Light theme and IBM Plex', async ({ page }) => {

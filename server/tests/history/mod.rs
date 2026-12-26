@@ -3,16 +3,17 @@
 mod list;
 mod protected;
 mod refused;
-mod saved_together;
+pub mod saved_together;
 
 use sqlx::{Connection, PgConnection};
 
 use super::{CURRENT, SESSION_ROWS, TestResult, secrets, signed_in_browser};
 use crate::contract;
+use crate::joining;
 use crate::running_infra::{Infra, guard};
 
-const PASSWORD_SET: &str = "password_set host_command done";
-const SIGN_IN: &str = "sign_in local_account done";
+pub const PASSWORD_SET: &str = "password_set host_command done";
+pub const SIGN_IN: &str = "sign_in local_account done";
 const SIGN_OUT: &str = "sign_out local_account done";
 
 /// Each entry, the oldest first, as `sign_in local_account done` or `sign_out not_signed_in refused wrong_origin`.
@@ -53,7 +54,7 @@ const AFTER_PASSWORD: &str = "
     FROM history.entries AS entry, access.local_accounts AS one
     WHERE entry.action = 'password_set'";
 
-async fn entries(infra: &Infra) -> TestResult<Vec<String>> {
+pub async fn entries(infra: &Infra) -> TestResult<Vec<String>> {
     let entries = sqlx::query_scalar(ENTRIES).fetch_all(&infra.database.pool);
     Ok(entries.await?)
 }
@@ -222,7 +223,7 @@ async fn container_each_action_of_the_contract_has_an_entry() -> TestResult {
     let infra = Infra::start("each_action").await?;
     let own = infra.url.clone();
     let mut passwords = vec![infra.set_password()?];
-    let mut browsers = Vec::new();
+    let (mut browsers, mut proofs) = (Vec::new(), Vec::new());
     let count = async |action: &str| -> TestResult<usize> {
         let is_done =
             |one: &&String| one.starts_with(&format!("{action} ")) && one.ends_with(" done");
@@ -232,6 +233,23 @@ async fn container_each_action_of_the_contract_has_an_entry() -> TestResult {
         let before = count(action).await?;
         match action.as_str() {
             "password_set" => passwords.push(infra.set_password()?),
+            // Only the first start makes the identity, so no running Infra can do this action again.
+            "server_identity_created" => {
+                assert_eq!(before, 1, "the first start has one entry");
+                continue;
+            }
+            "join_proof_created" | "join_proof_withdrawn" => {
+                let password = passwords.last().ok_or("no password")?;
+                let mut browser = signed_in_browser(&infra, password).await?;
+                let proof = joining::new_proof(&mut browser, &infra.database, "7 days").await?;
+                if action == "join_proof_withdrawn" {
+                    let path = format!("{}/{}", joining::PROOFS, proof.id);
+                    let ended = browser.send("DELETE", &path, &[&own]).await?;
+                    assert_eq!(ended.status, 204, "{ended:?}");
+                }
+                proofs.extend(proof.secrets());
+                browsers.push(browser);
+            }
             "sign_in" | "sign_out" => {
                 let password = passwords.last().ok_or("no password")?;
                 let mut browser = signed_in_browser(&infra, password).await?;
@@ -246,6 +264,7 @@ async fn container_each_action_of_the_contract_has_an_entry() -> TestResult {
         assert_eq!(count(action).await?, before + 1, "{action}");
     }
     let passwords: Vec<_> = passwords.iter().map(String::as_str).collect();
-    let secrets = secrets(&passwords, &Vec::from_iter(&browsers));
+    let mut secrets = secrets(&passwords, &Vec::from_iter(&browsers));
+    secrets.extend(proofs);
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }
