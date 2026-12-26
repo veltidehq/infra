@@ -69,7 +69,7 @@ test('a new proof takes the place of the form, with Copy, and Done goes to the l
 	expect(await isShown(page, token), 'the code block has exactly the proof').toBe(true);
 	await expect(codeBlock(page)).toHaveCSS('font-family', /IBM Plex Mono/);
 	// The reader starts at the title of the proof, which is above it.
-	await expect(page.locator(':focus')).toHaveRole('heading');
+	await expect(page.getByRole('heading', { name: 'The new proof to join' })).toBeFocused();
 	const [above, below] = [
 		await page.locator(':focus').boundingBox(),
 		await codeBlock(page).boundingBox()
@@ -127,6 +127,27 @@ test('when Copy fails, the page says to select the proof', async ({ page, server
 	expect(selected === token, 'exactly the proof is selected').toBe(true);
 	await expect(codeBlock(page)).not.toHaveCSS('user-select', 'none');
 	await expectSeen(done(page));
+});
+
+test('a Copy that fails after Done does nothing', async ({ page }) => {
+	await page.addInitScript(() => {
+		const refuse = () =>
+			new Promise((_, reject) => {
+				addEventListener('refuse-copy', () => reject(new DOMException('', 'NotAllowedError')));
+			});
+		Object.defineProperty(Clipboard.prototype, 'writeText', { value: refuse });
+	});
+	await page.goto('/settings/joining');
+	await createOne(page);
+	await copy(page).click();
+	await done(page).click();
+	await expect(codeBlock(page)).toHaveCount(0);
+	// The test fails when the page reports an error.
+	await page.evaluate(() => {
+		dispatchEvent(new Event('refuse-copy'));
+		return new Promise(requestAnimationFrame);
+	});
+	await expectSeen(createProof(page));
 });
 
 test('Infra shows a proof one time: not after Done, a reload, another page or a new sign-in', async ({

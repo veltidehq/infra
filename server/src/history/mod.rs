@@ -31,7 +31,7 @@ pub enum Action {
     PasswordSet,
     JoinProofCreated,
     JoinProofWithdrawn,
-    /// The certificate authority of the first start.
+    /// The certificate authority, which only a start without one makes.
     ServerIdentityCreated,
 }
 

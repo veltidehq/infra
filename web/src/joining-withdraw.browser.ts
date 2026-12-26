@@ -262,3 +262,37 @@ for (const { name, answer } of [
 		expect(server.joining.withdrawn).toEqual([first?.id, first?.id]);
 	});
 }
+
+test('a withdrawal that Infra did is said also when the new list does not come', async ({
+	page,
+	server
+}) => {
+	await withdraw(rows(page).first()).click();
+	server.joining.listAnswer = answers.databaseDown;
+	await confirm(rows(page).first()).click();
+	await expect(page.getByRole('alert')).toHaveText('Infra cannot show the proofs to join.');
+	await expect(polite(page).filter({ hasText: 'The proof is withdrawn.' })).toHaveCount(1);
+	await expect(title(page)).toBeFocused();
+	await expectSeen(createProof(page));
+});
+
+test('Cancel and Escape after a withdrawal that failed put the focus back on Withdraw', async ({
+	page,
+	server
+}) => {
+	const row = rows(page).first();
+	server.joining.withdrawAnswer = answers.databaseDown;
+	const close = [() => cancel(row).click(), () => page.keyboard.press('Escape')];
+	for (const [number, closeIt] of close.entries()) {
+		await withdraw(row).click();
+		await confirm(row).click();
+		await expectSeen(page.getByRole('alert'));
+		await closeIt();
+		// The list is new, and it still has the proof as valid.
+		await expect.poll(() => server.joining.listAsked).toBe(number + 2);
+		await expect(detail(page).locator('[aria-busy=true]')).toHaveCount(0);
+		await page.evaluate(() => new Promise(requestAnimationFrame));
+		await expect(withdraw(row)).toBeFocused();
+		await expect(sentence(row)).toHaveCount(0);
+	}
+});

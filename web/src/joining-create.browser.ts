@@ -104,6 +104,19 @@ test('a half typed end date gets the sentence of the page, not the one of the br
 	expect(server.joining.created).toEqual([]);
 });
 
+test('a screen reader says the sentence also when the focus stays in the field', async ({
+	page
+}) => {
+	await openForm(page);
+	// The region is there before its text, or a screen reader does not follow it.
+	const region = detail(page).locator('form [aria-live=polite]');
+	await expect(region).toHaveText('');
+	await endField(page).fill('');
+	await endField(page).press('Enter');
+	await expect(region).toHaveText('Enter a date and a time.');
+	await expect(endField(page)).toBeFocused();
+});
+
 test.describe('in a time zone that is not UTC', () => {
 	test.use({ timezoneId: 'Pacific/Auckland' });
 

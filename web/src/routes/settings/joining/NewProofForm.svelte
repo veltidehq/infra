@@ -6,6 +6,7 @@
 	import { text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
 	import { readEnd } from './end-date';
+	import { ignoreHeldEnter } from './held-enter';
 
 	interface Props {
 		/** What the field has. The panel keeps it during a new sign-in. */
@@ -62,11 +63,6 @@
 		}
 	}
 
-	/** A person can still hold the Enter that opened this form. The keyboard repeats it where the focus is, which would send the form. */
-	function ignoreHeldEnter(event: KeyboardEvent) {
-		if (event.repeat && event.key === 'Enter') event.preventDefault();
-	}
-
 	function cancel() {
 		// The answer has the only copy of the proof, so the form waits for it.
 		if (!isSending) oncancel();
@@ -89,9 +85,12 @@
 		aria-describedby={problem ? `${id}-problem` : undefined}
 		class="mt-2 block min-h-field w-full min-w-0 rounded-sm border border-input bg-canvas px-3 hover:border-text-3 aria-invalid:border-clay"
 	/>
-	{#if problem}
-		<p id="{id}-problem" class="mt-2 text-second-line text-clay">{problem}</p>
-	{/if}
+	<!-- After Enter in the field the focus does not move, so only a live region makes a screen reader say the sentence. -->
+	<div aria-live="polite">
+		{#if problem}
+			<p id="{id}-problem" class="mt-2 text-second-line text-clay">{problem}</p>
+		{/if}
+	</div>
 	{#if failure}
 		<p role="alert" class="mt-5 rounded-sm bg-clay-wash px-5 py-4">{failure}</p>
 	{/if}

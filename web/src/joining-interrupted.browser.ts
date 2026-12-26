@@ -176,6 +176,25 @@ test('the form ignores an Enter that began before it appeared', async ({ page, s
 	await expectSeen(codeBlock(page));
 });
 
+test('an Enter that a person holds on Cancel does not open the same thing again', async ({
+	page,
+	server
+}) => {
+	for (const opener of [createProof(page), withdraw(page)]) {
+		await opener.click();
+		await button(page, 'Cancel').focus();
+		await page.keyboard.down('Enter');
+		await expect(opener).toBeFocused();
+		const asked = server.sessionAsked;
+		await page.keyboard.down('Enter');
+		await page.keyboard.up('Enter');
+		// A press that counts asks for the session, and that question would be at the Server before this one.
+		await page.evaluate(() => fetch('/api/v1/sessions/current').then(() => undefined));
+		expect(server.sessionAsked).toBe(asked + 1);
+		await expect(opener).toBeFocused();
+	}
+});
+
 test('a list that does not come after a good one leaves no old proof on the page', async ({
 	page,
 	server
@@ -246,12 +265,12 @@ test('an old list that comes late does not replace the new one', async ({ page, 
 	await expect(withdraw(page)).toHaveCount(2);
 });
 
-for (const isOpen of [true, false]) {
-	const when = isOpen ? 'closes' : 'does not open';
-	test(`a confirmation ${when} when a new list does not have its proof as valid`, async ({
-		page,
-		server
-	}) => {
+for (const { name, isOpen, isRecent } of [
+	{ name: 'a confirmation closes', isOpen: true, isRecent: true },
+	{ name: 'the password form of a row closes', isOpen: true, isRecent: false },
+	{ name: 'a confirmation does not open', isOpen: false, isRecent: true }
+]) {
+	test(`${name} when a new list does not have its proof as valid`, async ({ page, server }) => {
 		loseTheAnswer(server);
 		await withdraw(page).click();
 		await button(page, 'Confirm').click();
@@ -261,8 +280,9 @@ for (const isOpen of [true, false]) {
 		server.joining.listAnswer = list.answer;
 		await button(page, 'Cancel').click();
 		if (!isOpen) server.sessionAnswer = session.answer;
+		server.session = { ...administrator, is_recent: isRecent };
 		await withdraw(page).click();
-		if (isOpen) await expect(confirmation(page)).toBeFocused();
+		if (isOpen) await expect(isRecent ? confirmation(page) : passwordField(page)).toBeVisible();
 		list.release();
 		await expect(withdraw(page)).toHaveCount(0);
 		const answered = isOpen ? undefined : page.waitForResponse(/sessions\/current$/);
@@ -271,7 +291,7 @@ for (const isOpen of [true, false]) {
 		await page.evaluate(() => new Promise(requestAnimationFrame));
 		// The withdrawal that the person cancelled and the end of the second one both move the focus there.
 		await expect(page.getByRole('heading', { level: 2, name: 'Joining' })).toBeFocused();
-		await expect(confirmation(page)).toHaveCount(0);
+		await expect(confirmation(page).or(passwordField(page))).toHaveCount(0);
 		await expectSeen(createProof(page));
 	});
 }

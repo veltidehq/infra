@@ -48,7 +48,7 @@ A browser sends a cookie to each port of an address. So other programs that you 
 
 ### The master key
 
-Infra encrypts each secret that it must keep before it goes to the database. Now this is the private key of its certificate authority, which the Server makes at the first start. The master key is 32 random bytes in base64, and Infra never makes one itself. Give it to the Server in one of two ways, not in both:
+Infra encrypts each secret that it must keep before it goes to the database. Now this is the private key of its certificate authority, which the Server makes at its first start with a master key. The master key is 32 random bytes in base64, and Infra never makes one itself. Give it to the Server in one of two ways, not in both:
 
 - `INFRA_MASTER_KEY` has the key itself. The Compose file uses this one.
 - `INFRA_MASTER_KEY_FILE` has the path of a file with the key, for example a secret of Kubernetes.
@@ -79,7 +79,7 @@ A new Machine needs a proof to join. An Administrator creates one in Settings, J
 
 ### The History
 
-The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, each new and each withdrawn proof to join, and the first start of the Server, which makes its certificate authority. So has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
+The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, each new and each withdrawn proof to join, and the start of the Server that makes its certificate authority. So has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
 
 What the History does not show:
 
@@ -90,6 +90,7 @@ What the History does not show:
 - **A question of the browser before a request:** when a page of another address wants to send a sign-out or a sign-in in JSON, the browser asks first. Infra refuses, and the request itself never comes.
 - **A request that Infra cannot read:** for example one of more than 16 KiB. Infra checks no password then, and it counts no attempt.
 - **A change that Infra can read and does not do:** a new proof to join with an end date that is not permitted, or the withdrawal of a proof that does not exist.
+- **Which proof to join an entry is for:** an entry says only that a person created or withdrew one, and when.
 - **A request to an address that Infra does not have, or with a method that the address does not permit:** it can change nothing, so its refusal has no entry.
 - **A refusal that the database cannot save:** the log then has a warning with the action and the code.
 - **A change directly in the database:** only Infra writes entries. The owner of the database can also remove the protection of the entries, so limit who can use this account.

@@ -68,6 +68,14 @@ const HUNDRED_MORE: &str = "INSERT INTO machines.join_proofs (id, secret_hash, e
     SELECT gen_random_uuid(), sha256(gen_random_uuid()::text::bytea), now() + interval '1 day'
     FROM generate_series(1, 100)";
 
+/// Each write of a proof answers after 8 s, and the page waits 5 s for an answer.
+const LATE_PROOF: &str = "
+    CREATE FUNCTION machines.answer_late() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN PERFORM pg_sleep(8); RETURN new; END $$;
+    CREATE TRIGGER answer_late BEFORE INSERT OR UPDATE ON machines.join_proofs
+        FOR EACH ROW EXECUTE FUNCTION machines.answer_late();";
+const NOT_LATE: &str = "DROP FUNCTION machines.answer_late() CASCADE"; // with its trigger
+
 async fn row(infra: &Infra, id: Uuid) -> TestResult<String> {
     let row = sqlx::query_scalar(ROW).bind(id);
     Ok(row.fetch_one(&infra.database.pool).await?)
@@ -251,5 +259,37 @@ async fn container_a_proof_and_its_entry_are_saved_together() -> TestResult {
     let mut secrets = secrets(&[&password], &[&browser]);
     secrets.extend(proof.secrets());
     secrets.extend(second.secrets());
+    infra.stop_without_a_secret_in_the_log(&secrets).await
+}
+
+/// A change that the page gave up must not happen later: nobody would see the proof, or know that it ended.
+#[tokio::test]
+async fn container_a_change_that_the_database_answers_late_is_not_saved() -> TestResult {
+    let infra = Infra::start("late_proof").await?;
+    let pool = &infra.database.pool;
+    let password = infra.set_password()?;
+    let mut browser = signed_in_browser(&infra, &password).await?;
+    let proof = new_proof(&mut browser, &infra.database, "7 days").await?;
+    let before = entries(&infra).await?;
+    let valid = row(&infra, proof.id).await?;
+    let end = end_in(&infra.database, "7 days").await?;
+    sqlx::raw_sql(LATE_PROOF).execute(pool).await?;
+
+    let begin = Instant::now();
+    let answer = create(&mut browser, &end).await?;
+    assert_eq!(create_refusal(&answer), refused(503, "not_ready"));
+    assert!(begin.elapsed() < Duration::from_secs(5), "Create");
+    let begin = Instant::now();
+    let answer = withdraw(&mut browser, &infra, proof.id).await?;
+    assert_eq!(refusal(&answer), refused(503, "not_ready"));
+    assert!(begin.elapsed() < Duration::from_secs(5), "Withdraw");
+
+    // This waits until both late writes are over.
+    sqlx::raw_sql(NOT_LATE).execute(pool).await?;
+    assert_eq!(infra.database.number(PROOF_ROWS).await?, 1);
+    assert_eq!(row(&infra, proof.id).await?, valid);
+    assert_eq!(entries(&infra).await?, before);
+    let mut secrets = secrets(&[&password], &[&browser]);
+    secrets.extend(proof.secrets());
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }

@@ -1,4 +1,4 @@
-//! The access check with planted operations and sessions, because no real operation needs a permission yet.
+//! The access check with planted operations and sessions, also for a permission that no real operation needs yet.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

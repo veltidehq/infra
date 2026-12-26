@@ -3,6 +3,7 @@
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
@@ -393,7 +394,26 @@ fn a_start_without_a_usable_master_key_names_the_setting() -> TestResult {
         let path = path.to_str().ok_or("the path is no text")?;
         assert_key_stops(name, &[(KEY_FILE, path)], "cannot read", &[path])?;
     }
+    assert_text_that_is_not_utf_8_is_not_missing()?;
     assert_a_good_master_key_passes()
+}
+
+/// The 32 bytes without base64 are a likely mistake, and "is missing" would send the person to another problem.
+fn assert_text_that_is_not_utf_8_is_not_missing() -> TestResult {
+    let web = web_folder("master-key-bytes")?;
+    let bytes = OsStr::from_bytes(b"\xff\xfe-no-text");
+    let good = random_key(32)?;
+    let starts: [(&[(&str, &OsStr)], &str); 3] = [
+        (&[(KEY, bytes)], "INFRA_MASTER_KEY does not have 32 bytes"),
+        (&[(KEY_FILE, bytes)], "INFRA_MASTER_KEY_FILE names a file"),
+        (&[(KEY, good.as_ref()), (KEY_FILE, bytes)], "both"),
+    ];
+    for (settings, problem) in starts {
+        let mut program = program(Some("postgres://infra@127.0.0.1:1/infra"), &web);
+        program.env_remove(KEY).envs(settings.iter().copied());
+        assert_stops(&program.output()?, problem)?;
+    }
+    Ok(())
 }
 
 /// A good key passes the check of the settings, so the start goes on to the database, which is not there.

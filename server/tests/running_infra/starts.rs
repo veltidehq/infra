@@ -99,8 +99,7 @@ pub struct Stopped {
 }
 
 /// Starts the program with this database and this master key, and waits until it stops by itself.
-/// Fails when the program listens, because a Server that must not start is then open to everybody.
-/// Also fails when the new lines of the log have this master key.
+/// Fails when the program listens, or when the new lines of the log have this master key.
 pub async fn start_that_stops(database: &Database, master_key: &str) -> TestResult<Stopped> {
     let address = format!("127.0.0.1:{}", free_port()?);
     let (mut program, log) = program(database, &address, master_key).await?;

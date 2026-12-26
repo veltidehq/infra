@@ -13,7 +13,7 @@ import {
 import { joinProof, useServerClock } from './join-proofs';
 
 const CREATE_PROOF = 'Create a proof to join';
-const NO_PROOFS = 'There are no proofs to join yet.';
+const NO_PROOFS = 'There are no proofs to join.';
 const FAILED = 'Infra cannot show the proofs to join.';
 const NOT_USED = 'No Machine used it yet';
 const CONFIRMATION = 'No new Machine can join with this proof. Machines that joined stay.';
@@ -124,6 +124,9 @@ test('a row has the kind, the end date, when the proof was made and the number o
 		await expectSeen(timeOf(row, proof?.expires_at ?? ''));
 		await expectSeen(timeOf(row, proof?.created_at ?? ''));
 		await expectSeen(withdraw(row));
+		// Each button shows the same word, so its name for a screen reader says which proof it is for.
+		const end = await timeOf(row, proof?.expires_at ?? '').innerText();
+		await expect(withdraw(row)).toHaveAccessibleName(`Withdraw the proof that ends on ${end}`);
 	}
 	// The words of the API are not for a person, and the list never has a proof itself.
 	await expect(detail(page)).not.toContainText('_');
@@ -160,6 +163,12 @@ test('ended proofs are below their own heading, with the time of the end and no 
 	const second = rows(page).nth(4);
 	await expect(lineOf(second, expired?.expires_at ?? '')).toHaveText(
 		/^\s*Ended on 1 Mar(ch)? 2026.+00:00/
+	);
+	await expect(lineOf(first, withdrawn?.created_at ?? '')).toHaveText(
+		/^\s*Made on\s+1 Feb(ruary)? 2026/
+	);
+	await expect(lineOf(second, expired?.created_at ?? '')).toHaveText(
+		/^\s*Made on\s+20 Feb(ruary)? 2026/
 	);
 	await expect(rows(page).getByRole('button')).toHaveCount(3);
 	await expect(first.getByRole('button').or(second.getByRole('button'))).toHaveCount(0);
@@ -231,6 +240,31 @@ for (const { name, answer } of [
 		expect(lime).toBe(1);
 	});
 }
+
+test('Try again asks one time, says that it tries, and says a second failure again', async ({
+	page,
+	server
+}) => {
+	const trying = page.getByRole('button', { name: 'Trying…' });
+	server.joining.listAnswer = answers.databaseDown;
+	await page.goto('/settings/joining');
+	const first = await page.getByRole('alert').elementHandle();
+	const held = hold(answers.databaseDown);
+	server.joining.listAnswer = held.answer;
+	await tryAgain(page).focus();
+	await page.keyboard.press('Enter');
+	await expectSeen(trying);
+	await expect(trying).toHaveAttribute('aria-disabled', 'true');
+	await page.keyboard.press('Enter');
+
+	held.release();
+	await expect(tryAgain(page)).toBeFocused();
+	await expect(tryAgain(page)).toHaveAttribute('aria-disabled', 'false');
+	expect(server.joining.listAsked).toBe(2);
+	// A screen reader says the sentence again only when the alert is a new element.
+	await expect(page.getByRole('alert')).toHaveText(FAILED);
+	expect(await first?.evaluate((alert) => alert.isConnected)).toBe(false);
+});
 
 test('without the Role administrator, Settings has no row Joining and its address does not exist', async ({
 	page,

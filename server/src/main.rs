@@ -129,9 +129,14 @@ fn fail(text: &str) -> i32 {
     1
 }
 
+/// A value that is no UTF-8 is wrong and not missing, so the check of the setting must see it.
+fn setting(name: &str) -> Option<String> {
+    Some(env::var_os(name)?.to_string_lossy().into_owned())
+}
+
 async fn save_password() -> Result<()> {
     use_tls_provider()?;
-    let database = read_database(&|name| env::var(name).ok())?;
+    let database = read_database(&setting)?;
     let mut connection = connect_in_time(database.connect()).await?;
     let password = access::set_password(&mut connection)
         .await
@@ -156,7 +161,7 @@ fn use_tls_provider() -> Result<()> {
 async fn run() -> Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
-    let config = read_config(|name| env::var(name).ok())?;
+    let config = read_config(setting)?;
 
     // The name is unique, so that this process recognises its own lost session.
     let lock_session = format!("infra-server-lock {}", Uuid::now_v7());

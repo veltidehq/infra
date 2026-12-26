@@ -148,7 +148,7 @@ export interface components {
             is_recent: boolean;
         };
         /**
-         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, and `server_identity_created` is the first start of the Server, so no operation has these two.
+         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, and `server_identity_created` is the start of the Server that makes its certificate authority. So no operation has these two.
          * @enum {string}
          */
         HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created";

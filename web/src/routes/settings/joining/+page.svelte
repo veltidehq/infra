@@ -12,6 +12,7 @@
 	import { momentInWords, text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
 	import { inSevenDays } from './end-date';
+	import { ignoreHeldEnter } from './held-enter';
 	import NewProof from './NewProof.svelte';
 	import NewProofForm from './NewProofForm.svelte';
 	import ProofRow from './ProofRow.svelte';
@@ -152,6 +153,7 @@
 			class="mt-3"
 			aria-label={words.withdrawal.openFor(momentInWords(proof.expires_at))}
 			onclick={() => start(own)}
+			onkeydown={ignoreHeldEnter}
 			aria-disabled={isAskingSession}
 		>
 			{words.withdrawal.open}
@@ -178,6 +180,7 @@
 		id={buttonOf({ kind: 'form' })}
 		class="mt-6"
 		onclick={() => start({ kind: 'form' })}
+		onkeydown={ignoreHeldEnter}
 		aria-disabled={isAskingSession}
 	>
 		{words.create}

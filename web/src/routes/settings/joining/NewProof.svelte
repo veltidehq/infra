@@ -8,7 +8,7 @@
 	let { created, ondone }: { created: CreatedJoinProof; ondone: () => void } = $props();
 	const words = text.joining.created;
 	let title: HTMLElement;
-	let code: HTMLElement;
+	let code: HTMLElement | undefined;
 	let copy = $state<'copied' | 'failed'>();
 
 	async function copyToken() {
@@ -20,8 +20,8 @@
 		} catch {
 			// The browser does not permit it, or has no clipboard for this address.
 			copy = 'failed';
-			// Then a person without a pointer can copy it with the keyboard.
-			getSelection()?.selectAllChildren(code);
+			// Then a person without a pointer can copy it with the keyboard. After Done, the proof is gone.
+			if (code) getSelection()?.selectAllChildren(code);
 		}
 	}
 

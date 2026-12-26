@@ -73,7 +73,7 @@ fn sha_256(bytes: &[u8]) -> digest::Digest {
     digest::digest(&digest::SHA256, bytes)
 }
 
-/// Makes the certificate authority at the first start. At each later start, refuses a master key that does not open it.
+/// Makes the certificate authority when there is none. At each later start, refuses a master key that does not open it.
 pub async fn ensure_identity(
     connection: &mut PgConnection,
     master_key: &MasterKey,

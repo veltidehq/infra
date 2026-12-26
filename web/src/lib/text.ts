@@ -21,7 +21,7 @@ export const text = {
 		summary: 'Nobody can edit or delete an entry. Entries stay for one year.',
 		detailTitle: 'What the History keeps',
 		detail: [
-			'Each sign-in, each sign-out, each new password and each change of a proof to join has an entry. So has the first start of Infra, which makes the identity of the Server. A request to change something that Infra refused has one too.',
+			'Each sign-in, each sign-out, each new password and each change of a proof to join has an entry. So has the start of Infra that makes the identity of the Server. A request for a change has one too when Infra refuses its sender, for example because the password was wrong.',
 			'Without a session, Infra keeps ten refusals of one kind in ten minutes. So nobody can fill the History from outside.',
 			'The days and the times are in the time zone of this browser.'
 		],
@@ -75,7 +75,7 @@ export const text = {
 		detail:
 			'A new Machine needs a proof to join Infra. One proof works for several Machines until its end date.',
 		create: 'Create a proof to join',
-		none: 'There are no proofs to join yet.',
+		none: 'There are no proofs to join.',
 		failed: 'Infra cannot show the proofs to join.',
 		tryAgain: 'Try again',
 		trying: 'Trying…',
