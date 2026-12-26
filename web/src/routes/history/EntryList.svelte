@@ -29,7 +29,8 @@
 			<li class="border-t border-rule py-row-y-wide text-second-line text-text-2">
 				<div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
 					<p class="text-row-title text-text">{actions[row.action][row.result]}</p>
-					<time datetime={row.occurred_at}>{row.time}</time>
+					<!-- HTML permits three digits after the second, and the API gives six. -->
+					<time datetime={new Date(row.occurred_at).toISOString()}>{row.time}</time>
 				</div>
 				<p class="mt-1">{people[row.person]}</p>
 				{#if row.refusal !== null}

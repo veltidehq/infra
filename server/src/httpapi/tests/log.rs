@@ -14,6 +14,7 @@ pub struct Log(Arc<Mutex<Vec<u8>>>);
 
 impl Log {
     /// Writes each line of this thread here until the guard goes away. A test runs all its requests in one thread.
+    /// NOTE: only with nextest, one process for each test. A thread of another test can switch a line off for all.
     pub fn follow(&self) -> tracing::subscriber::DefaultGuard {
         let writer = self.clone();
         let subscriber = tracing_subscriber::fmt()

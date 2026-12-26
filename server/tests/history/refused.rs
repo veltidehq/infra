@@ -59,7 +59,8 @@ async fn container_each_refused_change_has_an_entry() -> TestResult {
     expected.push(entry("sign_out", "signed_out"));
 
     // Each change of the contract, also of a later story: a refusal has the action that the operation declares.
-    // ponytail: one Server keeps 10 refusals of a code. With more changes, start a Server for each 10.
+    // ponytail: one Server keeps 10 refusals of a code, and no path has a parameter. With more changes, start a
+    // Server for each 10. Give the first path with a parameter its value here.
     let operations = contract::read(&contract::file()?)?;
     let actions = operations.iter().filter_map(|one| one.history.as_deref());
     assert!(

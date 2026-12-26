@@ -22,7 +22,7 @@ const MORE_CAN_FOLLOW = 'More refusals of this kind can follow without an entry.
 const REASONS = {
 	sign_in_refused: 'The password was wrong, or no password was set.',
 	too_many_attempts: 'There were too many attempts.',
-	wrong_origin: 'The request came from another address.',
+	wrong_origin: 'The request did not come from the address of Infra.',
 	signed_out: 'There was no session.',
 	forbidden: 'The Roles did not permit this.',
 	sign_in_too_old: 'The sign-in was older than 15 minutes.',
@@ -118,9 +118,9 @@ test('the entries are below a title for each day, the newest first, and a row sa
 		// Only a refusal has a reason, and only the entry at the limit says that more can follow.
 		await expect(row.getByRole('paragraph')).toHaveCount(texts.length);
 	}
-	// The row shows the minute, and the element has the full time.
+	// The row shows the minute, and the element has the time in a form that HTML permits.
 	const time = rows(page).nth(1).getByRole('time');
-	await expect(time).toHaveAttribute('datetime', '2026-03-10T08:05:30.123456Z');
+	await expect(time).toHaveAttribute('datetime', '2026-03-10T08:05:30.123Z');
 	// The words of the API are not for a person.
 	await expect(list(page)).not.toContainText('_');
 	expect(server.historyAsked).toEqual([null]);

@@ -4,7 +4,10 @@ import { text } from '#lib/text.js';
 import contract from '../../api/openapi.yaml?raw';
 import { done, refusals } from './server-answers';
 
-/** The codes of each answer, as `POST /api/v1/sessions 401` with `sign_in_refused`. It knows only the layout of our file. */
+/**
+ * The codes of each answer, as `POST /api/v1/sessions 401` with `sign_in_refused`.
+ * ponytail: it knows only the layout of our file. When the layout changes, read the file with a YAML package.
+ */
 function readAnswers(): Map<string, string[]> {
 	const codesIn = (words: string) => [...words.matchAll(/`([a-z_]+)`:/g)].map(([, code]) => code!);
 	const [operations = '', components = ''] = contract.split('\ncomponents:\n');

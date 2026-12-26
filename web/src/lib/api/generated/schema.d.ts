@@ -131,7 +131,10 @@ export interface components {
         };
         HistoryPage: {
             history_entries: components["schemas"]["HistoryEntry"][];
-            /** @description The `cursor` of the next page. `null` on the last page. */
+            /**
+             * Format: uuid
+             * @description The `cursor` of the next page. `null` on the last page.
+             */
             next_cursor: string | null;
         };
         Error: {

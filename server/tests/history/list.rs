@@ -21,6 +21,9 @@ const OLDER: &str = "
             (1, 'sign_out', 'not_signed_in', 'refused', 'wrong_origin'))
         AS kind (remainder, action, person, result, refusal) ON kind.remainder = number % 2";
 
+/// NOTE: through the index, the rows come in the order of their IDs also when the question asks only for the time.
+const WITHOUT_INDEX: &str = "DROP INDEX history.entries_order";
+
 /// A fixed time, so the answer shows the exact text of the API, with its microseconds and `Z`.
 const OLD_ENTRY: &str = "
     INSERT INTO history.entries (id, occurred_at, action, person, result)
@@ -47,6 +50,8 @@ async fn container_the_list_has_pages_of_25() -> TestResult {
     let password = infra.set_password()?;
     let mut browser = signed_in_browser(&infra, &password).await?;
     infra.database.change(OLDER).await?;
+    let pool = &infra.database.pool;
+    sqlx::raw_sql(WITHOUT_INDEX).execute(pool).await?;
     let expected = expected(&infra).await?;
     assert_eq!(expected.len(), 2 * PAGE, "48, the password and the sign-in");
     let same_time = |one: usize| expected[one]["occurred_at"] == expected[one + 1]["occurred_at"];

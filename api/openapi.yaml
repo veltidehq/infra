@@ -297,6 +297,7 @@ components:
             $ref: "#/components/schemas/HistoryEntry"
         next_cursor:
           type: [string, "null"]
+          format: uuid
           description: The `cursor` of the next page. `null` on the last page.
     Error:
       type: object

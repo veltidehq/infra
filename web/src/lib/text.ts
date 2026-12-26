@@ -46,7 +46,7 @@ export const text = {
 		refusals: {
 			sign_in_refused: 'The password was wrong, or no password was set.',
 			too_many_attempts: 'There were too many attempts.',
-			wrong_origin: 'The request came from another address.',
+			wrong_origin: 'The request did not come from the address of Infra.',
 			signed_out: 'There was no session.',
 			forbidden: 'The Roles did not permit this.',
 			sign_in_too_old: 'The sign-in was older than 15 minutes.',
