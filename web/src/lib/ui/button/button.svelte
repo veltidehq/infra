@@ -8,14 +8,15 @@
 	// `transition-colors` would also fade in the focus ring, which on lime starts almost invisible in Dark.
 	const buttonVariants = tv(
 		{
-			base: "inline-flex min-h-button shrink-0 cursor-pointer items-center justify-center gap-2 rounded-sm px-4 text-button-label whitespace-nowrap uppercase duration-160 select-none disabled:cursor-not-allowed disabled:opacity-45 motion-safe:transition-[background-color] [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+			base: "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-sm px-4 text-button-label whitespace-nowrap uppercase duration-160 select-none disabled:cursor-not-allowed disabled:opacity-45 aria-disabled:cursor-not-allowed aria-disabled:opacity-45 motion-safe:transition-[background-color] [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
 			variants: {
 				variant: {
 					default: 'bg-primary text-primary-foreground enabled:hover:bg-lime-hover',
 					secondary: 'bg-secondary text-secondary-foreground enabled:hover:bg-chip-hover'
-				}
+				},
+				size: { default: 'min-h-button', sm: 'min-h-button-sm' }
 			},
-			defaultVariants: { variant: 'default' }
+			defaultVariants: { variant: 'default', size: 'default' }
 		},
 		{ twMerge: false }
 	);
@@ -27,6 +28,7 @@
 	let {
 		class: className,
 		variant = 'default',
+		size = 'default',
 		ref = $bindable(null),
 		type = 'button',
 		children,
@@ -37,7 +39,7 @@
 <button
 	bind:this={ref}
 	data-slot="button"
-	class={cn(buttonVariants({ variant }), className)}
+	class={cn(buttonVariants({ variant, size }), className)}
 	{type}
 	{...restProps}
 >

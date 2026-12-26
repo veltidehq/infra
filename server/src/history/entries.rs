@@ -97,6 +97,7 @@ pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
     )];
     entries.extend(Action::ALL.map(|action| entry(action, Person::LocalAccount, None)));
     entries.push(entry(Action::PasswordSet, Person::HostCommand, None));
+    entries.push(entry(Action::ServerIdentityCreated, Person::Infra, None));
     let more = (0..=PAGE_SIZE).map(|_| entry(Action::SignIn, Person::LocalAccount, None));
     [entries, more.collect()]
         .map(|entries| ("HistoryPage", serde_json::json!(HistoryPage::of(entries))))

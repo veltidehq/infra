@@ -53,7 +53,7 @@ async fn container_a_change_and_its_entry_are_saved_together() -> TestResult {
         sqlx::raw_sql(function).execute(pool).await?;
     }
     let before = entries(&infra).await?;
-    assert_eq!(before.len(), 2, "{before:?}");
+    assert_eq!(before.len(), 3, "{before:?}");
     let account = infra.database.text(ACCOUNT).await?;
 
     for planted in [ENTRY_FAILS, ENTRY_IS_LOST, COMMIT_FAILS] {

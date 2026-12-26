@@ -28,6 +28,7 @@ fn compare(schemas: &Value, schema: &Value, value: &Value, place: &str) -> Resul
         Some("array") => value.is_array(),
         Some("string") => value.is_string(),
         Some("boolean") => value.is_boolean(),
+        Some("integer") => value.is_i64(),
         other => {
             return Err(format!(
                 "{place}: this test does not know the type {other:?}"
@@ -99,7 +100,8 @@ async fn each_answer_has_the_fields_of_its_schema() {
     let contract: Value = serde_yaml::from_str(&openapi::file().unwrap()).unwrap();
     let schemas = &contract["components"]["schemas"];
     let examples = access::answer_examples().into_iter();
-    for (name, example) in examples.chain(history::answer_examples()) {
+    let examples = examples.chain(history::answer_examples());
+    for (name, example) in examples.chain(machines::answer_examples()) {
         compare(schemas, &schemas[name], &example, name).unwrap();
     }
     let errors = [
@@ -128,7 +130,21 @@ async fn each_answer_has_the_fields_of_its_schema() {
         history::Error::Database("a cause for the log".to_owned()),
     ]
     .map(history::Error::into_response);
-    for answer in errors.into_iter().chain(of_the_history) {
+    let of_the_machines = [
+        machines::Error::InvalidRequest,
+        machines::Error::EndNotPermitted,
+        machines::Error::NoProof,
+        machines::Error::MasterKeyDoesNotFit,
+        machines::Error::NoIdentity,
+        machines::Error::Database("a cause for the log".to_owned()),
+        machines::Error::Random,
+        machines::Error::Certificate,
+        machines::Error::Encryption(crate::secrets::Error::Encryption),
+        machines::Error::History(history::Error::NotWritten),
+    ]
+    .map(machines::Error::into_response);
+    let answers = errors.into_iter().chain(of_the_history);
+    for answer in answers.chain(of_the_machines) {
         let (_, body) = read(answer).await;
         assert!(!body.contains("a cause for the log"), "{body}");
         let body = serde_json::from_str(&body).unwrap();

@@ -27,6 +27,7 @@ use tower_http::set_header::{SetResponseHeader, SetResponseHeaderLayer};
 
 use crate::access::{self, Session};
 use crate::history::{self, Person, Reason, Refusal};
+use crate::machines;
 pub use connections::Connections;
 use operations::{OPERATIONS, Operation, close};
 use refused::record_refusals;
@@ -149,7 +150,9 @@ pub fn router(
     let record_refusal =
         move |refusal| history::record_refusal(history_pool.clone(), limit.clone(), refusal);
     let api = api(
-        access::api_routes().merge(history::api_routes()),
+        access::api_routes()
+            .merge(history::api_routes())
+            .merge(machines::api_routes()),
         &OPERATIONS,
         find_session,
         record_refusal,

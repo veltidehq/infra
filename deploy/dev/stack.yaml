@@ -100,6 +100,9 @@ spec:
               value: postgres://infra@db:5432/infra
             - name: PGPASSWORD
               value: infra
+            # Test data only: 32 zero bytes in base64. The dev loop gets it from here too.
+            - name: INFRA_MASTER_KEY
+              value: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
           ports:
             - containerPort: 8080
           readinessProbe:

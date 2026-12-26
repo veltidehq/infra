@@ -10,6 +10,8 @@ anyhow = "=1.0.105"
 aws-lc-rs = "=1.20.0"
 axum = "=0.8.9"
 base64 = "=0.23.1"
+jiff = "=0.2.46"
+rcgen.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -21,16 +23,14 @@ tracing = "=0.1.45"
 tracing-subscriber = { version = "=0.3.24", features = ["env-filter", "json"] }
 url = "=2.5.9"
 uuid.workspace = true
+x509-parser = "=0.18.1"
 
 # The rest of the architecture's stack. Later stories call these crates; this story proves that they build together.
 infra-protocol.workspace = true
-jiff = "=0.2.46"
 openidconnect = { version = "=4.1.0", default-features = false }
-rcgen.workspace = true
 reqwest.workspace = true
 riverqueue = "=0.6.0"
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
-x509-parser = "=0.18.1"
 
 [dev-dependencies]
 # Reads `api/openapi.yaml` in the tests that compare the contract with the Server.

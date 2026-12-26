@@ -73,6 +73,21 @@ async fn no_log_and_no_answer_has_a_secret_of_a_request() {
         answers += &answer.1;
         assert_not_ready(answer);
     }
+    // Somebody can send a proof in place of an end date, or beside it.
+    let proof = secret();
+    let api = api_for_administrator(1);
+    for (body, status) in [
+        (json!({ "expires_at": joining::end_date() }), 503),
+        (json!({ "expires_at": proof }), 400),
+        (json!({ "token": proof }), 400),
+        (json!({ proof.as_str(): "" }), 400),
+        (json!(proof), 400),
+    ] {
+        let request = joining::create_request(body.to_string());
+        let answer = read(api.clone().oneshot(request).await.unwrap()).await;
+        assert_eq!(answer.0.as_u16(), status);
+        answers += &answer.1;
+    }
     // A refused change goes through the code that writes its entry, which fails here.
     let foreign = ["https://evil.example"];
     let request = api_request(Method::DELETE, CURRENT, &foreign, Some(&header));
@@ -84,9 +99,10 @@ async fn no_log_and_no_answer_has_a_secret_of_a_request() {
     let unsaved = log.matches("a refusal has no History entry").count();
     assert_eq!(unsaved, 1, "the log is not complete");
     let failures = log.matches("a request to the API failed").count();
-    assert_eq!(failures, 3, "the log is not complete");
+    assert_eq!(failures, 4, "the log is not complete");
     // The messages give only the position, because CodeQL refuses a secret in the output of a test too.
-    for (position, secret) in [password, text, field, number, cookie].iter().enumerate() {
+    let secrets = [password, text, field, number, cookie, proof];
+    for (position, secret) in secrets.iter().enumerate() {
         assert!(!log.contains(secret), "the log has secret {position}");
         assert!(!answers.contains(secret), "an answer has it: {position}");
     }

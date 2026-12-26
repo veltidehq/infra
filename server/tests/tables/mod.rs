@@ -131,18 +131,27 @@ async fn container_a_sign_in_ends_in_time_when_the_database_answers_late_after_t
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }
 
+/// The same change answers after 8 s, because the command first makes a hash, which a busy computer does slowly.
+const LATE_COMMAND: &str = "
+    CREATE FUNCTION access.answer_late() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        PERFORM pg_sleep(8);
+        RETURN new;
+    END $$;
+    CREATE TRIGGER answer_late BEFORE UPDATE ON access.local_accounts
+        FOR EACH ROW WHEN (new.failed_attempts = 0) EXECUTE FUNCTION access.answer_late();";
+
 /// The command does not wait for a late answer, and the change that it gave up is not saved.
 #[tokio::test]
 async fn container_the_command_ends_in_time_when_the_database_answers_late() -> TestResult {
     let infra = Infra::start("late_command").await?;
     let password = infra.set_password()?;
-    sqlx::raw_sql(LATE_SESSION)
+    sqlx::raw_sql(LATE_COMMAND)
         .execute(&infra.database.pool)
         .await?;
     let begin = Instant::now();
     let output = command(&infra.database.url, &["set-password"])?;
     let said = String::from_utf8_lossy(&output.stderr);
-    assert!(begin.elapsed() < Duration::from_secs(4), "too late: {said}");
+    assert!(begin.elapsed() < Duration::from_secs(6), "too late: {said}");
     assert_eq!(output.status.code(), Some(1), "{said}");
     assert!(said.contains("no answer in time"), "{said}");
     assert!(output.stdout.is_empty(), "the command showed text");

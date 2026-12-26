@@ -9,7 +9,11 @@ const pages = [
 		name: 'History',
 		summary: 'Nobody can edit or delete an entry. Entries stay for one year.'
 	},
-	{ path: '/settings', name: 'Settings', summary: 'Your own settings are here.' }
+	{
+		path: '/settings',
+		name: 'Settings',
+		summary: 'The settings of Infra and your own ones are here.'
+	}
 ];
 const allPaths = [
 	'/',

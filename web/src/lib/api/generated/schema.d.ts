@@ -82,6 +82,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/join-proofs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The proofs to join
+         * @description First each proof that is valid, the earliest end first. Then each proof whose end is in the last 30 days, the newest end first. The end is the earlier one of `withdrawn_at` and `expires_at`. No answer here has a proof itself.
+         */
+        get: operations["listJoinProofs"];
+        put?: never;
+        /**
+         * Create a proof to join
+         * @description The answer is the only place that ever has the proof itself. Infra keeps only a hash of its secret.
+         */
+        post: operations["createJoinProof"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/join-proofs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Withdraw a proof to join
+         * @description The proof ends at once. Machines that joined with it stay. For a proof that is not valid any more, the answer is the same, and nothing changes.
+         */
+        delete: operations["withdrawJoinProof"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -104,10 +148,10 @@ export interface components {
             is_recent: boolean;
         };
         /**
-         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, so no operation has it.
+         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, and `server_identity_created` is the first start of the Server, so no operation has these two.
          * @enum {string}
          */
-        HistoryAction: "sign_in" | "sign_out" | "password_set";
+        HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created";
         HistoryEntry: {
             /** Format: uuid */
             id: string;
@@ -118,10 +162,10 @@ export interface components {
             occurred_at: string;
             action: components["schemas"]["HistoryAction"];
             /**
-             * @description `host_command` is a command on the host of the Server.
+             * @description `host_command` is a command on the host of the Server. `infra` is the Server itself.
              * @enum {string}
              */
-            person: "local_account" | "host_command" | "not_signed_in";
+            person: "local_account" | "host_command" | "not_signed_in" | "infra";
             /** @enum {string} */
             result: "done" | "refused";
             /** @description The error code of the refusal, or `unknown` when it had none. `null` when the change was done. */
@@ -136,6 +180,46 @@ export interface components {
              * @description The `cursor` of the next page. `null` on the last page.
              */
             next_cursor: string | null;
+        };
+        JoinProof: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description Who can join with it. `agent` is the Agent of a Machine.
+             * @enum {string}
+             */
+            kind: "agent";
+            /**
+             * Format: date-time
+             * @description In UTC with microseconds, by the clock of the database, as each time here.
+             */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /**
+             * Format: date-time
+             * @description `null` when nobody withdrew the proof before its end date.
+             */
+            withdrawn_at: string | null;
+            /** @description Whether a new Machine can join with it now. */
+            is_valid: boolean;
+            /** @description How many Machines joined with it. */
+            machine_count: number;
+        };
+        JoinProofList: {
+            join_proofs: components["schemas"]["JoinProof"][];
+        };
+        NewJoinProof: {
+            /**
+             * Format: date-time
+             * @description In the future, and at most 365 days from now by the clock of the database. With `Z` or an offset.
+             */
+            expires_at: string;
+        };
+        CreatedJoinProof: {
+            join_proof: components["schemas"]["JoinProof"];
+            /** @description The proof itself: `infra-agent.<fingerprint>.<secret>`. The fingerprint is the SHA-256 of the certificate of the Server in DER, and the secret has 256 random bits. Both are in base64url without padding. */
+            token: string;
         };
         Error: {
             error: {
@@ -178,6 +262,15 @@ export interface components {
         };
         /** @description `wrong_origin`: the header `Origin` is missing or is not the address in `INFRA_URL`. */
         WrongOrigin: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `forbidden`: the Roles of the person do not permit this. `sign_in_too_old`: this needs a sign-in from the last 15 minutes. `wrong_origin`: the header `Origin` is missing or is not the address in `INFRA_URL`. */
+        RefusedChange: {
             headers: {
                 [name: string]: unknown;
             };
@@ -349,6 +442,110 @@ export interface operations {
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["SignedOut"];
             403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listJoinProofs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All these proofs, without pages. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinProofList"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createJoinProof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description At most 16 KiB. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewJoinProof"];
+            };
+        };
+        responses: {
+            /** @description The new proof. Nobody can read `token` again. */
+            201: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedJoinProof"];
+                };
+            };
+            /** @description `invalid_request`: Infra cannot read the body. `end_not_permitted`: the end date is not in the future, or it is more than 365 days from now. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["RefusedChange"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    withdrawJoinProof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of the proof. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The proof is not valid. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `invalid_request`: the ID is no UUID. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["RefusedChange"];
+            /** @description `not_found`: Infra never had a proof with this ID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             503: components["responses"]["Unavailable"];
         };
     };

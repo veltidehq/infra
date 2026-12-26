@@ -182,6 +182,112 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/join-proofs:
+    get:
+      operationId: listJoinProofs
+      summary: The proofs to join
+      description: >-
+        First each proof that is valid, the earliest end first. Then each proof whose end is in the last 30 days, the newest
+        end first. The end is the earlier one of `withdrawn_at` and `expires_at`. No answer here has a proof itself.
+      x-access:
+        permission: manage_machines
+        limited_to_machines: false
+        recent_sign_in: false
+      responses:
+        "200":
+          description: All these proofs, without pages.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JoinProofList"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      operationId: createJoinProof
+      summary: Create a proof to join
+      description: The answer is the only place that ever has the proof itself. Infra keeps only a hash of its secret.
+      x-access:
+        permission: manage_machines
+        limited_to_machines: false
+        recent_sign_in: true
+      x-history: join_proof_created
+      requestBody:
+        required: true
+        description: At most 16 KiB.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewJoinProof"
+      responses:
+        "201":
+          description: The new proof. Nobody can read `token` again.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedJoinProof"
+        "400":
+          description: "`invalid_request`: Infra cannot read the body. `end_not_permitted`: the end date is not in the future, or it is more than 365 days from now."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/RefusedChange"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/join-proofs/{id}:
+    delete:
+      operationId: withdrawJoinProof
+      summary: Withdraw a proof to join
+      description: >-
+        The proof ends at once. Machines that joined with it stay. For a proof that is not valid any more, the answer is the
+        same, and nothing changes.
+      x-access:
+        permission: manage_machines
+        limited_to_machines: false
+        recent_sign_in: true
+      x-history: join_proof_withdrawn
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The `id` of the proof.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The proof is not valid.
+        "400":
+          description: "`invalid_request`: the ID is no UUID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/RefusedChange"
+        "404":
+          description: "`not_found`: Infra never had a proof with this ID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
 components:
   headers:
     NoStore:
@@ -215,6 +321,12 @@ components:
             $ref: "#/components/schemas/Error"
     WrongOrigin:
       description: "`wrong_origin`: the header `Origin` is missing or is not the address in `INFRA_URL`."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RefusedChange:
+      description: "`forbidden`: the Roles of the person do not permit this. `sign_in_too_old`: this needs a sign-in from the last 15 minutes. `wrong_origin`: the header `Origin` is missing or is not the address in `INFRA_URL`."
       content:
         application/json:
           schema:
@@ -258,9 +370,10 @@ components:
           description: Whether the password entry was in the last 15 minutes, by the clock of the database.
     HistoryAction:
       type: string
-      enum: [sign_in, sign_out, password_set]
+      enum: [sign_in, sign_out, password_set, join_proof_created, join_proof_withdrawn, server_identity_created]
       description: >-
-        Each type of change that Infra records. `password_set` is the command `infra-server set-password`, so no operation has it.
+        Each type of change that Infra records. `password_set` is the command `infra-server set-password`, and
+        `server_identity_created` is the first start of the Server, so no operation has these two.
     HistoryEntry:
       type: object
       required: [id, occurred_at, action, person, result, refusal, is_limit_reached]
@@ -276,8 +389,8 @@ components:
           $ref: "#/components/schemas/HistoryAction"
         person:
           type: string
-          enum: [local_account, host_command, not_signed_in]
-          description: "`host_command` is a command on the host of the Server."
+          enum: [local_account, host_command, not_signed_in, infra]
+          description: "`host_command` is a command on the host of the Server. `infra` is the Server itself."
         result:
           type: string
           enum: [done, refused]
@@ -299,6 +412,63 @@ components:
           type: [string, "null"]
           format: uuid
           description: The `cursor` of the next page. `null` on the last page.
+    JoinProof:
+      type: object
+      required: [id, kind, created_at, expires_at, withdrawn_at, is_valid, machine_count]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [agent]
+          description: Who can join with it. `agent` is the Agent of a Machine.
+        created_at:
+          type: string
+          format: date-time
+          description: In UTC with microseconds, by the clock of the database, as each time here.
+        expires_at:
+          type: string
+          format: date-time
+        withdrawn_at:
+          type: [string, "null"]
+          format: date-time
+          description: "`null` when nobody withdrew the proof before its end date."
+        is_valid:
+          type: boolean
+          description: Whether a new Machine can join with it now.
+        machine_count:
+          type: integer
+          minimum: 0
+          description: How many Machines joined with it.
+    JoinProofList:
+      type: object
+      required: [join_proofs]
+      properties:
+        join_proofs:
+          type: array
+          items:
+            $ref: "#/components/schemas/JoinProof"
+    NewJoinProof:
+      type: object
+      required: [expires_at]
+      additionalProperties: false
+      properties:
+        expires_at:
+          type: string
+          format: date-time
+          description: In the future, and at most 365 days from now by the clock of the database. With `Z` or an offset.
+    CreatedJoinProof:
+      type: object
+      required: [join_proof, token]
+      properties:
+        join_proof:
+          $ref: "#/components/schemas/JoinProof"
+        token:
+          type: string
+          description: >-
+            The proof itself: `infra-agent.<fingerprint>.<secret>`. The fingerprint is the SHA-256 of the certificate of the
+            Server in DER, and the secret has 256 random bits. Both are in base64url without padding.
     Error:
       type: object
       required: [error]

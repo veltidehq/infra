@@ -1,6 +1,15 @@
 // Test that the page waits 5 s for each answer: the server ends each request before that.
 import { afterEach, expect, test, vi } from 'vitest';
-import { getHistoryPage, getSession, getSignInMethods, signIn, signOut } from './api/client';
+import {
+	createJoinProof,
+	getHistoryPage,
+	getJoinProofs,
+	getSession,
+	getSignInMethods,
+	signIn,
+	signOut,
+	withdrawJoinProof
+} from './api/client';
 import { ServerStatus } from './server-status.svelte';
 
 afterEach(() => vi.restoreAllMocks());
@@ -11,6 +20,9 @@ test.each([
 	['a sign-in', () => signIn('')],
 	['a sign-out', signOut],
 	['the History', () => getHistoryPage(null)],
+	['the proofs to join', getJoinProofs],
+	['a new proof', () => createJoinProof('2026-03-17T09:12:00.000Z')],
+	['a withdrawal', () => withdrawJoinProof('an-id')],
 	['the state of the server', () => new ServerStatus().ask()]
 ])('%s has 5 s for its answer', async (_, ask) => {
 	const limit = vi.spyOn(AbortSignal, 'timeout');

@@ -6,6 +6,10 @@ export type Session = components['schemas']['Session'];
 export type SignInMethods = components['schemas']['SignInMethods'];
 export type HistoryEntry = components['schemas']['HistoryEntry'];
 export type HistoryPage = components['schemas']['HistoryPage'];
+export type JoinProof = components['schemas']['JoinProof'];
+export type JoinProofList = components['schemas']['JoinProofList'];
+/** Has the proof itself. NOTE: keep it only in the panel that shows it, never in a storage or an address. */
+export type CreatedJoinProof = components['schemas']['CreatedJoinProof'];
 
 const ANSWER_LIMIT_MS = 5000;
 
@@ -15,6 +19,11 @@ const client = createClient<paths>({ cache: 'no-store' });
 type Refusal = { refusal: string; waitSeconds?: number };
 /** The data, or a refusal. An answer that is late, or that is not from Infra, is `undefined`. */
 export type Answer<T> = { data: T } | Refusal | undefined;
+
+/** The code of a refusal. `undefined` for the data, and also when no useful answer came. */
+export function refusalOf(answer: Answer<unknown>): string | undefined {
+	return answer && 'refusal' in answer ? answer.refusal : undefined;
+}
 
 type RawAnswer = {
 	data?: unknown;
@@ -56,22 +65,26 @@ const isSignInMethods = (data: unknown): data is SignInMethods =>
 const actions: Record<HistoryEntry['action'], true> = {
 	sign_in: true,
 	sign_out: true,
-	password_set: true
+	password_set: true,
+	join_proof_created: true,
+	join_proof_withdrawn: true,
+	server_identity_created: true
 };
 const people: Record<HistoryEntry['person'], true> = {
 	local_account: true,
 	host_command: true,
-	not_signed_in: true
+	not_signed_in: true,
+	infra: true
 };
 const isWordOf = (words: Record<string, true>, data: unknown) =>
 	typeof data === 'string' && Object.hasOwn(words, data);
 const isTextOrNull = (data: unknown) => data === null || typeof data === 'string';
+const isTime = (data: unknown) => typeof data === 'string' && !Number.isNaN(Date.parse(data));
 
 const isHistoryEntry = (data: unknown): data is HistoryEntry =>
 	isObject(data) &&
 	typeof data.id === 'string' &&
-	typeof data.occurred_at === 'string' &&
-	!Number.isNaN(Date.parse(data.occurred_at)) &&
+	isTime(data.occurred_at) &&
 	isWordOf(actions, data.action) &&
 	isWordOf(people, data.person) &&
 	(data.result === 'done' || data.result === 'refused') &&
@@ -83,6 +96,22 @@ const isHistoryPage = (data: unknown): data is HistoryPage =>
 	Array.isArray(data.history_entries) &&
 	data.history_entries.every(isHistoryEntry) &&
 	isTextOrNull(data.next_cursor);
+
+const isJoinProof = (data: unknown): data is JoinProof =>
+	isObject(data) &&
+	typeof data.id === 'string' &&
+	data.kind === 'agent' &&
+	isTime(data.created_at) &&
+	isTime(data.expires_at) &&
+	(data.withdrawn_at === null || isTime(data.withdrawn_at)) &&
+	typeof data.is_valid === 'boolean' &&
+	Number.isInteger(data.machine_count);
+
+const isJoinProofList = (data: unknown): data is JoinProofList =>
+	isObject(data) && Array.isArray(data.join_proofs) && data.join_proofs.every(isJoinProof);
+
+const isCreatedJoinProof = (data: unknown): data is CreatedJoinProof =>
+	isObject(data) && isJoinProof(data.join_proof) && typeof data.token === 'string';
 
 export function getSession(): Promise<Answer<Session>> {
 	return ask((signal) => client.GET('/api/v1/sessions/current', { signal }), isSession);
@@ -101,6 +130,28 @@ export function signIn(password: string): Promise<Answer<Session>> {
 export function getHistoryPage(cursor: string | null): Promise<Answer<HistoryPage>> {
 	const params = { query: cursor === null ? {} : { cursor } };
 	return ask((signal) => client.GET('/api/v1/history-entries', { params, signal }), isHistoryPage);
+}
+
+export function getJoinProofs(): Promise<Answer<JoinProofList>> {
+	return ask((signal) => client.GET('/api/v1/join-proofs', { signal }), isJoinProofList);
+}
+
+/** `expires_at` is a time with `Z`. Without a useful answer, the proof is possibly there. */
+export function createJoinProof(expires_at: string): Promise<Answer<CreatedJoinProof>> {
+	const body = { expires_at };
+	return ask((signal) => client.POST('/api/v1/join-proofs', { body, signal }), isCreatedJoinProof);
+}
+
+/** The data is `true` when the proof is not valid any more. */
+export function withdrawJoinProof(id: string): Promise<Answer<true>> {
+	const params = { path: { id } };
+	return ask(
+		async (signal) => {
+			const answer = await client.DELETE('/api/v1/join-proofs/{id}', { params, signal });
+			return { ...answer, data: answer.response.status === 204 };
+		},
+		(data) => data === true
+	);
 }
 
 /** Says whether the session is over, also when it already was. */

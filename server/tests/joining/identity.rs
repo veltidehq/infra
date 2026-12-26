@@ -8,8 +8,8 @@ use uuid::Uuid;
 use x509_parser::parse_x509_certificate;
 
 use super::IDENTITY_CREATED;
-use crate::history::entries;
 use crate::history::saved_together::{COMMIT_FAILS, ENTRY_FAILS, ENTRY_IS_LOST, LOSS, REFUSAL};
+use crate::history::{ENTRIES, entries};
 use crate::running_infra::{Database, Infra, Stopped, guard, master_key, start_that_stops};
 use crate::{TestResult, forms_in_a_log};
 
@@ -158,6 +158,32 @@ async fn container_a_first_start_without_its_entry_makes_no_certificate_authorit
     assert_eq!(entries(&infra).await?, [IDENTITY_CREATED]);
     let keys = [key, infra.master_key.clone()];
     infra.stop_without_a_secret_in_the_log(&keys).await
+}
+
+/// The last migration of the version without a master key.
+const VERSION_BEFORE: i64 = 3;
+const OLD_ENTRIES: &str = "INSERT INTO history.entries (id, action, person, result, refusal) VALUES
+    (gen_random_uuid(), 'password_set', 'host_command', 'done', NULL),
+    (gen_random_uuid(), 'sign_in', 'local_account', 'done', NULL),
+    (gen_random_uuid(), 'sign_out', 'not_signed_in', 'refused', 'wrong_origin')";
+
+#[tokio::test]
+async fn container_an_upgrade_makes_the_certificate_authority() -> TestResult {
+    let database = Database::create("upgrade").await?;
+    let migrations = sqlx::migrate!();
+    migrations.run_to(VERSION_BEFORE, &database.pool).await?;
+    sqlx::raw_sql(OLD_ENTRIES).execute(&database.pool).await?;
+    let old: Vec<String> = sqlx::query_scalar(ENTRIES)
+        .fetch_all(&database.pool)
+        .await?;
+    assert_eq!(old.len(), 3);
+
+    let infra = Infra::start_with(database).await?;
+    assert_eq!(infra.database.number(AUTHORITIES).await?, 1);
+    let expected: Vec<_> = old.into_iter().chain([IDENTITY_CREATED.into()]).collect();
+    assert_eq!(entries(&infra).await?, expected);
+    let key = [infra.master_key.clone()];
+    infra.stop_without_a_secret_in_the_log(&key).await
 }
 
 /// Somebody who can write to the database must not give Infra another identity, and a wrong key must not make a new one.

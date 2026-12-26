@@ -110,13 +110,18 @@ export async function expectSeen(locator: Locator) {
 }
 
 /** How many buttons have the lime of the main action. */
-export async function countLimeButtons(page: Page): Promise<number> {
-	return page.getByRole('button').evaluateAll((buttons) => {
+export const countLimeButtons = (page: Page) => countLime(page.getByRole('button'));
+
+/** How many of these elements have the lime of the main action. */
+export async function countLime(elements: Locator): Promise<number> {
+	return elements.evaluateAll((all) => {
 		const probe = document.body.appendChild(document.createElement('i'));
 		probe.style.backgroundColor = 'var(--lime)';
 		const lime = getComputedStyle(probe).backgroundColor;
 		probe.remove();
-		return buttons.filter((button) => getComputedStyle(button).backgroundColor === lime).length;
+		// A button fades its colour, and in that time it has neither the old nor the new one.
+		for (const one of all) for (const fade of one.getAnimations()) fade.finish();
+		return all.filter((one) => getComputedStyle(one).backgroundColor === lime).length;
 	});
 }
 

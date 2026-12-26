@@ -11,7 +11,7 @@ use tokio::time::sleep;
 use super::super::operations::{self, Access};
 use super::*;
 use crate::access::{Permission, Role};
-use crate::history::{Action, UNKNOWN};
+use crate::history::{Action, Limit, record_refusal};
 
 const PATH: &str = "/api/v1/planted";
 /// The action of the planted change. No other operation has it, so it surely comes from the row.
@@ -29,6 +29,20 @@ type Kept = Arc<Mutex<Vec<Refusal>>>;
 
 /// The real API with a planted read and a planted change at `PATH`, whose handler gives `planted`.
 fn planted_api<H, T>(
+    access: Access,
+    session: Option<(Vec<Role>, bool)>,
+    planted: H,
+) -> (Router, Kept)
+where
+    H: axum::handler::Handler<T, PgPool>,
+    T: 'static,
+{
+    planted_api_with(TaskTracker::new(), access, session, planted)
+}
+
+/// The same with the tracker of the changes, which the program waits for before it ends.
+fn planted_api_with<H, T>(
+    changes: TaskTracker,
     access: Access,
     session: Option<(Vec<Role>, bool)>,
     planted: H,
@@ -66,7 +80,7 @@ where
         record,
         pool,
         origin,
-        TaskTracker::new(),
+        changes,
     );
     (api, kept)
 }
@@ -148,7 +162,8 @@ async fn a_refusal_without_a_code_gets_an_entry_and_a_warning() {
             };
             assert_eq!(answer.status(), status);
             let expected = if is_refusal {
-                of(person, UNKNOWN, is_limited)
+                // The word of the contract, and not the constant of the product.
+                of(person, "unknown", is_limited)
             } else {
                 vec![]
             };
@@ -191,7 +206,8 @@ async fn a_change_ends_and_is_recorded_when_the_browser_leaves() {
         wait.notified().await;
         access::Error::SignInRefused
     };
-    let (api, kept) = planted_api(Access::Public, None, slow);
+    let changes = TaskTracker::new();
+    let (api, kept) = planted_api_with(changes.clone(), Access::Public, None, slow);
     let request = api_request(Method::POST, PATH, &[INFRA], None);
     tokio::select! {
         _ = api.oneshot(request) => panic!("the operation did not wait"),
@@ -199,11 +215,10 @@ async fn a_change_ends_and_is_recorded_when_the_browser_leaves() {
     }
     // The server dropped the request here, as it does when the connection closes.
     assert_eq!(*kept.lock().unwrap(), []);
+    changes.close();
+    assert_eq!(changes.len(), 1, "the program would not wait for it");
     goes_on.notify_one();
-    // Each turn lets the other tasks of this thread go on. The rest of the operation waits for nothing.
-    for _ in 0..100 {
-        tokio::task::yield_now().await;
-    }
+    changes.wait().await;
     let expected = of(Person::NotSignedIn, "sign_in_refused", false);
     assert_eq!(*kept.lock().unwrap(), expected);
 }
@@ -264,6 +279,10 @@ async fn one_limit_is_for_all_requests_of_the_server() {
         let answer = server.clone().oneshot(request).await.unwrap();
         assert_eq!(refusal(answer).await, refused(403, "wrong_origin"));
     }
+    // The limit is for a code, so the same code of another operation gets no entry either.
+    let request = api_request(Method::POST, SESSIONS, &["https://evil.example"], None);
+    let answer = server.clone().oneshot(request).await.unwrap();
+    assert_eq!(refusal(answer).await, refused(403, "wrong_origin"));
     let log = log.text();
     let is_warning = |line: &&str| line.contains("a refusal has no History entry");
     let warnings: Vec<_> = log.lines().filter(is_warning).collect();
@@ -273,4 +292,35 @@ async fn one_limit_is_for_all_requests_of_the_server() {
         warnings.iter().all(|line| line.contains(named)),
         "{warnings:?}"
     );
+}
+
+/// The database is away, so each refusal that is not hidden gives one warning. The limit has ten places.
+#[tokio::test(start_paused = true)]
+async fn a_counted_attempt_takes_no_place_in_the_limit() {
+    let log = log::Log::default();
+    let _guard = log.follow();
+    let pool = PgPool::connect_lazy("postgres://infra@127.0.0.1:1/infra").unwrap();
+    let limit = Limit::default();
+    let warnings = || log.text().matches("a refusal has no History entry").count();
+    for (is_limited, expected) in [(false, 12), (true, 12 + 10)] {
+        for _ in 0..12 {
+            let refusals = of(Person::NotSignedIn, "sign_in_refused", is_limited);
+            record_refusal(pool.clone(), limit.clone(), refusals[0]).await;
+        }
+        assert_eq!(warnings(), expected, "limited: {is_limited}");
+    }
+}
+
+/// Nothing can change there, so the refusal is not a change that somebody tried.
+#[tokio::test]
+async fn a_refusal_for_an_address_that_is_no_operation_has_no_entry() {
+    let (api, kept) = planted_api(SIGNED_IN, administrator(true), async || "data");
+    let request = |path| api_request(Method::POST, path, &["https://evil.example"], None);
+    let answer = api.clone().oneshot(request("/api/v1/other")).await.unwrap();
+    assert_eq!(refusal(answer).await, refused(403, "wrong_origin"));
+    assert_eq!(*kept.lock().unwrap(), []);
+    // The same request to the address of a change has an entry, so the test can see one.
+    api.oneshot(request(PATH)).await.unwrap();
+    let expected = of(Person::NotSignedIn, "wrong_origin", true);
+    assert_eq!(*kept.lock().unwrap(), expected);
 }

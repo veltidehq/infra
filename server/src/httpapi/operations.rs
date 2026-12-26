@@ -82,9 +82,19 @@ const VIEW: Access = Access::SignedIn {
     needs_recent_sign_in: false,
 };
 
+const MANAGE_MACHINES: Access = manage_machines(false);
+const CHANGE_MACHINES: Access = manage_machines(true);
+
+const fn manage_machines(needs_recent_sign_in: bool) -> Access {
+    Access::SignedIn {
+        permission: Some(Permission::ManageMachines),
+        needs_recent_sign_in,
+    }
+}
+
 /// Each operation of `api/openapi.yaml` with the same access and the same action. A test compares the two.
 /// NOTE: a route without a row here answers `not_found` to everybody.
-pub static OPERATIONS: [Operation; 5] = [
+pub static OPERATIONS: [Operation; 8] = [
     read("/api/v1/sign-in-methods", Access::Public),
     change(
         Method::POST,
@@ -100,6 +110,19 @@ pub static OPERATIONS: [Operation; 5] = [
         Action::SignOut,
     ),
     read("/api/v1/history-entries", VIEW),
+    read("/api/v1/join-proofs", MANAGE_MACHINES),
+    change(
+        Method::POST,
+        "/api/v1/join-proofs",
+        CHANGE_MACHINES,
+        Action::JoinProofCreated,
+    ),
+    change(
+        Method::DELETE,
+        "/api/v1/join-proofs/{id}",
+        CHANGE_MACHINES,
+        Action::JoinProofWithdrawn,
+    ),
 ];
 
 /// Lets a request pass only when its row in `operations` permits it. Asks for a session only when the row needs one.
@@ -133,6 +156,8 @@ where
                 return Err(Error::SignInTooOld(person));
             }
             request.extensions_mut().insert(session);
+            // For the entry of the change, because not each module may know a session.
+            request.extensions_mut().insert(person);
             let mut answer = next.run(request).await;
             // For the entry of a refusal that the operation itself gives.
             answer.extensions_mut().insert(person);

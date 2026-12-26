@@ -9,7 +9,7 @@ use sqlx::{Connection, PgConnection};
 
 use super::{CURRENT, SESSION_ROWS, TestResult, secrets, signed_in_browser};
 use crate::contract;
-use crate::joining;
+use crate::joining::{self, IDENTITY_CREATED};
 use crate::running_infra::{Infra, guard};
 
 pub const PASSWORD_SET: &str = "password_set host_command done";
@@ -17,13 +17,14 @@ pub const SIGN_IN: &str = "sign_in local_account done";
 const SIGN_OUT: &str = "sign_out local_account done";
 
 /// Each entry, the oldest first, as `sign_in local_account done` or `sign_out not_signed_in refused wrong_origin`.
-const ENTRIES: &str = "SELECT concat_ws(' ', action, person, result, refusal,
+pub const ENTRIES: &str = "SELECT concat_ws(' ', action, person, result, refusal,
         CASE WHEN is_limit_reached THEN 'limit_reached' END)
     FROM history.entries ORDER BY occurred_at, id";
 /// The clock of the database in microseconds.
 const NOW: &str = "SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint";
-const TIMES: &str =
-    "SELECT (extract(epoch FROM occurred_at) * 1000000)::bigint FROM history.entries";
+/// Without the entry of the first start, which is older than the first question of a test.
+const TIMES: &str = "SELECT (extract(epoch FROM occurred_at) * 1000000)::bigint
+    FROM history.entries WHERE action <> 'server_identity_created'";
 /// No other column, so an entry has no address, no header and no text of a request.
 const COLUMNS: &str = "SELECT string_agg(column_name::text, ' ' ORDER BY column_name)
     FROM information_schema.columns WHERE table_schema = 'history' AND table_name = 'entries'";
@@ -63,7 +64,8 @@ pub async fn entries(infra: &Infra) -> TestResult<Vec<String>> {
 async fn container_each_change_has_one_entry() -> TestResult {
     let infra = Infra::start("each_change").await?;
     let (own, pool) = (infra.url.clone(), &infra.database.pool);
-    assert_eq!(entries(&infra).await?, [""; 0], "a start is no change");
+    let first_start = [IDENTITY_CREATED];
+    assert_eq!(entries(&infra).await?, first_start, "the start");
     let before = infra.database.number(NOW).await?;
 
     let old = infra.set_password()?;
@@ -73,7 +75,7 @@ async fn container_each_change_has_one_entry() -> TestResult {
     assert_eq!(again.status, 201, "{again:?}");
     let out = browser.send("DELETE", CURRENT, &[&own]).await?;
     assert_eq!(out.status, 204, "{out:?}");
-    let mut done = vec![PASSWORD_SET, SIGN_IN, SIGN_IN, SIGN_OUT];
+    let mut done = vec![IDENTITY_CREATED, PASSWORD_SET, SIGN_IN, SIGN_IN, SIGN_OUT];
     assert_eq!(entries(&infra).await?, done);
 
     // No change, no entry.

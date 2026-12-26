@@ -8,11 +8,20 @@ The machine counterpart to Armoury. Armoury shows which shipped software is vuln
 
 Container images and application packages belong to Dependencies.
 
-Status: early development. Infra starts and shows its interface with a Light and a Dark theme, and one local account can sign in, but no Machine can join yet.
+Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and an Administrator can create a proof to join. But no Machine can use it yet.
 
 ## Start Infra
 
-You need a container engine with Compose, for example Docker. From a checkout of this repository:
+You need a container engine with Compose, for example Docker. From a checkout of this repository, make [the master key](#the-master-key) one time:
+
+```sh
+grep -qs '^INFRA_MASTER_KEY=' deploy/.env ||
+  (umask 077; printf '\nINFRA_MASTER_KEY=%s\n' "$(openssl rand -base64 32)" >> deploy/.env)
+```
+
+A second run of this command changes nothing, because another key does not fit the same database.
+
+Then start Infra:
 
 ```sh
 docker compose -f deploy/compose.yaml up --build
@@ -28,10 +37,24 @@ Open <http://127.0.0.1:8080> and sign in with this password. Only your own machi
 Safari needs HTTPS, because it does not keep the session cookie from an `http` address.
 A browser sends a cookie to each port of an address. So other programs that you open at `127.0.0.1` also get the session cookie of Infra. When you do not trust them, use Infra through a proxy with a name of its own ("Other computers").
 
+- Without `INFRA_MASTER_KEY`, each Compose command stops with a message, also `down` and `logs`.
 - The database password is `INFRA_DATABASE_PASSWORD`, with the default `infra`. Set it before the first start: PostgreSQL keeps the first password. The port of the database is not published.
 - `GET /healthz` answers when the Server runs. `GET /readyz` answers 200 only when the database answers too and this Server has the database lock.
 - When the database is not available at the start, the Server stops, its log names the cause, and the container engine starts it again.
 - Only one Server can use a database. A second one stops, and its log says that another Server holds the database lock.
+
+### The master key
+
+Infra encrypts each secret that it must keep before it goes to the database. Now this is the private key of its certificate authority, which the Server makes at the first start. The master key is 32 random bytes in base64, and Infra never makes one itself. Give it to the Server in one of two ways, not in both:
+
+- `INFRA_MASTER_KEY` has the key itself. The Compose file uses this one.
+- `INFRA_MASTER_KEY_FILE` has the path of a file with the key, for example a secret of Kubernetes.
+
+Without a key, with both settings, or with a key that is not usable, the Server stops, and its log names the setting.
+
+- **Keep a copy of the key, apart from the database** and from its backups. A person who has both can pretend to be this Server.
+- **Without this key,** Infra does not start with this database again, and nobody can repair that. With another key it also stops: "the master key does not fit this database". It never replaces its certificate authority, because each Machine trusts only that one.
+- **An upgrade** from a version without this setting needs the key before the start.
 
 ### The local account
 
@@ -41,9 +64,19 @@ A browser sends a cookie to each port of an address. So other programs that you 
 - After three wrong passwords in a row, Infra refuses the next attempt for 1 second, and this time doubles after each further one. After ten, it is 15 minutes.
 - **A blocked account:** the limit is for the account, not for each computer. So a person who can open the address can block new sign-ins for everybody. Open sessions continue. The command removes the block, but it ends the sessions too, and it does not help while the attempts continue. Then limit who can open the address, for example in the proxy or the firewall.
 
+### Joining
+
+A new Machine needs a proof to join. An Administrator creates one in Settings, Joining, with an end date of at most 365 days from now. In this version nothing can use a proof yet.
+
+- **Infra shows a proof one time.** The database keeps only a hash of it, so nobody can show it again. When you lose it, withdraw it and create a new one.
+- **A proof works for several Machines** until its end date. The list shows how many Machines used it.
+- **Withdraw** ends a proof at once. Machines that joined with it stay.
+- To create or withdraw a proof, you need a sign-in from the last 15 minutes. The page asks for the password again.
+- The list shows an ended proof for 30 days. Its row stays in the database.
+
 ### The History
 
-The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, and so has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
+The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, each new and each withdrawn proof to join, and the first start of the Server, which makes its certificate authority. So has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
 
 What the History does not show:
 
@@ -65,12 +98,13 @@ Put a proxy with HTTPS before Infra, and set `INFRA_URL` to its address, for exa
 
 ### Without a container
 
-To run the Server without a container, build the interface (`npm ci && npm run build` in `web/`) and start `cargo run --locked --package infra-server` with these settings. For the password, add `-- set-password` to the same command; it needs only the database settings.
+To run the Server without a container, build the interface (`npm ci && npm run build` in `web/`) and start `cargo run --locked --package infra-server` with these settings. For the password, add `-- set-password` to the same command; it needs only the database settings, and no master key.
 
 | Setting | Meaning | Default |
 | --- | --- | --- |
 | `DATABASE_URL` | Address of PostgreSQL 18, for example `postgres://infra@localhost/infra`. A connection pooler must keep sessions, because the lock belongs to one | none, required |
 | `PGPASSWORD` | Database password, when it is not in `DATABASE_URL` | none |
+| `INFRA_MASTER_KEY` or `INFRA_MASTER_KEY_FILE` | See [The master key](#the-master-key) | none, one of them is required |
 | `INFRA_LISTEN` | IP address and port of the Server. For another port, set `INFRA_URL` too | `127.0.0.1:8080` |
 | `INFRA_URL` | Address that people open: `https`, or `http` only for this machine (`localhost` or a loopback address). Without a path | `http://127.0.0.1:8080` |
 | `INFRA_WEB_DIR` | Folder of the built interface | `web/build` |

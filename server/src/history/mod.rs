@@ -29,17 +29,31 @@ pub enum Action {
     SignIn,
     SignOut,
     PasswordSet,
+    JoinProofCreated,
+    JoinProofWithdrawn,
+    /// The certificate authority of the first start.
+    ServerIdentityCreated,
 }
 
 impl Action {
     #[cfg(test)]
-    pub const ALL: [Self; 3] = [Self::SignIn, Self::SignOut, Self::PasswordSet];
+    pub const ALL: [Self; 6] = [
+        Self::SignIn,
+        Self::SignOut,
+        Self::PasswordSet,
+        Self::JoinProofCreated,
+        Self::JoinProofWithdrawn,
+        Self::ServerIdentityCreated,
+    ];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::SignIn => "sign_in",
             Self::SignOut => "sign_out",
             Self::PasswordSet => "password_set",
+            Self::JoinProofCreated => "join_proof_created",
+            Self::JoinProofWithdrawn => "join_proof_withdrawn",
+            Self::ServerIdentityCreated => "server_identity_created",
         }
     }
 }
@@ -51,17 +65,25 @@ pub enum Person {
     /// A command of `infra-server` on the host.
     HostCommand,
     NotSignedIn,
+    /// The Server itself, with nobody there.
+    Infra,
 }
 
 impl Person {
     #[cfg(test)]
-    pub const ALL: [Self; 3] = [Self::LocalAccount, Self::HostCommand, Self::NotSignedIn];
+    pub const ALL: [Self; 4] = [
+        Self::LocalAccount,
+        Self::HostCommand,
+        Self::NotSignedIn,
+        Self::Infra,
+    ];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::LocalAccount => "local_account",
             Self::HostCommand => "host_command",
             Self::NotSignedIn => "not_signed_in",
+            Self::Infra => "infra",
         }
     }
 }

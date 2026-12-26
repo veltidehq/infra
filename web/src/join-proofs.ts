@@ -6,16 +6,7 @@ import { done, refusals } from './server-answers';
 
 type Session = components['schemas']['Session'];
 
-/** TODO: take it from the generated types when the contract has `JoinProof`. */
-export type JoinProof = {
-	id: string;
-	kind: 'agent';
-	created_at: string;
-	expires_at: string;
-	withdrawn_at: string | null;
-	is_valid: boolean;
-	machine_count: number;
-};
+export type JoinProof = components['schemas']['JoinProof'];
 
 /** The clock of the pretend server. With seconds, so that a test sees how the page rounds them. */
 export const NOW = '2026-03-10T09:12:30.500Z';

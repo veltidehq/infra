@@ -36,6 +36,8 @@ reason for each check.
 - Keep `mise run dev` running while you write code, and look at each change there. Copy `mise.local.toml.example` to
   `mise.local.toml` one time. Use `mise run dev --deploy` after a change in `deploy/`.
 - **The Agent never runs there.** Okteto gets only the Server and PostgreSQL.
+- The Server does not start without a master key. `deploy/dev/stack.yaml` has one for test data. For a start on this Mac, set
+  `INFRA_MASTER_KEY="$(openssl rand -base64 32)"` and keep it: another key does not fit the same database.
 - The dev database keeps its data. A saved migration runs at once, so finish it before you save it: PostgreSQL refuses
   a migration that changes after it ran.
 - Each `okteto` and `kubectl` command names its context and namespace. Never use the current context, because this Mac
@@ -50,6 +52,8 @@ reason for each check.
   database code. `modules.json` lists the crates that it may use.
 - `server/`: the Rust server. `src/<module>/`, `migrations/<number>_<module>_<what>.sql`, and `tests/` for
   tests of the whole program. `access` has the local account, sessions and permissions. `httpapi` has the routes and the access list.
+- `server/src/secrets/`: the master key and the only encryption. It has no table. A new kind of secret needs its own `Purpose`.
+- `server/src/machines/`: the certificate authority of the Server, which `main.rs` asks for before the listener, and the proofs to join.
 - `server/src/history/`: the entries of the History, the limit of refusals and the list. `history::record` is the only function that writes an entry.
 - `agent/`: the program on each Machine, which runs as root. Now it only prints its name and version.
 - `web/`: the SvelteKit interface. The server sends the static files of `web/build/`.

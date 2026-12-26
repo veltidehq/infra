@@ -8,8 +8,10 @@
 	interface Props {
 		/** Gives nothing when the session started; then this form goes away. */
 		onsignin: (password: string) => Promise<SignInProblem | undefined>;
+		/** With it, the form is a part of a page, and Cancel closes it. */
+		oncancel?: () => void;
 	}
-	let { onsignin }: Props = $props();
+	let { onsignin, oncancel }: Props = $props();
 	let password = $state('');
 	let problem = $state<SignInProblem>();
 	let isSending = $state(false);
@@ -76,7 +78,12 @@
 			{sentence(problem)}
 		</p>
 	{/if}
-	<Button type="submit" class="mt-6">
-		{isSending ? text.signIn.sending : text.signIn.submit}
-	</Button>
+	<div class="mt-6 flex flex-wrap gap-3">
+		<Button type="submit">
+			{isSending ? text.signIn.sending : text.signIn.submit}
+		</Button>
+		{#if oncancel}
+			<Button variant="secondary" onclick={oncancel}>{text.cancel}</Button>
+		{/if}
+	</div>
 </form>

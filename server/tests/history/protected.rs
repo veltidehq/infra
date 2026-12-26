@@ -72,8 +72,8 @@ async fn container_the_database_refuses_to_change_an_entry() -> TestResult {
     let entries_before = rows(pool, TABLE).await?;
     assert_eq!(
         entries_before.len(),
-        3,
-        "the password, a refusal and a sign-in"
+        4,
+        "the identity, the password, a refusal and a sign-in"
     );
 
     for statement in CHANGES {
@@ -87,7 +87,7 @@ async fn container_the_database_refuses_to_change_an_entry() -> TestResult {
             .await?;
             run(pool, format!("INSERT INTO {COPY} SELECT * FROM {TABLE}")).await?;
             let copy_before = rows(pool, COPY).await?;
-            assert_eq!(copy_before.len(), 3, "{case}");
+            assert_eq!(copy_before.len(), 4, "{case}");
             attempt(pool, &statement.replace(TABLE, COPY), is_replica).await??;
             assert_ne!(rows(pool, COPY).await?, copy_before, "{case}");
             run(pool, format!("DROP TABLE {COPY}")).await?;
@@ -107,18 +107,22 @@ async fn container_the_database_refuses_to_change_an_entry() -> TestResult {
     let out = browser.send("DELETE", CURRENT, &[&infra.url]).await?;
     assert_eq!(out.status, 204, "{out:?}");
     let after = rows(pool, TABLE).await?;
-    assert_eq!(after.len(), 4);
+    assert_eq!(after.len(), 5);
     assert!(entries_before.iter().all(|entry| after.contains(entry)));
     let secrets = secrets(&[&password], &[&browser]);
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }
 
 /// An entry that the page or a later export cannot explain: a value that Infra does not know, or half a refusal.
-const WITHOUT_MEANING: [(&str, &str); 9] = [
-    // NOTE: `CHECK (action IN (...))` accepts NULL, so each of these three needs `NOT NULL` too.
+const WITHOUT_MEANING: [(&str, &str); 10] = [
+    // NOTE: a `CHECK` accepts NULL, so each of these four needs `NOT NULL` too.
     ("no action", "NULL, 'local_account', 'done', NULL, false"),
     ("no person", "'sign_in', NULL, 'done', NULL, false"),
     ("no result", "'sign_in', 'local_account', NULL, NULL, false"),
+    (
+        "no answer about the limit",
+        "'sign_in', 'local_account', 'done', NULL, NULL",
+    ),
     (
         "an unknown action",
         "'machine_added', 'local_account', 'done', NULL, false",
@@ -145,6 +149,10 @@ const WITHOUT_MEANING: [(&str, &str); 9] = [
     ),
 ];
 
+/// The default gives the time, so only a statement that names the column can leave it out.
+const WITHOUT_TIME: &str = "INSERT INTO history.entries (id, occurred_at, action, person, result)
+    VALUES (gen_random_uuid(), NULL, 'sign_in', 'local_account', 'done')";
+
 #[tokio::test]
 async fn container_the_database_refuses_an_entry_without_meaning() -> TestResult {
     let infra = Infra::start("meaning").await?;
@@ -168,7 +176,13 @@ async fn container_the_database_refuses_an_entry_without_meaning() -> TestResult
         let refused = run(pool, insert(values)).await;
         assert!(refused.is_err(), "the database accepts {name}");
     }
-    assert_eq!(entries(&infra).await?.len(), 2);
+    let refused = run(pool, WITHOUT_TIME.to_owned()).await;
+    assert!(refused.is_err(), "the database accepts no time");
+    assert_eq!(
+        entries(&infra).await?.len(),
+        3,
+        "the identity and the two good ones"
+    );
     let password = infra.set_password()?;
     infra.stop_without_a_secret_in_the_log(&[password]).await
 }

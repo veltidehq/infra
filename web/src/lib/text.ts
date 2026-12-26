@@ -7,6 +7,7 @@ export const text = {
 	skipToDetail: 'Skip to the detail',
 	navigation: 'Main',
 	backTo: (page: string) => `Back to ${page}`,
+	cancel: 'Cancel',
 
 	home: {
 		title: 'Home',
@@ -20,7 +21,7 @@ export const text = {
 		summary: 'Nobody can edit or delete an entry. Entries stay for one year.',
 		detailTitle: 'What the History keeps',
 		detail: [
-			'Each sign-in, each sign-out and each new password has an entry. A request to change something that Infra refused has one too.',
+			'Each sign-in, each sign-out, each new password and each change of a proof to join has an entry. So has the first start of Infra, which makes the identity of the Server. A request to change something that Infra refused has one too.',
 			'Without a session, Infra keeps ten refusals of one kind in ten minutes. So nobody can fill the History from outside.',
 			'The days and the times are in the time zone of this browser.'
 		],
@@ -35,12 +36,22 @@ export const text = {
 		actions: {
 			sign_in: { done: 'Signed in', refused: 'Sign-in refused' },
 			sign_out: { done: 'Signed out', refused: 'Sign-out refused' },
-			password_set: { done: 'New password set', refused: 'New password refused' }
+			password_set: { done: 'New password set', refused: 'New password refused' },
+			join_proof_created: { done: 'Proof to join created', refused: 'New proof to join refused' },
+			join_proof_withdrawn: {
+				done: 'Proof to join withdrawn',
+				refused: 'Withdrawal of a proof to join refused'
+			},
+			server_identity_created: {
+				done: 'Identity of the Server created',
+				refused: 'New identity of the Server refused'
+			}
 		},
 		people: {
 			local_account: 'Local account',
 			host_command: 'Command on the host',
-			not_signed_in: 'Not signed in'
+			not_signed_in: 'Not signed in',
+			infra: 'Infra'
 		},
 		/** For a code that is not here, the page uses `unknown`. */
 		refusals: {
@@ -56,7 +67,63 @@ export const text = {
 	},
 	settings: {
 		title: 'Settings',
-		summary: 'Your own settings are here.'
+		summary: 'The settings of Infra and your own ones are here.'
+	},
+	joining: {
+		title: 'Joining',
+		summary: 'Proofs for new Machines',
+		detail:
+			'A new Machine needs a proof to join Infra. One proof works for several Machines until its end date.',
+		create: 'Create a proof to join',
+		none: 'There are no proofs to join yet.',
+		failed: 'Infra cannot show the proofs to join.',
+		tryAgain: 'Try again',
+		trying: 'Trying…',
+		kinds: { agent: 'Agent' },
+		ends: 'Ends on',
+		made: 'Made on',
+		endedTitle: 'Ended in the last 30 days',
+		ended: 'Ended on',
+		withdrawn: 'Withdrawn on',
+		machines: (count: number) => {
+			if (count === 0) return 'No Machine used it yet';
+			return count === 1 ? '1 Machine' : `${count} Machines`;
+		},
+
+		needsSignIn: 'This needs a sign-in from the last 15 minutes.',
+		signInAgain: 'Sign in again to save this. What you entered stays here.',
+
+		form: {
+			title: 'New proof to join',
+			end: (zone: string) => `End date and time in ${zone}, at most 365 days from now`,
+			submit: 'Create',
+			sending: 'Creating…',
+			empty: 'Enter a date and a time.',
+			notPermitted: 'Enter a time that is in the future and at most 365 days from now.',
+			skipped: 'The clocks change at this time and skip it, so enter another one.',
+			lost: 'Infra gave no useful answer. The proof is possibly in the list, and nobody can show it. Press Cancel, and withdraw it there.',
+			refused: 'Infra refused this and created no proof. Reload the page and try again.'
+		},
+		created: {
+			title: 'The new proof to join',
+			onlyNow: 'Infra shows this proof only now. Copy it before you go on.',
+			use: (end: string) =>
+				`Everybody who has it can let the Agent of a new Machine join until ${end}.`,
+			copy: 'Copy',
+			copied: 'Copied',
+			copyFailed: 'Select the proof and copy it.',
+			done: 'Done'
+		},
+		withdrawal: {
+			open: 'Withdraw',
+			openFor: (end: string) => `Withdraw the proof that ends on ${end}`,
+			sentence: 'No new Machine can join with this proof. Machines that joined stay.',
+			confirm: 'Confirm',
+			sending: 'Withdrawing…',
+			tryAgain: 'Try again',
+			failed: 'Infra did not confirm the withdrawal. The proof is possibly still valid.',
+			done: 'The proof is withdrawn.'
+		}
 	},
 	personal: {
 		title: 'Personal',
@@ -139,6 +206,12 @@ export function timeInWords(time: number, now: number): string {
 export function dayAndTimeInWords(time: string): { day: string; time: string } {
 	const date = new Date(time);
 	return { day: fullDay.format(date), time: clock.format(date) };
+}
+
+/** "10 March 2026, 09:12", in the time zone of the browser. */
+export function momentInWords(moment: string): string {
+	const { day, time } = dayAndTimeInWords(moment);
+	return `${day}, ${time}`;
 }
 
 /** The reason of a refusal, from its code in the History. */

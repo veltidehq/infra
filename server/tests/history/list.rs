@@ -9,14 +9,14 @@ use crate::{TestResult, refusal, refused, secrets, signed_in_browser};
 const LIST: &str = "/api/v1/history-entries";
 const PAGE: usize = 25;
 
-// 48 older entries, so that the second page is full and the last one. Three in a row have the same time.
+// 47 older entries, so that the second page is full and the last one. Three in a row have the same time.
 // NOTE: one statement, because `now()` of a second one can be in the next second, and then no times are equal.
 const OLDER: &str = "
     INSERT INTO history.entries (id, occurred_at, action, person, result, refusal, is_limit_reached)
     SELECT gen_random_uuid(),
         date_trunc('second', now()) - interval '1 hour' - interval '1 minute' * (number / 3),
         kind.action, kind.person, kind.result, kind.refusal, number % 10 = 9
-    FROM generate_series(0, 47) AS number
+    FROM generate_series(0, 46) AS number
     JOIN (VALUES (0, 'sign_in', 'local_account', 'done', NULL),
             (1, 'sign_out', 'not_signed_in', 'refused', 'wrong_origin'))
         AS kind (remainder, action, person, result, refusal) ON kind.remainder = number % 2";
@@ -53,7 +53,11 @@ async fn container_the_list_has_pages_of_25() -> TestResult {
     let pool = &infra.database.pool;
     sqlx::raw_sql(WITHOUT_INDEX).execute(pool).await?;
     let expected = expected(&infra).await?;
-    assert_eq!(expected.len(), 2 * PAGE, "48, the password and the sign-in");
+    assert_eq!(
+        expected.len(),
+        2 * PAGE,
+        "47, the identity, the password and the sign-in"
+    );
     let same_time = |one: usize| expected[one]["occurred_at"] == expected[one + 1]["occurred_at"];
     assert!(
         same_time(PAGE - 1),
@@ -99,8 +103,12 @@ async fn container_a_bad_cursor_is_refused() -> TestResult {
     assert_eq!(good.status, 200, "{good:?}");
     let good = good.json()?;
     let older = good["history_entries"].as_array().ok_or("no entries")?;
-    assert_eq!(older.len(), 2, "the password and the old entry");
-    assert_eq!(older[1]["occurred_at"], "2025-12-31T23:30:05.000123Z");
+    assert_eq!(
+        older.len(),
+        3,
+        "the password, the identity and the old entry"
+    );
+    assert_eq!(older[2]["occurred_at"], "2025-12-31T23:30:05.000123Z");
 
     let unknown = Uuid::now_v7();
     for (name, query) in [

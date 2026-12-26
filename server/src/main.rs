@@ -3,6 +3,8 @@
 mod access;
 mod history;
 mod httpapi;
+mod machines;
+mod secrets;
 
 use std::env;
 use std::io::Write;
@@ -24,11 +26,10 @@ use tracing_subscriber::EnvFilter;
 use url::{Host, Url};
 use uuid::Uuid;
 
+use secrets::MasterKey;
+
 // The other crates of the stack: later stories call them, and Cargo warns about an unused dependency.
-use {
-    infra_protocol as _, jiff as _, openidconnect as _, rcgen as _, reqwest as _, riverqueue as _,
-    tokio_rustls as _, x509_parser as _,
-};
+use {infra_protocol as _, openidconnect as _, reqwest as _, riverqueue as _, tokio_rustls as _};
 
 const USAGE: &str = "Usage:
   infra-server               start the Server
@@ -76,6 +77,7 @@ struct Config {
     /// The `Origin` of each page of Infra, from `INFRA_URL`.
     origin: HeaderValue,
     web: PathBuf,
+    master_key: MasterKey,
 }
 
 enum LockAttempt {
@@ -160,7 +162,7 @@ async fn run() -> Result<()> {
     let lock_session = format!("infra-server-lock {}", Uuid::now_v7());
     let lock_options = config.database.clone().application_name(&lock_session);
     let lock = tokio::select! {
-        lock = lock_and_migrate(&lock_options) => lock?,
+        lock = open_database(&lock_options, &config.master_key) => lock?,
         () = stop_signal(&mut terminate, &mut interrupt) => return Ok(()),
     };
     // NOTE: this owns the lock until the process ends, so the lock also covers the last requests.
@@ -240,6 +242,7 @@ fn read_config(setting: impl Fn(&str) -> Option<String>) -> Result<Config> {
         listen,
         origin,
         web,
+        master_key: MasterKey::read(setting)?,
     })
 }
 
@@ -295,6 +298,20 @@ fn read_origin(setting: Option<String>) -> Result<HeaderValue> {
     );
     HeaderValue::try_from(url.origin().ascii_serialization())
         .map_err(|_| anyhow!("INFRA_URL is not usable as an origin"))
+}
+
+/// Also makes or checks the identity of this Server, so that no Server listens without it.
+async fn open_database(options: &PgConnectOptions, key: &MasterKey) -> Result<PgConnection> {
+    let mut connection = lock_and_migrate(options).await?;
+    timeout(
+        DATABASE_LIMIT,
+        machines::ensure_identity(&mut connection, key),
+    )
+    .await
+    .map_err(|_| anyhow!("no answer in {} s", DATABASE_LIMIT.as_secs()))
+    .and_then(|answer| Ok(answer?))
+    .context("cannot open the identity of this Server")?;
+    Ok(connection)
 }
 
 /// The migrations use the connection of the lock, so they can never run without it.
@@ -405,6 +422,8 @@ async fn stop_signal(terminate: &mut Signal, interrupt: &mut Signal) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
 
     fn config(listen: Option<&str>) -> Result<Config> {
         let web = env::temp_dir().join(format!("infra-config-{}", std::process::id()));
@@ -414,6 +433,7 @@ mod tests {
             "DATABASE_URL" => Some("postgres://infra@localhost/infra?sslmode=require".to_owned()),
             "INFRA_WEB_DIR" => web.to_str().map(str::to_owned),
             "INFRA_LISTEN" => listen.map(str::to_owned),
+            secrets::KEY => Some(STANDARD.encode([0; 32])),
             _ => None,
         });
         std::fs::remove_dir_all(&web)?;

@@ -1,0 +1,229 @@
+// Browser tests: a change of a proof to join that a new sign-in, Cancel, a second press or a refusal interrupts.
+import type { Page } from '@playwright/test';
+import {
+	PASSWORD,
+	administrator,
+	answers,
+	countLimeButtons,
+	expect,
+	expectSeen,
+	hold,
+	test
+} from './built-interface';
+import { daysFromNow, joinProof, useServerClock } from './join-proofs';
+
+const NEEDS_SIGN_IN = 'This needs a sign-in from the last 15 minutes.';
+const CONFIRMATION = 'No new Machine can join with this proof. Machines that joined stay.';
+
+const detail = (page: Page) => page.locator('main');
+const button = (page: Page, name: string | RegExp) =>
+	detail(page).getByRole('button', { name, exact: true });
+const createProof = (page: Page) => button(page, 'Create a proof to join');
+const withdraw = (page: Page) => button(page, /^Withdraw /);
+const endField = (page: Page) => detail(page).locator('input[type="datetime-local"]');
+const passwordField = (page: Page) => detail(page).getByLabel('Password', { exact: true });
+const codeBlock = (page: Page) => detail(page).locator('pre, code');
+const confirmation = (page: Page) => detail(page).getByText(CONFIRMATION, { exact: true });
+const missingPage = (page: Page) =>
+	page.getByRole('heading', { level: 1, name: 'This page does not exist.' });
+
+test.beforeEach(async ({ page, server }) => {
+	await useServerClock(page);
+	server.joining.all = [joinProof(daysFromNow(30), daysFromNow(-1), 3)];
+	await page.goto('/settings/joining');
+	await expectSeen(withdraw(page));
+});
+
+test('Cancel of the password form puts the focus back on the button that opened it', async ({
+	page,
+	server
+}) => {
+	server.session = { ...administrator, is_recent: false };
+	for (const opener of [createProof(page), withdraw(page)]) {
+		await opener.click();
+		// A person hears why the password is necessary, before the fields.
+		await expect(detail(page).getByText(NEEDS_SIGN_IN, { exact: true })).toBeFocused();
+		await button(page, 'Cancel').click();
+		await expect(passwordField(page)).toHaveCount(0);
+		await expect(opener).toBeFocused();
+	}
+	expect(server.signIns).toEqual([]);
+});
+
+test('Create sends one request, and Cancel waits for the proof that only its answer has', async ({
+	page,
+	server
+}) => {
+	await createProof(page).click();
+	const created = joinProof(daysFromNow(7), daysFromNow(0));
+	const held = hold((route) =>
+		route.fulfill({ status: 201, json: { join_proof: created, token: 'infra-agent.a.b' } })
+	);
+	server.joining.createAnswer = held.answer;
+	await button(page, 'Create').focus();
+	await page.keyboard.press('Enter');
+	await expectSeen(button(page, 'Creating…'));
+	await page.keyboard.press('Enter');
+	await button(page, 'Cancel').click({ force: true });
+	await expect(endField(page)).toBeVisible();
+	held.release();
+	await expectSeen(codeBlock(page));
+	expect(server.joining.created).toHaveLength(1);
+});
+
+test('a refusal that made no proof does not say that the list possibly has one', async ({
+	page,
+	server
+}) => {
+	server.joining.createAnswer = answers.invalidRequest;
+	await createProof(page).click();
+	await button(page, 'Create').click();
+	await expectSeen(page.getByRole('alert'));
+	await expect(page.getByRole('alert')).toContainText('created no proof');
+	await expect(page.getByRole('alert')).not.toContainText('possibly');
+	await expect(endField(page)).toBeVisible();
+});
+
+test('a sign-in that is too old at Confirm asks for the password, and the proof stays', async ({
+	page,
+	server
+}) => {
+	await withdraw(page).click();
+	await expect(confirmation(page)).toBeFocused();
+	server.session = { ...administrator, is_recent: false };
+	await button(page, 'Confirm').click();
+	await expectSeen(detail(page).getByText(NEEDS_SIGN_IN, { exact: true }));
+	await expect(confirmation(page)).toHaveCount(0);
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	expect(await countLimeButtons(page)).toBe(1);
+	await button(page, 'Cancel').click();
+	await expect(withdraw(page)).toBeFocused();
+});
+
+test('Cancel after a withdrawal without an answer shows the state of the Server', async ({
+	page,
+	server
+}) => {
+	// The Server withdrew the proof, and its answer did not arrive.
+	server.joining.withdrawAnswer = (route) => {
+		const [proof] = server.joining.all;
+		Object.assign(proof ?? {}, { withdrawn_at: daysFromNow(0), is_valid: false });
+		return answers.networkError(route);
+	};
+	await withdraw(page).click();
+	await button(page, 'Confirm').click();
+	await expectSeen(page.getByRole('alert'));
+	await button(page, 'Cancel').click();
+	await expect(detail(page).getByRole('heading', { name: /^Ended/ })).toBeVisible();
+	await expect(withdraw(page)).toHaveCount(0);
+	await expect(page.getByRole('heading', { level: 2, name: 'Joining' })).toBeFocused();
+});
+
+test('a sign-in that answers after Cancel opens nothing', async ({ page, server }) => {
+	server.session = { ...administrator, is_recent: false };
+	for (const opener of [createProof(page), withdraw(page)]) {
+		const held = hold((route) => route.fulfill({ status: 201, json: administrator }));
+		server.signInAnswer = held.answer;
+		await opener.click();
+		await passwordField(page).fill(PASSWORD);
+		await button(page, 'Sign in').click();
+		await button(page, 'Cancel').click();
+		await expect(opener).toBeFocused();
+		const answered = page.waitForResponse((answer) => answer.status() === 201);
+		held.release();
+		await (await answered).finished();
+		await page.evaluate(() => new Promise(requestAnimationFrame));
+		await expect(endField(page).or(confirmation(page))).toHaveCount(0);
+		await expect(opener).toBeFocused();
+	}
+	expect(server.signIns).toHaveLength(2);
+});
+
+test('Cancel and Escape wait for a withdrawal that is on its way', async ({ page, server }) => {
+	const held = hold(answers.databaseDown);
+	server.joining.withdrawAnswer = held.answer;
+	await withdraw(page).click();
+	await button(page, 'Confirm').click();
+	await expectSeen(button(page, 'Withdrawing…'));
+	await button(page, 'Cancel').click({ force: true });
+	await page.keyboard.press('Escape');
+	await expectSeen(confirmation(page));
+	await expect(createProof(page)).toHaveCount(0);
+	held.release();
+	await expectSeen(page.getByRole('alert'));
+	expect(server.joining.withdrawn).toHaveLength(1);
+});
+
+test('an old list that comes late does not replace the new one', async ({ page, server }) => {
+	const old = hold((route) => route.fulfill({ json: { join_proofs: [] } }));
+	server.joining.listAnswer = old.answer;
+	await page.reload();
+	await createProof(page).click();
+	await expect.poll(() => server.joining.listAsked).toBe(2);
+	server.joining.listAnswer = undefined;
+	await button(page, 'Create').click();
+	await button(page, 'Done').click();
+	await expect(withdraw(page)).toHaveCount(2);
+	const answered = page.waitForResponse(/join-proofs$/);
+	old.release();
+	await (await answered).finished();
+	await page.evaluate(() => new Promise(requestAnimationFrame));
+	await expect(withdraw(page)).toHaveCount(2);
+});
+
+for (const isOpen of [true, false]) {
+	const when = isOpen ? 'closes' : 'does not open';
+	test(`a confirmation ${when} when a new list does not have its proof as valid`, async ({
+		page,
+		server
+	}) => {
+		// The Server withdrew the proof, and its answer did not arrive.
+		server.joining.withdrawAnswer = (route) => {
+			const [proof] = server.joining.all;
+			Object.assign(proof ?? {}, { withdrawn_at: daysFromNow(0), is_valid: false });
+			return answers.networkError(route);
+		};
+		await withdraw(page).click();
+		await button(page, 'Confirm').click();
+		await expectSeen(page.getByRole('alert'));
+		const list = hold((route) => route.fulfill({ json: { join_proofs: server.joining.list } }));
+		const session = hold((route) => route.fulfill({ json: administrator }));
+		server.joining.listAnswer = list.answer;
+		await button(page, 'Cancel').click();
+		if (!isOpen) server.sessionAnswer = session.answer;
+		await withdraw(page).click();
+		if (isOpen) await expect(confirmation(page)).toBeFocused();
+		list.release();
+		await expect(withdraw(page)).toHaveCount(0);
+		session.release();
+		// Only the end of the change moves the focus there, so both answers are in the page now.
+		await expect(page.getByRole('heading', { level: 2, name: 'Joining' })).toBeFocused();
+		await expect(confirmation(page)).toHaveCount(0);
+		await expectSeen(createProof(page));
+	});
+}
+
+for (const { name, open, send } of [
+	{ name: 'Create', open: createProof, send: 'Create' },
+	{ name: 'a withdrawal', open: withdraw, send: 'Confirm' }
+]) {
+	test(`a session that ended before ${name} leads to the sign-in page`, async ({
+		page,
+		server
+	}) => {
+		await open(page).click();
+		await expect(button(page, send)).toBeVisible();
+		server.session = undefined;
+		await button(page, send).click();
+		await expectSeen(page.getByText('Your session ended.'));
+	});
+
+	test(`a Role that a person lost before ${name} closes the panel`, async ({ page, server }) => {
+		await open(page).click();
+		await expect(button(page, send)).toBeVisible();
+		server.session = { ...administrator, roles: [] };
+		await button(page, send).click();
+		await expectSeen(missingPage(page));
+		await expect(page.getByRole('alert')).toHaveCount(0);
+	});
+}

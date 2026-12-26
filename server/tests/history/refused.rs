@@ -11,7 +11,7 @@ use tokio::time::sleep;
 use super::saved_together::{ENTRY_FAILS, REFUSAL};
 use super::{PASSWORD_SET, entries};
 use crate::contract;
-use crate::joining::address_of;
+use crate::joining::{IDENTITY_CREATED, address_of};
 use crate::running_infra::{Infra, guard};
 use crate::{
     CURRENT, FAILURES, SESSIONS, TestResult, refusal, refused, secrets, signed_in_browser,
@@ -36,7 +36,7 @@ async fn container_each_refused_change_has_an_entry() -> TestResult {
     let infra = Infra::start("refused").await?;
     let own = infra.url.clone();
     let mut browser = infra.browser();
-    let mut expected = Vec::new();
+    let mut expected = vec![IDENTITY_CREATED.to_owned()];
 
     let no_password = browser.sign_in(&wrong_password()).await?;
     assert_eq!(refusal(&no_password), refused(401, "sign_in_refused"));
@@ -146,7 +146,7 @@ async fn container_a_refusal_stays_when_its_entry_fails() -> TestResult {
     let with_entry = browser.sign_in(&wrong_password()).await?;
     assert_eq!(refusal(&with_entry), refused(401, "sign_in_refused"));
     let before = entries(&infra).await?;
-    assert_eq!(before.len(), 2, "{before:?}");
+    assert_eq!(before.len(), 3, "{before:?}");
     assert!(!has_warning(&infra.log()?, "sign_in", "sign_in_refused"));
 
     for statement in [REFUSAL, ENTRY_FAILS.plant] {
@@ -270,12 +270,16 @@ async fn container_a_closed_connection_hides_nothing() -> TestResult {
     let begin = Instant::now();
     let kept = loop {
         let kept = entries(&infra).await?;
-        if kept.len() > 1 || begin.elapsed() > Duration::from_secs(10) {
+        if kept.len() > 2 || begin.elapsed() > Duration::from_secs(10) {
             break kept;
         }
         sleep(Duration::from_millis(50)).await;
     };
-    let expected = [PASSWORD_SET.to_owned(), entry("sign_in", "sign_in_refused")];
+    let expected = [
+        IDENTITY_CREATED.to_owned(),
+        PASSWORD_SET.to_owned(),
+        entry("sign_in", "sign_in_refused"),
+    ];
     assert_eq!(kept, expected);
     assert_eq!(infra.database.number(FAILURES).await?, 1);
     infra.stop_without_a_secret_in_the_log(&[password]).await
@@ -294,7 +298,11 @@ async fn container_a_stop_waits_for_the_entry_of_a_closed_connection() -> TestRe
         sleep(Duration::from_millis(5)).await;
     }
     let log = infra.stop_program()?;
-    let expected = [PASSWORD_SET.to_owned(), entry("sign_in", "sign_in_refused")];
+    let expected = [
+        IDENTITY_CREATED.to_owned(),
+        PASSWORD_SET.to_owned(),
+        entry("sign_in", "sign_in_refused"),
+    ];
     assert_eq!(entries(&infra).await?, expected);
     assert!(!log.contains(&password), "the log has the password");
     guard::check(&infra.database.pool).await?;

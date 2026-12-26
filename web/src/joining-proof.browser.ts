@@ -153,15 +153,29 @@ test('Infra shows a proof one time: not after Done, a reload, another page or a 
 	await expect(rows(page)).toHaveCount(3);
 	expect(await hasProof(), 'a proof is there after Done').toBe(false);
 
-	// A new sign-in.
+	// A new sign-in, without Done.
+	await createOne(page);
+	expect(tokens).toHaveLength(4);
 	await sidebar(page).getByRole('button').click();
 	await page.getByRole('menuitem', { name: 'Sign out' }).click();
 	await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
 	await page.getByRole('button', { name: 'Sign in' }).click();
 	await expect(page).toHaveURL('/settings/joining');
-	await expect(rows(page)).toHaveCount(3);
+	await expect(rows(page)).toHaveCount(4);
 	await expect(codeBlock(page)).toHaveCount(0);
 	expect(await hasProof(), 'a proof is there after a new sign-in').toBe(false);
+});
+
+test('a page that the browser keeps for Back does not have the proof', async ({ page, server }) => {
+	await page.goto('/settings/joining');
+	await createOne(page);
+	// The browser of the test does not keep a page, so this is only the event of a page that it keeps.
+	await page.evaluate(() =>
+		window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+	);
+	await expect(codeBlock(page)).toHaveCount(0);
+	expect(hasOneOf(await page.content(), server.joining.tokens), 'the page has it').toBe(false);
+	await expectSeen(createProof(page));
 });
 
 test('a proof is never in the address, the storage of the browser or a cookie', async ({

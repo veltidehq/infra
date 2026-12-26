@@ -5,7 +5,7 @@ use super::*;
 const PROOFS: &str = "/api/v1/join-proofs";
 
 /// What the form sends. The session is planted, so the request needs no cookie.
-fn create_request(body: String) -> Request {
+pub fn create_request(body: String) -> Request {
     let mut request = api_request(Method::POST, PROOFS, &[INFRA], None);
     let json = HeaderValue::from_static("application/json");
     request.headers_mut().insert(CONTENT_TYPE, json);
@@ -19,7 +19,7 @@ fn withdraw_request(id: &str) -> Request {
 }
 
 /// An end date in 7 days, as RFC 3339 in UTC. The clock is the real one, also when the test stops the other clock.
-fn end_date() -> String {
+pub fn end_date() -> String {
     let in_7_days = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(7 * 24);
     in_7_days.to_string()
 }

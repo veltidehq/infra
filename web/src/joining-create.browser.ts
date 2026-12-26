@@ -124,6 +124,14 @@ for (const { name, value } of [
 	});
 }
 
+test('Create sends an end date that is almost 365 days from now', async ({ page, server }) => {
+	await openForm(page);
+	await endField(page).fill('2027-03-10T09:12');
+	await create(page).click();
+	await expectSeen(codeBlock(page));
+	expect(server.joining.created).toEqual(['2027-03-10T09:12:00.000Z']);
+});
+
 test('an end date that only the Server refuses gets the same sentence, and stays', async ({
 	page,
 	server

@@ -2,8 +2,10 @@
 import type { Locator, Page } from '@playwright/test';
 import {
 	type Answer,
+	type HistoryEntry,
 	PASSWORD,
 	answers,
+	countLime,
 	countLimeButtons,
 	expect,
 	expectSeen,
@@ -43,6 +45,8 @@ const busy = (page: Page) =>
 const skeleton = (page: Page) => list(page).locator('[aria-hidden=true] div:empty');
 /** The titles and the rows of the list, in the order of the page. */
 const titlesAndRows = (page: Page) => list(page).getByRole('heading').or(rows(page));
+/** Each element of the list, because a link or a text can be lime too. */
+const countLimeInList = (page: Page) => countLime(list(page).locator('*'));
 const width = async (locator: Locator) => (await locator.boundingBox())?.width;
 
 /** A person can read it after a scroll to it. */
@@ -117,6 +121,7 @@ test('the entries are below a title for each day, the newest first, and a row sa
 		await expectSeen(row.getByRole('time'));
 		// Only a refusal has a reason, and only the entry at the limit says that more can follow.
 		await expect(row.getByRole('paragraph')).toHaveCount(texts.length);
+		if (!texts.includes(MORE_CAN_FOLLOW)) await expect(row).not.toContainText(MORE_CAN_FOLLOW);
 	}
 	// The row shows the minute, and the element has the time in a form that HTML permits.
 	const time = rows(page).nth(1).getByRole('time');
@@ -124,6 +129,32 @@ test('the entries are below a title for each day, the newest first, and a row sa
 	// The words of the API are not for a person.
 	await expect(list(page)).not.toContainText('_');
 	expect(server.historyAsked).toEqual([null]);
+});
+
+test('each action and each person has its words', async ({ page, server }) => {
+	const said = {
+		'join_proof_created local_account': ['Proof to join created', 'Local account'],
+		'join_proof_withdrawn local_account': ['Proof to join withdrawn', 'Local account'],
+		'server_identity_created infra': ['Identity of the Server created', 'Infra'],
+		'join_proof_created not_signed_in signed_out': ['New proof to join refused', 'Not signed in'],
+		'join_proof_withdrawn local_account sign_in_too_old': [
+			'Withdrawal of a proof to join refused',
+			'Local account',
+			REASONS.sign_in_too_old
+		]
+	};
+	type Words = [HistoryEntry['action'], HistoryEntry['person'], string?];
+	server.history = Object.keys(said).map((words, number) => {
+		const [action, person, refusal] = words.split(' ') as Words;
+		return entry(`2026-03-10T09:${59 - number}:00.000000Z`, action, person, refusal);
+	});
+	await page.goto('/history');
+	await expect(rows(page)).toHaveCount(Object.keys(said).length);
+	for (const [number, texts] of Object.values(said).entries()) {
+		for (const text of texts) {
+			await expectSeen(rows(page).nth(number).getByText(text, { exact: true }));
+		}
+	}
 });
 
 test('each refusal has its reason in words', async ({ page, server }) => {
@@ -185,6 +216,8 @@ test('more than 25 entries are on pages, and the page is in the address', async 
 	await expect(rows(page)).toHaveCount(5);
 	await expect(title(page)).toBeFocused();
 	await expect(older(page)).toHaveCount(0);
+	await expect(newest(page)).toHaveCount(1);
+	expect(await countLimeInList(page)).toBe(0);
 	expect(server.historyAsked).toEqual([null, second, third]);
 
 	server.historyAsked = [];
@@ -215,6 +248,9 @@ test('the page shows a skeleton until the answer, and says when there is no entr
 	await expect(busy(page)).toHaveCount(1);
 	await expectSeen(skeleton(page).first());
 	await expectSeen(skeleton(page).last());
+	const colour = (locator: Locator) =>
+		locator.evaluate((element) => getComputedStyle(element).backgroundColor);
+	expect(await colour(skeleton(page).first())).not.toBe(await colour(list(page)));
 	await expectSeen(list(page).getByText(SUMMARY, { exact: true }));
 	await expect(rows(page)).toHaveCount(0);
 	await expect(page.getByText(NO_ENTRIES)).toHaveCount(0);
@@ -245,6 +281,7 @@ for (const { name, answer } of [
 		// The page waits 5 s for an answer.
 		await expect(page.getByRole('alert')).toBeVisible({ timeout: 15_000 });
 		await expect(page.getByRole('alert')).toHaveText(FAILED);
+		await expectSeen(page.getByRole('alert'));
 		// Try again is the only button of this page, and it is not the lime one either.
 		await expectSeen(tryAgain(page));
 		expect(await countLimeButtons(page)).toBe(0);
@@ -273,6 +310,7 @@ test('Try again asks one time, says that it tries, and says a second failure aga
 	await tryAgain(page).focus();
 	await page.keyboard.press('Enter');
 	await expectSeen(trying);
+	expect(await countLimeInList(page)).toBe(0);
 	await expect(trying).toHaveAttribute('aria-disabled', 'true');
 	await page.keyboard.press('Enter');
 
@@ -297,7 +335,8 @@ test('an address that Infra refuses gives an alert with a link to the newest ent
 	await page.reload();
 	// The page has its own sentence. The one of the server is not for a person.
 	await expect(page.getByRole('alert')).toHaveText(NOT_READABLE);
-	expect(await countLimeButtons(page)).toBe(0);
+	await expectSeen(page.getByRole('alert'));
+	expect(await countLimeInList(page)).toBe(0);
 	await expect(rows(page)).toHaveCount(0);
 	await expect(tryAgain(page)).toHaveCount(0);
 	await newest(page).click();
@@ -352,11 +391,17 @@ for (const size of [
 		// `expectReadable` does not see a text that its own box cuts off.
 		const texts = rows(page).getByRole('paragraph').or(rows(page).getByRole('time'));
 		const cutOff = await texts.evaluateAll((elements) =>
-			elements.filter((one) => one.scrollWidth > one.clientWidth).map((one) => one.textContent)
+			elements
+				.filter((one) => one.scrollWidth > one.clientWidth || one.scrollHeight > one.clientHeight)
+				.map((one) => one.textContent)
 		);
 		expect(cutOff).toEqual([]);
 		await expectReadable(older(page));
-		await expectReadable(detail(page).getByRole('paragraph').first());
+		await expectReadable(list(page).getByText(SUMMARY, { exact: true }));
+		await expect(detail(page).getByRole('paragraph')).toHaveCount(3);
+		for (const paragraph of await detail(page).getByRole('paragraph').all()) {
+			await expectReadable(paragraph);
+		}
 		const above = await list(page).boundingBox();
 		const below = await detail(page).boundingBox();
 		expect(below?.y).toBeGreaterThanOrEqual((above?.y ?? 0) + (above?.height ?? Infinity));

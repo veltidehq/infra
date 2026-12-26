@@ -379,7 +379,9 @@ fn api_for_administrator(port: u16) -> Router {
     let url = format!("postgres://infra@127.0.0.1:{port}/infra");
     let administrator = || Session::planted(vec![access::Role::Administrator], true);
     api(
-        access::api_routes().merge(history::api_routes()),
+        access::api_routes()
+            .merge(history::api_routes())
+            .merge(machines::api_routes()),
         &OPERATIONS,
         move |_| async move { Ok(administrator()) },
         async |_| {},
