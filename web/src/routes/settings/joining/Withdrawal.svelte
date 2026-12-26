@@ -40,7 +40,7 @@
 	}
 
 	function cancelWithEscape(event: KeyboardEvent) {
-		// An open menu or tooltip takes the key first.
+		// An open menu or tooltip takes the key first. It listens on the document, which gets the key before the window.
 		if (event.key === 'Escape' && !event.defaultPrevented) cancel();
 	}
 
@@ -52,7 +52,7 @@
 	onMount(() => sentence.focus());
 </script>
 
-<svelte:document onkeydown={cancelWithEscape} />
+<svelte:window onkeydown={cancelWithEscape} />
 
 <div class="mt-3 rounded-sm border border-rule bg-paper px-5 py-4 text-text">
 	<p bind:this={sentence} tabindex="-1">{words.sentence}</p>

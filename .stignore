@@ -12,3 +12,4 @@ mise.local.toml
 .agents
 _bmad
 _bmad-output
+.env*

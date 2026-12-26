@@ -22,6 +22,8 @@
 	const words = text.joining.form;
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 	const id = $props.id();
+	/** The refusals that Infra sends before it creates a proof. Another code can come from a proxy, after the proof. */
+	const MADE_NOTHING = ['invalid_request', 'wrong_origin', 'signed_out', 'forbidden'];
 	let problem = $state<string>();
 	let failure = $state<string>();
 	let isSending = $state(false);
@@ -53,10 +55,16 @@
 		if (answer && 'data' in answer) oncreated(answer.data);
 		else if (refusal === 'sign_in_too_old') ontooold();
 		else if (refusal === 'end_not_permitted') await refuse(words.notPermitted);
-		else if (refusal === undefined || refusal === 'not_ready') {
+		else if (refusal !== undefined && MADE_NOTHING.includes(refusal)) failure = words.refused;
+		else {
 			failure = words.lost;
 			onlost();
-		} else failure = words.refused;
+		}
+	}
+
+	/** A person can still hold the Enter that opened this form. The keyboard repeats it where the focus is, which would send the form. */
+	function ignoreHeldEnter(event: KeyboardEvent) {
+		if (event.repeat && event.key === 'Enter') event.preventDefault();
 	}
 
 	function cancel() {
@@ -76,6 +84,7 @@
 		bind:value={end}
 		id="{id}-end"
 		type="datetime-local"
+		onkeydown={ignoreHeldEnter}
 		aria-invalid={problem ? 'true' : undefined}
 		aria-describedby={problem ? `${id}-problem` : undefined}
 		class="mt-2 block min-h-field w-full min-w-0 rounded-sm border border-input bg-canvas px-3 hover:border-text-3 aria-invalid:border-clay"
@@ -87,7 +96,7 @@
 		<p role="alert" class="mt-5 rounded-sm bg-clay-wash px-5 py-4">{failure}</p>
 	{/if}
 	<div class="mt-6 flex flex-wrap gap-3">
-		<Button type="submit" aria-disabled={isSending}>
+		<Button type="submit" onkeydown={ignoreHeldEnter} aria-disabled={isSending}>
 			{isSending ? words.sending : words.submit}
 		</Button>
 		<Button variant="secondary" onclick={cancel} aria-disabled={isSending}>{text.cancel}</Button>

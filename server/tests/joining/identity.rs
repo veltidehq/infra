@@ -1,9 +1,10 @@
 //! The identity of the Server: one certificate authority at the first start, and a master key that must fit it.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
 use serde_json::Value;
+use tokio::time::sleep;
 use uuid::Uuid;
 use x509_parser::parse_x509_certificate;
 
@@ -158,6 +159,44 @@ async fn container_a_first_start_without_its_entry_makes_no_certificate_authorit
     assert_eq!(entries(&infra).await?, [IDENTITY_CREATED]);
     let keys = [key, infra.master_key.clone()];
     infra.stop_without_a_secret_in_the_log(&keys).await
+}
+
+/// The write of the authority answers after 8 s, and the start gives its identity 5 s.
+const LATE_AUTHORITY: &str = "
+    CREATE FUNCTION machines.answer_late() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN PERFORM pg_sleep(8); RETURN new; END $$;
+    CREATE TRIGGER answer_late BEFORE INSERT ON machines.certificate_authorities
+        FOR EACH ROW EXECUTE FUNCTION machines.answer_late();";
+const NOT_LATE: &str = "DROP FUNCTION machines.answer_late() CASCADE"; // with its trigger
+/// The late write keeps the lock of its Server until PostgreSQL sees that the program is gone.
+const SERVER_LOCKS: &str = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
+    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+
+/// Without the limit, the program waits with the lock and then listens, so `start_that_stops` fails.
+#[tokio::test]
+async fn container_a_start_stops_when_the_database_answers_late_for_the_identity() -> TestResult {
+    let database = Database::create("late_identity").await?;
+    sqlx::migrate!().run(&database.pool).await?;
+    let late = sqlx::raw_sql(LATE_AUTHORITY);
+    late.execute(&database.pool).await?;
+    let stopped = start_that_stops(&database, &master_key()?).await?;
+    assert_eq!(stopped.code, Some(1), "{}", stopped.log);
+    let cause = cause_of(&stopped)?;
+    let names_the_limit = cause.contains("identity of this Server: no answer in 5 s");
+    assert!(names_the_limit, "{cause}");
+    // The write that the program gave up is not saved. The next start fails when the lock stays.
+    let mut tries = 0..200;
+    while database.number(SERVER_LOCKS).await? > 0 && tries.next().is_some() {
+        sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(database.number(AUTHORITIES).await?, 0);
+    assert_eq!(database.number(ENTRY_ROWS).await?, 0);
+
+    sqlx::raw_sql(NOT_LATE).execute(&database.pool).await?;
+    let infra = Infra::start_with(database).await?;
+    assert_eq!(entries(&infra).await?, [IDENTITY_CREATED]);
+    let key = [infra.master_key.clone()];
+    infra.stop_without_a_secret_in_the_log(&key).await
 }
 
 /// The last migration of the version without a master key.

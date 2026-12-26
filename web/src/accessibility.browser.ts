@@ -290,11 +290,11 @@ for (const theme of ['light', 'dark']) {
 			await press(/^Withdraw/);
 			await press('Confirm');
 			await expect(panel.getByRole('alert')).toBeVisible();
-			await expectNoFailure(page, 'a withdrawal that failed');
+			await expectState('a withdrawal that failed', 0);
 			server.joining.listAnswer = answers.databaseDown;
 			await page.goto('/settings/joining');
 			await expect(panel.getByRole('button', { name: 'Try again' })).toBeVisible();
-			await expectNoFailure(page, 'no useful answer');
+			await expectState('no useful answer', 1);
 		});
 	}
 

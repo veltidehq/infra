@@ -228,6 +228,8 @@ test('a sign-in that is too old at the save asks for the password, and the date 
 for (const { name, answer } of [
 	{ name: 'a database that is away', answer: answers.databaseDown },
 	{ name: 'a page of a proxy', answer: answers.proxyPage },
+	// Its code is not one of Infra, so it says nothing about the proof.
+	{ name: 'an answer of another program', answer: answers.otherProgram },
 	{ name: 'no answer in 5 s', answer: answers.silence }
 ]) {
 	test(`without a useful answer to Create (${name}), the alert says that the proof is possibly in the list`, async ({

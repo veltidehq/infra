@@ -110,6 +110,21 @@ test('Escape and Cancel put the focus back on Withdraw, and nothing is sent', as
 	expect(server.joining.withdrawn).toEqual([]);
 });
 
+test('Escape closes an open menu first, and the confirmation stays', async ({ page }) => {
+	const row = rows(page).first();
+	await withdraw(row).click();
+	await expect(sentence(row)).toBeFocused();
+	await page.getByRole('navigation', { name: 'Main' }).getByRole('button').click();
+	await expect(page.getByRole('menu')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('menu')).toHaveCount(0);
+	await expectSeen(sentence(row));
+	// The next Escape is for the confirmation.
+	await page.keyboard.press('Escape');
+	await expect(sentence(row)).toHaveCount(0);
+	await expect(withdraw(row)).toBeFocused();
+});
+
 test('Confirm ignores a key press that began before it appeared', async ({ page, server }) => {
 	const row = rows(page).first();
 	const [first] = server.joining.list;
@@ -213,7 +228,8 @@ for (const { name, answer } of [
 		await expect(page.getByRole('alert')).toHaveText(/[a-z][.!?]\s*$/);
 		await expect(page.getByText('message-of-the-server')).toHaveCount(0);
 		await expectSeen(tryAgain(page));
-		expect(await countLimeButtons(page)).toBeLessThanOrEqual(1);
+		// Try again is grey, and the lime button of the panel is not there during a confirmation.
+		expect(await countLimeButtons(page)).toBe(0);
 		// The proof is still above the heading of the ended ones.
 		await expect(endedTitle(page).or(rows(page))).toHaveText([
 			/3 Machines/,

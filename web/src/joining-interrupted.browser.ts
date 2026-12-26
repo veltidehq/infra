@@ -1,6 +1,7 @@
 // Browser tests: a change of a proof to join that a new sign-in, Cancel, a second press or a refusal interrupts.
 import type { Page } from '@playwright/test';
 import {
+	type Answer,
 	PASSWORD,
 	administrator,
 	answers,
@@ -24,6 +25,7 @@ const endField = (page: Page) => detail(page).locator('input[type="datetime-loca
 const passwordField = (page: Page) => detail(page).getByLabel('Password', { exact: true });
 const codeBlock = (page: Page) => detail(page).locator('pre, code');
 const confirmation = (page: Page) => detail(page).getByText(CONFIRMATION, { exact: true });
+const accepted: Answer = (route) => route.fulfill({ status: 201, json: administrator });
 const missingPage = (page: Page) =>
 	page.getByRole('heading', { level: 1, name: 'This page does not exist.' });
 
@@ -119,25 +121,86 @@ test('Cancel after a withdrawal without an answer shows the state of the Server'
 	await expect(page.getByRole('heading', { level: 2, name: 'Joining' })).toBeFocused();
 });
 
-test('a sign-in that answers after Cancel opens nothing', async ({ page, server }) => {
-	server.session = { ...administrator, is_recent: false };
-	for (const opener of [createProof(page), withdraw(page)]) {
-		const held = hold((route) => route.fulfill({ status: 201, json: administrator }));
-		server.signInAnswer = held.answer;
-		await opener.click();
-		await passwordField(page).fill(PASSWORD);
-		await button(page, 'Sign in').click();
-		await button(page, 'Cancel').click();
-		await expect(opener).toBeFocused();
-		const answered = page.waitForResponse((answer) => answer.status() === 201);
-		held.release();
-		await (await answered).finished();
-		await page.evaluate(() => new Promise(requestAnimationFrame));
-		await expect(endField(page).or(confirmation(page))).toHaveCount(0);
-		await expect(opener).toBeFocused();
-	}
-	expect(server.signIns).toHaveLength(2);
+for (const { name, status, answer } of [
+	{ name: 'accepts', status: 201, answer: accepted },
+	// The form is gone and must not use the answer. The test fails when the page reports an error or a warning.
+	{ name: 'refuses', status: 401, answer: answers.signInRefused }
+]) {
+	test(`a sign-in that Infra ${name} after Cancel opens nothing`, async ({ page, server }) => {
+		server.session = { ...administrator, is_recent: false };
+		for (const opener of [createProof(page), withdraw(page)]) {
+			const held = hold(answer);
+			server.signInAnswer = held.answer;
+			await opener.click();
+			await passwordField(page).fill(PASSWORD);
+			await button(page, 'Sign in').click();
+			await button(page, 'Cancel').click();
+			await expect(opener).toBeFocused();
+			const answered = page.waitForResponse((response) => response.status() === status);
+			held.release();
+			await (await answered).finished();
+			await page.evaluate(() => new Promise(requestAnimationFrame));
+			await expect(endField(page).or(confirmation(page))).toHaveCount(0);
+			await expect(opener).toBeFocused();
+		}
+		expect(server.signIns).toHaveLength(2);
+	});
+}
+
+test('the form ignores an Enter that began before it appeared', async ({ page, server }) => {
+	await createProof(page).focus();
+	await page.keyboard.down('Enter');
+	await expect(endField(page)).toBeFocused();
+	// The person still holds the key, and the keyboard repeats the press in the field.
+	await page.keyboard.down('Enter');
+	await page.keyboard.up('Enter');
+	await expect(endField(page)).toBeFocused();
+	// A proof that the page asked for would be at the Server before the new list.
+	await page.reload();
+	await expect(withdraw(page)).toHaveCount(1);
+	expect(server.joining.created).toEqual([]);
+
+	// A press that begins in the field sends the form.
+	await createProof(page).click();
+	await endField(page).press('Enter');
+	await expectSeen(codeBlock(page));
 });
+
+test('a list that does not come after a good one leaves no old proof on the page', async ({
+	page,
+	server
+}) => {
+	server.joining.withdrawAnswer = answers.networkError;
+	await withdraw(page).click();
+	await button(page, 'Confirm').click();
+	await expectSeen(page.getByRole('alert'));
+	// The old list could show a proof as valid that the Server withdrew.
+	server.joining.listAnswer = answers.networkError;
+	await button(page, 'Cancel').click();
+	await expect(page.getByRole('alert')).toHaveText('Infra cannot show the proofs to join.');
+	await expect(detail(page).getByRole('listitem').or(withdraw(page))).toHaveCount(0);
+});
+
+for (const { name, session, sees } of [
+	{ name: 'a session that ended', session: undefined, sees: 'Your session ended.' },
+	{
+		name: 'a lost Role',
+		session: { ...administrator, roles: [] },
+		sees: 'This page does not exist.'
+	}
+]) {
+	test(`the list tells the page about ${name}`, async ({ page, server }) => {
+		server.joining.listAnswer = answers.networkError;
+		await page.reload();
+		await expectSeen(button(page, 'Try again'));
+		server.joining.listAnswer = undefined;
+		server.session = session;
+		// No page change, so only the refusal of the list tells the page.
+		await button(page, 'Try again').click();
+		await expectSeen(page.getByText(sees, { exact: true }));
+		await expect(page.getByRole('alert')).toHaveCount(0);
+	});
+}
 
 test('Cancel and Escape wait for a withdrawal that is on its way', async ({ page, server }) => {
 	const held = hold(answers.databaseDown);

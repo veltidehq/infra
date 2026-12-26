@@ -13,3 +13,4 @@ mise.local.toml
 _bmad
 _bmad-output
 web/build
+**/.env*

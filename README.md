@@ -15,11 +15,14 @@ Status: early development. Infra starts and shows its interface with a Light and
 You need a container engine with Compose, for example Docker. From a checkout of this repository, make [the master key](#the-master-key) one time:
 
 ```sh
-grep -qs '^INFRA_MASTER_KEY=' deploy/.env ||
-  (umask 077; printf '\nINFRA_MASTER_KEY=%s\n' "$(openssl rand -base64 32)" >> deploy/.env)
+grep -qs '^INFRA_MASTER_KEY=.' deploy/.env || (
+  umask 077
+  key="$(openssl rand -base64 32)" &&
+    printf '\nINFRA_MASTER_KEY=%s\n' "$key" >> deploy/.env && chmod 600 deploy/.env
+)
 ```
 
-A second run of this command changes nothing, because another key does not fit the same database.
+A second run of this command changes nothing, because another key does not fit the same database. When the command writes the key, it also makes the file readable only for you.
 
 Then start Infra:
 

@@ -1,6 +1,6 @@
 <!-- The fields and the button of the sign-in, with its failure. -->
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import type { SignInProblem } from '#lib/session.svelte.js';
 	import { text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
@@ -16,6 +16,7 @@
 	let problem = $state<SignInProblem>();
 	let isSending = $state(false);
 	let field: HTMLInputElement;
+	let isGone = false;
 	const id = $props.id();
 	const isRefused = $derived(problem?.kind === 'refused');
 	const fieldClass =
@@ -35,12 +36,17 @@
 		isSending = true;
 		// The message goes away first, so that a screen reader says the same one again.
 		problem = undefined;
-		problem = await onsignin(password);
+		const answer = await onsignin(password);
+		// Cancel can close the form before the answer comes. A form that is gone must not read its state: Svelte warns then.
+		if (isGone) return;
+		problem = answer;
 		isSending = false;
 		if (!isRefused) return;
 		await tick();
 		field.focus();
 	}
+
+	onDestroy(() => (isGone = true));
 </script>
 
 <form class="mt-6 max-w-sm" onsubmit={submit}>

@@ -3,7 +3,10 @@
 use aws_lc_rs::digest;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, KeyUsagePurpose};
+use rcgen::{
+    BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, KeyUsagePurpose,
+    PKCS_ECDSA_P384_SHA384,
+};
 use sqlx::{Connection, FromRow, PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 use x509_parser::parse_x509_certificate;
@@ -30,7 +33,8 @@ impl Authority {
         params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
         params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
         // NOTE: the dates stay 1975 to 4096, because an end date or a wrong clock would cut off all Agents at one time.
-        let key = KeyPair::generate().map_err(|_| Error::Certificate)?;
+        // Named here, so that a new version of the library cannot change the key of a new install.
+        let key = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).map_err(|_| Error::Certificate)?;
         let certificate = params.self_signed(&key).map_err(|_| Error::Certificate)?;
         let certificate = certificate.der().to_vec();
         let id = Uuid::now_v7();
@@ -80,6 +84,8 @@ pub async fn ensure_identity(
             .fetch_optional(&mut *transaction)
             .await?;
     if let Some(authority) = known {
+        // Else the connection of the lock stays in this transaction until its next use.
+        transaction.rollback().await?;
         return if authority.fits(master_key) {
             Ok(())
         } else {
@@ -141,6 +147,26 @@ mod tests {
             ..authority
         };
         assert!(!other_certificate.fits(&master_key(1)));
+    }
+
+    /// NOTE: the binding is written out here. A change of it locks each database that exists out of its authority.
+    #[test]
+    fn the_key_is_bound_to_the_id_and_then_to_the_hash_of_the_certificate() {
+        let master_key = master_key(1);
+        let authority = Authority::create(&master_key).unwrap();
+        let hash = digest::digest(&digest::SHA256, &authority.certificate);
+        let bound = [authority.id.as_bytes().as_slice(), hash.as_ref()].concat();
+        assert_eq!(bound.len(), 16 + 32);
+        let key = master_key.open(Purpose::AuthorityKey, &bound, &authority.sealed_key);
+        // The value is PKCS#8 in DER, with a key on the curve P-384.
+        let key = KeyPair::try_from(key.unwrap()).unwrap();
+        assert!(key.algorithm() == &PKCS_ECDSA_P384_SHA384);
+        let (_, certificate) = parse_x509_certificate(&authority.certificate).unwrap();
+        let public_key = &certificate.public_key().subject_public_key.data;
+        assert_eq!(*key.public_key_raw(), **public_key);
+        let ecdsa_with_sha384 = "1.2.840.10045.4.3.3";
+        let signed_with = certificate.signature_algorithm.algorithm.to_id_string();
+        assert_eq!(signed_with, ecdsa_with_sha384);
     }
 
     /// The key opens here, so only the comparison with the certificate can refuse it.

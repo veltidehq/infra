@@ -205,7 +205,7 @@ for (const { name, answer } of [
 		await expect(title(page)).toBeFocused();
 		expect(server.joining.listAsked).toBe(2);
 		expect(await countLimeButtons(page)).toBe(1);
-		expect(lime).toBeLessThanOrEqual(1);
+		expect(lime).toBe(1);
 	});
 }
 
@@ -231,6 +231,19 @@ test('without the Role administrator, Settings has no row Joining and its addres
 	// The refusal of the Server is no failure that the page must report.
 	await expect(page.getByRole('alert')).toHaveCount(0);
 	await expect(page.getByText('message-of-the-server')).toHaveCount(0);
+});
+
+test('without an answer about the session, Settings keeps the row Joining and its panel', async ({
+	page,
+	server
+}) => {
+	// Nobody knows the Roles then, and the Server decides in all cases.
+	server.sessionAnswer = answers.databaseDown;
+	await page.goto('/settings/joining');
+	await expectSeen(title(page));
+	await expectSeen(createProof(page));
+	await expect(list(page).getByRole('link')).toHaveText([/^\s*Joining/, /^\s*Personal/]);
+	await expect(page.getByRole('heading', { name: 'This page does not exist.' })).toHaveCount(0);
 });
 
 test('below 1024px the panel is one column with Back', async ({ page, server }) => {
