@@ -219,7 +219,7 @@ async fn container_a_newer_agent_gets_the_answer_of_this_version() -> TestResult
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }
 
-/// The Agent waits 30 s, and the Server says after at most 5 s that the database is late.
+/// The Agent waits 30 s, and the Server must say in 5 s that the database is late.
 #[tokio::test]
 async fn container_a_join_ends_in_time_when_the_database_is_late() -> TestResult {
     let infra = Infra::start("late_join").await?;
@@ -231,7 +231,7 @@ async fn container_a_join_ends_in_time_when_the_database_is_late() -> TestResult
     let begin = Instant::now();
     let answer = ask_to_join(&infra, &agent.body(&proof.token, "web-01")).await?;
     assert_eq!(join_refusal(&answer), refused(503, "not_ready"));
-    assert!(begin.elapsed() < Duration::from_secs(6), "the answer");
+    assert!(begin.elapsed() < Duration::from_secs(5), "the answer");
     // The Server gave the join up, so all of it is saved, or nothing.
     remove_delay(&infra).await?;
     let machines = "SELECT count(*) FROM machines.machines";

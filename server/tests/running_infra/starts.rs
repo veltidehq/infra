@@ -71,7 +71,7 @@ pub async fn wait_for_free_lock(database: &Database) -> TestResult {
     Ok(())
 }
 
-/// The program with the settings of a test, its address for a browser and the one for Agents, and the log to which each start with this database adds.
+/// The program with the settings of a test, and the log to which each start with this database adds.
 /// No test starts two Servers together, so a lock that is there is of a start that ended.
 pub(super) async fn program(
     database: &Database,

@@ -151,6 +151,19 @@ test('the first Machine does not close a form that a person fills in', async ({ 
 	await expect(addMachine(page)).toBeFocused();
 });
 
+test('the steps stay when the first Machine joins after Done', async ({ page, server }) => {
+	await open(page);
+	await showCommand(page);
+	await inDetail(page, 'Done').click();
+	await createProof(page).focus();
+	server.machines.all.push(machine('web-01'));
+	await letTimePass(page);
+	await expect(rows(page)).toHaveCount(1);
+	await expect(createProof(page)).toBeFocused();
+	await inDetail(page, 'Close').click();
+	await expect(addMachine(page)).toBeFocused();
+});
+
 test('a further Machine is added with Update the list', async ({ page, server }) => {
 	server.machines.all = [machine('web-02'), machine('db-01')];
 	await open(page);

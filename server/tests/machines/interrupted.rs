@@ -1,5 +1,6 @@
 //! Joins that somebody interrupts: a stop of the program, and an Agent that leaves before its answer.
 
+use std::io::ErrorKind;
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -92,6 +93,19 @@ async fn container_a_stop_waits_for_a_join_and_not_for_a_connection() -> TestRes
     infra.database.remove().await
 }
 
+/// Waits until nobody takes connections at this address. The log has the stop signal a moment before that.
+async fn wait_for_closed_port(address: &str) -> TestResult {
+    let begin = Instant::now();
+    // The join that keeps the program open has only 2 s.
+    while begin.elapsed() < Duration::from_secs(1) {
+        match TcpStream::connect(address).await {
+            Err(error) if error.kind() == ErrorKind::ConnectionRefused => return Ok(()),
+            _ => sleep(Duration::from_millis(5)).await,
+        }
+    }
+    Err("the Agent port still takes connections during the stop".into())
+}
+
 /// The refusal writes its entry after the join, when the program already closes its connections to the database.
 #[tokio::test(flavor = "multi_thread")]
 async fn container_a_join_that_is_refused_during_a_stop_keeps_its_entry() -> TestResult {
@@ -113,6 +127,8 @@ async fn container_a_join_that_is_refused_during_a_stop_keeps_its_entry() -> Tes
     });
     wait_for_lock(&infra).await?;
     infra.begin_stop().await?;
+    // Else new joins hold the program open until its limit, and it ends without their answers.
+    wait_for_closed_port(&infra.agent_port).await?;
     withdrawal.commit().await?;
     let log = infra.wait_for_end()?;
     let answer = running.await??;

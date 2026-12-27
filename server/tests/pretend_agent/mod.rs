@@ -24,7 +24,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 pub const JOIN: &str = "/agent/v1/join";
 /// The one name in the certificate of each Server, at each address.
 pub const SERVER_NAME: &str = "server.infra.internal";
-/// The Server gives each connection 10 s, and each join 5 s.
+/// The Server gives each connection 10 s, and each join 2 s.
 const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 
 /// What a Machine makes for one join.

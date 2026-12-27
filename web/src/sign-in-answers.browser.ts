@@ -165,9 +165,15 @@ test('a second failed question about the state of sign-in is a new alert', async
 
 test('Back also asks for the session', async ({ page, server }) => {
 	await page.goto('/');
-	await shell(page).getByRole('link', { name: 'Settings' }).click();
+	const settings = shell(page).getByRole('link', { name: 'Settings' });
+	await expect(settings).toBeVisible();
+	const answered = page.waitForResponse(/sessions\/current$/);
+	await settings.click();
 	await expect(page).toHaveURL('/settings');
 	await expect.poll(() => server.sessionAsked).toBe(2);
+	// Back joins a question that still runs, and then asks no new one.
+	await (await answered).finished();
+	await page.evaluate(() => new Promise(requestAnimationFrame));
 	server.session = undefined;
 	await page.goBack();
 	await expectSeen(page.getByText('Your session ended.'));

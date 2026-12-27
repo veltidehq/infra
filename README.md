@@ -129,7 +129,7 @@ This version removes no entry, also after one year.
 
 ### Other computers
 
-Put a proxy with HTTPS before Infra, and set `INFRA_URL` to its address, for example `INFRA_URL=https://infra.example`. The Compose file passes this setting on. Agents do not use this proxy: see [The Agent port](#the-agent-port). Infra accepts a sign-in and each other change only from this address, and a browser keeps the session cookie only with HTTPS or on the same machine. The proxy must not change the header `Origin`.
+Put a proxy with HTTPS before Infra, and set `INFRA_URL` to its address, for example `INFRA_URL=https://infra.example`. The Compose file passes this setting on. Agents do not use this proxy: when it is on another host than Infra, set `INFRA_AGENT_ADDRESS` to the host of Infra. See [The Agent port](#the-agent-port). Infra accepts a sign-in and each other change only from this address, and a browser keeps the session cookie only with HTTPS or on the same machine. The proxy must not change the header `Origin`.
 
 ### Without a container
 
