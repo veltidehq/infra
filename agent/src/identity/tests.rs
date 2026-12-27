@@ -93,8 +93,13 @@ fn a_second_join_at_the_same_time_stops() {
     let place = Place::new();
     let first = Folder::open(&place.folder()).unwrap();
     let second = Folder::open(&place.folder());
-    assert!(matches!(second.err().unwrap(), Error::OtherJoin));
+    assert!(matches!(second.err(), Some(Error::OtherJoin)));
+    // As while the first one waits for its answer. A second one would remove its new file, and the identity is lost.
+    let new_file = first.new_file().unwrap();
+    let second = Folder::open(&place.folder());
+    assert!(matches!(second.err(), Some(Error::OtherJoin)));
     // Also when the first one failed, the next one can go on.
+    drop(new_file);
     drop(first);
     assert!(Folder::open(&place.folder()).is_ok());
 }

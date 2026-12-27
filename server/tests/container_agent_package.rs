@@ -68,7 +68,11 @@ async fn container_a_package_joins_a_machine() -> TestResult {
     let rpm_version = ["rpm", "--query", "--queryformat=%{VERSION}"];
     let deb_files = "dpkg-query --listfiles infra-agent";
     let rpm_files = "rpm --query --list infra-agent";
-    for (number, image, name, ending, install, version, files) in [
+    // `dpkg` keeps each script of a package beside its list of files and their hashes.
+    let deb_scripts = "find /var/lib/dpkg/info -name 'infra-agent.*' \
+        ! -name '*.list' ! -name '*.md5sums'";
+    let rpm_scripts = "rpm --query --scripts --triggers --filetriggers infra-agent";
+    for (number, image, name, ending, install, version, files, scripts) in [
         (
             1,
             UBUNTU,
@@ -77,6 +81,7 @@ async fn container_a_package_joins_a_machine() -> TestResult {
             ["dpkg", "--install"],
             deb_version,
             deb_files,
+            deb_scripts,
         ),
         (
             2,
@@ -86,6 +91,7 @@ async fn container_a_package_joins_a_machine() -> TestResult {
             ["rpm", "--install"],
             rpm_version,
             rpm_files,
+            rpm_scripts,
         ),
     ] {
         let machine = Machine::start(image, name, ending, &install)?;
@@ -97,7 +103,7 @@ async fn container_a_package_joins_a_machine() -> TestResult {
             format!("infra-agent {version}"),
             "{ending}"
         );
-        machine.assert_has_only_a_static_program(files)?;
+        machine.assert_has_only_a_static_program(files, scripts)?;
         assert!(!machine.has_identity()?, "the package has an identity");
 
         // None of these joins uses the proof. The first one comes before the Agent makes its folder.
@@ -247,8 +253,16 @@ fn container_the_image_has_no_agent_file() -> TestResult {
         assert!(files.lines().any(|file| file == known), "no {known}");
     }
     let is_agent_file = |file: &&str| {
+        // The Server sends each file below `web/`, so only what the build of the interface makes can be there.
+        let in_web = file.strip_prefix("web/").unwrap_or_default();
+        let is_of_the_interface =
+            ["", "index.html", "theme.js"].contains(&in_web) || in_web.starts_with("_app/");
         let has_part = file.split('/').any(|part| part == "agent");
-        has_part || file.contains("infra-agent") || file.ends_with(".deb") || file.ends_with(".rpm")
+        !is_of_the_interface
+            || has_part
+            || file.contains("infra-agent")
+            || file.ends_with(".deb")
+            || file.ends_with(".rpm")
     };
     let found: Vec<_> = files.lines().filter(is_agent_file).collect();
     assert_eq!(found, [""; 0]);

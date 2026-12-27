@@ -1,18 +1,20 @@
 //! Tests of the whole command with a pretend Server and a folder of its own.
 
-use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use rcgen::CertificateSigningRequestParams;
 use rustls::pki_types::CertificateSigningRequestDer;
 use serde_json::Value;
 
 use super::*;
 use crate::identity::tests::Place;
-use crate::pretend_server::{Answer, Authority, PretendServer, Shown, http, whole_request};
+use crate::pretend_server::{
+    Answer, Authority, PretendServer, Shown, assert_nobody_connected, http, whole_request,
+};
 
 const SECRET: [u8; 32] = [7; 32];
 const NO_PROOF: &str = "not-a-proof-of-infra";
@@ -91,8 +93,14 @@ fn assert_only_the_public_key_went_out(request: &Value, private_key: &str) {
     // The control: the search finds the public key.
     assert!(has(key.public_key_raw()), "the request of another key");
     assert!(!has(&private_number(&key)), "the private key in DER");
-    let mut lines = private_key.lines().filter(|line| line.len() == 64);
-    assert!(!lines.any(|line| has(line.as_bytes())), "it in PEM");
+    let lines = private_key.lines().filter(|line| line.len() == 64);
+    let lines: Vec<_> = lines.collect();
+    assert!(!lines.is_empty(), "no whole line of the private key");
+    assert!(!lines.iter().any(|line| has(line.as_bytes())), "in PEM");
+    // The key in another form needs a place, and the request has only what the library always writes.
+    let read = CertificateSigningRequestParams::from_der(&der).unwrap();
+    let asks_for_nothing = read.params == CertificateParams::default();
+    assert!(asks_for_nothing, "a name or an extension in the request");
 }
 
 #[tokio::test]
@@ -107,6 +115,8 @@ async fn a_good_answer_is_saved() {
     let proof = proof(&authority);
     let name = join(&place.folder(), &server.address, proof.as_bytes()).await;
     let name = name.unwrap();
+    // The name that the Machine has now. `/etc/hostname` can have another one, or be absent.
+    assert_eq!(HOST_NAME, "/proc/sys/kernel/hostname");
     assert_eq!(Some(&name), host_name(Path::new(HOST_NAME)).as_ref());
     let saved: Value = serde_json::from_slice(&std::fs::read(file(&place)).unwrap()).unwrap();
     assert_eq!(saved["format_version"], 1);
@@ -177,11 +187,6 @@ fn watched_port() -> (TcpListener, Address) {
     drop(TcpStream::connect(port.local_addr().unwrap()).unwrap());
     assert!(port.accept().is_ok());
     (port, address)
-}
-
-fn assert_nobody_connected(port: &TcpListener) {
-    let nobody = port.accept().err().map(|error| error.kind());
-    assert_eq!(nobody, Some(ErrorKind::WouldBlock), "the Agent connected");
 }
 
 #[tokio::test]

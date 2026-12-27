@@ -20,6 +20,8 @@ use crate::{TestResult, refused, secrets, signed_in_browser};
 
 /// The Machine with the proof that let it in.
 const MACHINE: &str = "SELECT name, join_proof_id FROM machines.machines WHERE id = $1";
+const COUNT_OF_A_PROOF: &str =
+    "SELECT machine_count::bigint FROM machines.join_proofs WHERE id = $1";
 const IDENTITY: &str = "SELECT id, generation::bigint, public_key FROM machines.identities
     WHERE machine_id = $1";
 /// Each row of the first Machine with its version, which also changes when a write keeps the values.
@@ -43,6 +45,8 @@ async fn container_a_join_makes_a_machine_an_identity_and_an_entry() -> TestResu
     let password = infra.set_password()?;
     let mut browser = signed_in_browser(&infra, &password).await?;
     let proof = new_proof(&mut browser, &infra.database, "7 days").await?;
+    // Nobody uses this one, so a Machine that names it names the wrong proof.
+    let newer = new_proof(&mut browser, &infra.database, "7 days").await?;
 
     let (agent, joined) = join(&infra, &proof.token, "web-01").await?;
     assert_joined(&infra, 1, "after the join").await?;
@@ -51,6 +55,11 @@ async fn container_a_join_makes_a_machine_an_identity_and_an_entry() -> TestResu
         .fetch_one(pool)
         .await?;
     assert_eq!(machine, ("web-01".to_owned(), proof.id));
+    let count: i64 = sqlx::query_scalar(COUNT_OF_A_PROOF)
+        .bind(proof.id)
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(count, 1, "the proof of the Machine");
     let (id, generation, public_key) = identity(&infra, joined.machine_id).await?;
     assert_eq!(generation, 1);
     let has_the_key = public_key.ends_with(agent.key.public_key_raw());
@@ -64,6 +73,7 @@ async fn container_a_join_makes_a_machine_an_identity_and_an_entry() -> TestResu
         IDENTITY_CREATED,
         PASSWORD_SET,
         SIGN_IN,
+        CREATED,
         CREATED,
         MACHINE_JOINED,
     ];
@@ -81,7 +91,7 @@ async fn container_a_join_makes_a_machine_an_identity_and_an_entry() -> TestResu
     // The messages give only the position, because CodeQL refuses a secret in the output of a test too.
     let rows = each_row(&infra.database).await?;
     assert!(rows.contains("web-01"), "the rows of the test are others");
-    let mut hidden = proof.plain_forms();
+    let mut hidden = [proof.plain_forms(), newer.plain_forms()].concat();
     for agent in [&agent, &second] {
         hidden.extend(agent.secrets());
     }
@@ -90,6 +100,7 @@ async fn container_a_join_makes_a_machine_an_identity_and_an_entry() -> TestResu
     }
     let mut secrets = secrets(&[&password], &[&browser]);
     secrets.extend(proof.secrets());
+    secrets.extend(newer.secrets());
     secrets.extend(hidden);
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }

@@ -132,10 +132,12 @@ impl Machine {
     }
 
     /// The package brings only the program, and the program needs no library of the Machine.
-    pub fn assert_has_only_a_static_program(&self, list: &str) -> TestResult {
+    /// `list` gives the files of the package, and `scripts` what runs as root with an installation or a removal.
+    pub fn assert_has_only_a_static_program(&self, list: &str, scripts: &str) -> TestResult {
         // The packages also name the folders of the system.
         let files = format!("for one in $({list}); do test -d $one || echo $one; done");
         assert_eq!(self.say(&["sh", "-c", &files])?, PROGRAM, "{list}");
+        assert_eq!(self.say(&["sh", "-c", scripts])?, "", "{scripts}");
         let mode = self.say(&["stat", "--format=%a %U %G", PROGRAM])?;
         assert_eq!(mode, "755 root root", "{list}");
         // `ldd` fails for some static programs, so only its words count.

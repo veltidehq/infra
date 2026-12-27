@@ -60,6 +60,8 @@ async function expectNoSteps(page: Page) {
 	await expect(stepTitles(page).filter({ hasText: /Agent package|command/ })).toHaveCount(0);
 	await expect(createProof(page)).toHaveCount(0);
 	expect(await countLimeButtons(page)).toBe(0);
+	await expectSeen(detail(page).getByRole('heading', { level: 2, name: 'What this page shows' }));
+	await expectSeen(detail(page).getByText(/A Machine that joins again is a new one here\.$/));
 }
 
 test('without a Machine the page shows the two steps', async ({ page, server }) => {

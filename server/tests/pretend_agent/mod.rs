@@ -149,8 +149,16 @@ pub async fn connect_with(
     authority: &[u8],
     version: &'static SupportedProtocolVersion,
 ) -> TestResult<TlsStream<TcpStream>> {
+    shake_hands(TcpStream::connect(address).await?, authority, version).await
+}
+
+/// The handshake of `connect` on a connection that is there already.
+pub async fn shake_hands(
+    stream: TcpStream,
+    authority: &[u8],
+    version: &'static SupportedProtocolVersion,
+) -> TestResult<TlsStream<TcpStream>> {
     let connector = TlsConnector::from(Arc::new(trusts_only(authority, version)?));
-    let stream = TcpStream::connect(address).await?;
     let connecting = connector.connect(ServerName::try_from(SERVER_NAME)?, stream);
     Ok(timeout(ANSWER_LIMIT, connecting).await??)
 }

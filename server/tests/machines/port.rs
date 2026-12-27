@@ -12,7 +12,7 @@ use x509_parser::parse_x509_certificate;
 
 use super::{ask_to_join, assert_joined, authority, join};
 use crate::joining::new_proof;
-use crate::pretend_agent::{JOIN, SERVER_NAME, chain, connect, connect_with};
+use crate::pretend_agent::{JOIN, SERVER_NAME, chain, connect, connect_with, shake_hands};
 use crate::running_infra::Infra;
 use crate::{TestResult, secrets, signed_in_browser};
 
@@ -133,14 +133,22 @@ async fn container_a_silent_agent_connection_ends_in_time() -> TestResult {
         let stream = TcpStream::connect(port).await?;
         assert_ends_in_time("no TLS", stream, begin, "").await
     };
-    let (without_tls, silent, head, body, slow) = tokio::join!(
+    // The handshake is a part of the 10 s, and does not begin them again.
+    let late_tls = async {
+        let stream = TcpStream::connect(port).await?;
+        sleep(CONNECTION_LIMIT / 2).await;
+        let stream = shake_hands(stream, &authority, &TLS13).await?;
+        assert_ends_in_time("a late handshake", stream, begin, "").await
+    };
+    let (without_tls, late_tls, silent, head, body, slow) = tokio::join!(
         without_tls,
+        late_tls,
         ends("no request", ""),
         ends("half a head", half_a_head.as_str()),
         ends("half a body", half_a_body.as_str()),
         assert_a_slow_request_ends_in_time(&infra, &authority),
     );
-    for ended in [without_tls, silent, head, body, slow] {
+    for ended in [without_tls, late_tls, silent, head, body, slow] {
         ended?;
     }
     let key = [infra.master_key.clone()];

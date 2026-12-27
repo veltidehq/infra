@@ -20,7 +20,8 @@ use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::version::TLS13;
 use serde_json::json;
 use sqlx::PgPool;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpListener;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 use tokio_rustls::TlsAcceptor;
@@ -105,7 +106,7 @@ impl AgentPort {
         }
     }
 
-    async fn answer(self, stream: TcpStream, place: Place) {
+    async fn answer(self, stream: impl AsyncRead + AsyncWrite + Unpin, place: Place) {
         let Ok(stream) = self.acceptor.accept(stream).await else {
             return;
         };

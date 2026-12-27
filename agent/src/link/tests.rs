@@ -7,7 +7,9 @@ use tokio::net::TcpListener;
 use tokio::time::Instant;
 
 use super::*;
-use crate::pretend_server::{Answer, Authority, PretendServer, Shown, http, new_key};
+use crate::pretend_server::{
+    Answer, Authority, PretendServer, Shown, assert_nobody_connected, http, new_key,
+};
 
 const PROOF: &str = "a proof";
 
@@ -21,8 +23,11 @@ fn request() -> JoinRequest {
 }
 
 async fn ask(server: &PretendServer, authority: &Authority) -> Result<JoinAnswer, Error> {
-    let fingerprint = authority.fingerprint();
-    let answer = join(&server.address, &fingerprint, &request(), Limits::default()).await;
+    ask_with(server, &authority.fingerprint()).await
+}
+
+async fn ask_with(server: &PretendServer, fingerprint: &Fingerprint) -> Result<JoinAnswer, Error> {
+    let answer = join(&server.address, fingerprint, &request(), Limits::default()).await;
     answer.inspect_err(assert_shows_no_proof)
 }
 
@@ -33,8 +38,12 @@ fn assert_shows_no_proof(error: &Error) {
 
 /// The Agent stops at this Server and sends nothing.
 async fn assert_no_byte(name: &str, authority: &Authority, shown: Shown) {
+    assert_no_byte_with(name, &authority.fingerprint(), shown).await;
+}
+
+async fn assert_no_byte_with(name: &str, fingerprint: &Fingerprint, shown: Shown) {
     let server = PretendServer::start(shown, |_| Answer::End).await;
-    let error = ask(&server, authority).await.err().unwrap();
+    let error = ask_with(&server, fingerprint).await.err().unwrap();
     assert!(matches!(error, Error::NotTheServer), "{name}: {error:?}");
     assert!(!error.has_possibly_joined(), "{name}");
     assert_eq!(server.received.await.unwrap(), b"", "{name}");
@@ -56,6 +65,13 @@ async fn another_authority_gets_no_byte_of_the_request() {
     let mut alone = Shown::by(&authority);
     alone.chain.truncate(1);
     assert_no_byte("no authority", &authority, alone).await;
+    // Somebody can make an authority whose fingerprint is the same in a part, so each byte counts.
+    for place in 0..32 {
+        let mut almost = authority.fingerprint();
+        almost[place] ^= 1;
+        let name = format!("another byte {place}");
+        assert_no_byte_with(&name, &almost, Shown::by(&authority)).await;
+    }
 
     // The control: the Server that made the proof gets the request, so each check above can fail.
     let server = PretendServer::start(Shown::by(&authority), |_| Answer::End).await;
@@ -148,6 +164,8 @@ async fn each_answer_has_its_sentence() {
         let error = ask(&server, &authority).await.err().unwrap();
         assert!(error.to_string().contains(said), "{said}: {error}");
         assert_eq!(error.has_possibly_joined(), has_possibly_joined, "{said}");
+        // A second request after a lost answer would add a second Machine.
+        assert_nobody_connected(&server.port);
     }
     let authority = Authority::new();
     let answer = http(201, &good.to_string());
@@ -170,13 +188,12 @@ async fn a_server_that_is_silent_gives_up_the_connection_after_10_s() {
     assert!(error.to_string().contains(&text), "{error}");
 }
 
-#[tokio::test]
-async fn an_answer_that_never_comes_ends_the_join_after_30_s() {
+async fn assert_ends_after_30_s(answer: Answer) {
     let authority = Authority::new();
     // Real time until the request is there. Then the clock jumps to the next limit.
     let server = PretendServer::start(Shown::by(&authority), |_| {
         tokio::time::pause();
-        Answer::Silence
+        answer
     })
     .await;
     let start = Instant::now();
@@ -186,6 +203,18 @@ async fn an_answer_that_never_comes_ends_the_join_after_30_s() {
     assert!(error.to_string().contains(&address), "{error}");
     let seconds = start.elapsed().as_secs_f32();
     assert!((29.0..31.0).contains(&seconds), "{seconds} s");
+}
+
+#[tokio::test]
+async fn an_answer_that_never_comes_ends_the_join_after_30_s() {
+    assert_ends_after_30_s(Answer::Silence).await;
+}
+
+/// The limit is for all of the answer, and not for each part of it.
+#[tokio::test]
+async fn an_answer_that_comes_slowly_ends_the_join_after_30_s() {
+    let begin = "HTTP/1.1 201 X\r\nContent-Length: 100\r\n\r\n".to_owned();
+    assert_ends_after_30_s(Answer::Slow(begin)).await;
 }
 
 #[test]

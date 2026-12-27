@@ -133,6 +133,7 @@ test.describe('in a time zone that is not UTC', () => {
 		await endField(page).fill('2026-04-10T08:00');
 		await create(page).click();
 		await expectSeen(codeBlock(page));
+		await expectSeen(detail(page).getByText(/until 10 April 2026, 08:00\./));
 		expect(server.joining.created.map((end) => Date.parse(end))).toEqual([
 			Date.UTC(2026, 3, 9, 20, 0)
 		]);

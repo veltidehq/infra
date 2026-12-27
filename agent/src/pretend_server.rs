@@ -1,6 +1,8 @@
 //! A pretend Server with real TLS for the tests: its certificates, its key and its one answer are free to choose.
 
+use std::io::ErrorKind;
 use std::sync::Arc;
+use std::time::Duration;
 
 use infra_protocol::SERVER_NAME;
 use rcgen::{
@@ -108,12 +110,16 @@ pub enum Answer {
     End,
     /// Nothing, and the connection stays open.
     Silence,
+    /// This text, one byte more after 20 s, and then nothing.
+    Slow(String),
 }
 
 pub struct PretendServer {
     pub address: Address,
     /// The bytes that came after the handshake.
     pub received: JoinHandle<Vec<u8>>,
+    /// Stays open after the one answer, so that a test sees who connects again.
+    pub port: std::net::TcpListener,
 }
 
 impl PretendServer {
@@ -131,10 +137,14 @@ impl PretendServer {
             .with_no_client_auth()
             .with_cert_resolver(Arc::new(SingleCertAndKey::from(shown_key)));
         let acceptor = TlsAcceptor::from(Arc::new(config));
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        port.set_nonblocking(true).unwrap();
+        let listener = TcpListener::from_std(port.try_clone().unwrap()).unwrap();
         let address = Address::read(&listener.local_addr().unwrap().to_string()).unwrap();
         let received = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
+            // NOTE: else the system holds a short answer for 40 ms, and a clock that jumps ends the join before it comes.
+            stream.set_nodelay(true).unwrap();
             let mut said = Vec::new();
             let Ok(mut stream) = acceptor.accept(stream).await else {
                 return said;
@@ -148,14 +158,30 @@ impl PretendServer {
                     Answer::Text(text) => drop(stream.write_all(text.as_bytes()).await),
                     Answer::End => {}
                     Answer::Silence => std::future::pending().await,
+                    Answer::Slow(begin) => {
+                        stream.write_all(begin.as_bytes()).await.unwrap();
+                        tokio::time::sleep(Duration::from_secs(20)).await;
+                        stream.write_all(b"x").await.unwrap();
+                        std::future::pending().await
+                    }
                 }
                 let _ = stream.shutdown().await;
                 break;
             }
             said
         });
-        Self { address, received }
+        Self {
+            address,
+            received,
+            port,
+        }
     }
+}
+
+/// No connection waits at this port, which must not block.
+pub fn assert_nobody_connected(port: &std::net::TcpListener) {
+    let nobody = port.accept().err().map(|error| error.kind());
+    assert_eq!(nobody, Some(ErrorKind::WouldBlock), "the Agent connected");
 }
 
 /// The JSON of a request that is complete.

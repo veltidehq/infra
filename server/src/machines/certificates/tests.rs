@@ -117,3 +117,37 @@ fn a_certificate_has_only_the_use_of_its_owner_and_a_serial_number_of_its_own() 
     serials.dedup();
     assert_eq!(serials.len(), 3, "two certificates have one serial number");
 }
+
+#[test]
+fn a_serial_number_is_random() {
+    let authority = authority();
+    let key = AgentKey::read(&request_with(&PKCS_ECDSA_P384_SHA384)).unwrap();
+    // Each bit that was 1 one time, and each bit that was 0 one time. The sign can take a bit of the first byte.
+    let (mut ones, mut zeros) = ([0_u8; 15], [0_u8; 15]);
+    for _ in 0..100 {
+        let pem = authority.sign_agent(&key, Uuid::now_v7(), 1).unwrap();
+        let certificate = CertificateDer::from_pem_slice(pem.as_bytes()).unwrap();
+        let (_, certificate) = parse_x509_certificate(&certificate).unwrap();
+        // From the end, because DER leaves out the zeros at the begin.
+        let serial = certificate.raw_serial().iter().rev();
+        for (place, byte) in serial.chain(std::iter::repeat(&0)).take(15).enumerate() {
+            ones[place] |= byte;
+            zeros[place] |= !byte;
+        }
+    }
+    assert_eq!((ones, zeros), ([0xff; 15], [0xff; 15]));
+}
+
+#[test]
+fn the_certificate_of_the_server_has_its_name_and_the_dates_of_the_authority() {
+    let chain = authority().server_identity().unwrap().chain;
+    let [own, authority] = &chain[..] else {
+        panic!("{} certificates", chain.len());
+    };
+    let (_, own) = parse_x509_certificate(own).unwrap();
+    let (_, authority) = parse_x509_certificate(authority).unwrap();
+    let names = own.subject_alternative_name().unwrap().unwrap();
+    let expected = [GeneralName::DNSName("server.infra.internal")];
+    assert_eq!(names.value.general_names, expected);
+    assert_eq!(own.validity(), authority.validity());
+}
