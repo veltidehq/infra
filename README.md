@@ -120,7 +120,7 @@ What the History does not show:
 - **A change that Infra can read and does not do:** a new proof to join with an end date that is not permitted, or the withdrawal of a proof that does not exist.
 - **Which proof to join an entry is for:** an entry says only that a person created or withdrew one, and when.
 - **Which Machine joined:** the entry says "Machine joined" and "Agent of a Machine". The database has the Machine of the entry, and a later version shows it.
-- **Requests to the Agent port that are no join,** and joins that Infra cannot read. Only a join with a proof that ended, was withdrawn or is unknown has an entry.
+- **Requests to the Agent port that are no join,** and joins that Infra cannot read. Of the joins that Infra refuses, only one with a proof that ended, was withdrawn or is unknown has an entry.
 - **A request to an address that Infra does not have, or with a method that the address does not permit:** it can change nothing, so its refusal has no entry.
 - **A refusal that the database cannot save:** the log then has a warning with the action and the code.
 - **A change directly in the database:** only Infra writes entries. The owner of the database can also remove the protection of the entries, so limit who can use this account.

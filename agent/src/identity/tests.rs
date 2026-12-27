@@ -148,3 +148,15 @@ fn a_place_that_is_not_there_is_named() {
     assert!(matches!(error, Error::NotWritable(..)));
     assert!(error.to_string().contains(path.to_str().unwrap()));
 }
+
+/// For example, the identity is on a disk that is not there now. A join must not replace it.
+#[test]
+fn an_identity_that_is_a_link_to_nothing_stops_the_join() {
+    let place = Place::new();
+    let path = place.folder();
+    std::fs::create_dir(&path).unwrap();
+    std::os::unix::fs::symlink(path.join("nothing"), path.join(FILE)).unwrap();
+    let opened = Folder::open(&path);
+    assert!(matches!(opened, Err(Error::JoinedBefore(_))));
+    assert!(std::fs::symlink_metadata(path.join(FILE)).is_ok());
+}

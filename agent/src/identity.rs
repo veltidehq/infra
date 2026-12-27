@@ -11,7 +11,7 @@ use serde::Serialize;
 pub const FORMAT_VERSION: u32 = 1;
 const FILE: &str = "identity.json";
 const NEW_FILE: &str = "identity.json.new";
-/// More than an identity needs.
+/// More than an identity needs. NOTE: Btrfs and ZFS write to a new place, so a disk that fills up later can still fail.
 const RESERVED: usize = 16 * 1024;
 
 /// NOTE: no `Debug`, so that no message can have the private key.

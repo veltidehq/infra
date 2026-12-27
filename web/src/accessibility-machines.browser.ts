@@ -90,9 +90,8 @@ for (const theme of ['light', 'dark']) {
 				await press(page, 'Add a Machine');
 				await expect(button(page, 'Close')).toBeVisible();
 				await expectState(page, 'the steps beside the list', 1);
-				// The title has the focus. Close can be before or after the steps.
-				const stops = await tabThrough(page);
-				expect(stops.sort()).toEqual(['Close', 'Create a proof to join']);
+				// The title has the focus.
+				expect(await tabThrough(page)).toEqual(['Create a proof to join', 'Close']);
 				server.session = { ...administrator, is_recent: false };
 				await press(page, 'Create a proof to join');
 				await expect(page.getByLabel('Password')).toBeVisible();

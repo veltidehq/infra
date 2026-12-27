@@ -67,5 +67,9 @@ mod tests {
             assert!(Proof::read(bad.as_bytes()).is_none(), "{}", bad.len());
         }
         assert!(Proof::read(&[0xff, b'\n'][..]).is_none());
+        // A stream without the end of a line must not fill the memory.
+        let mut endless = &[b'a'; 5000][..];
+        assert!(Proof::read(&mut endless).is_none());
+        assert_eq!(endless.len(), 5000 - 1024);
     }
 }

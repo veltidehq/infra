@@ -37,14 +37,15 @@ impl Address {
         let (_, port) = text.rsplit_once(':')?;
         let is_port = port.bytes().all(|sign| sign.is_ascii_digit())
             && port.parse::<u16>().is_ok_and(|port| port > 0);
-        // `Url` removes some of these signs and says nothing.
-        let is_visible = !text.contains(|sign: char| sign.is_whitespace() || sign.is_control());
+        // `Url` removes some of these signs and says nothing, also a slash before the host.
+        let is_other =
+            |sign: char| sign.is_whitespace() || sign.is_control() || "@/\\".contains(sign);
         let join = Url::parse(&format!("https://{text}{JOIN_PATH}")).ok()?;
         let has_no_more = join.path() == JOIN_PATH
             && join.query().is_none()
             && join.fragment().is_none()
-            && !text.contains('@');
-        (is_port && is_visible && has_no_more).then(|| Self {
+            && !text.contains(is_other);
+        (is_port && has_no_more).then(|| Self {
             text: text.to_owned(),
             join,
         })

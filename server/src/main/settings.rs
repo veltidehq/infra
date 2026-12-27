@@ -192,7 +192,8 @@ mod tests {
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
 
-    fn config(listen: Option<&str>, agent_address: Option<&str>) -> Result<Config> {
+    /// The settings that a test names, and each one that the Server needs.
+    fn config(settings: &[(&str, &str)]) -> Result<Config> {
         let web = env::temp_dir().join(format!("infra-config-{}", std::process::id()));
         std::fs::create_dir_all(&web)?;
         std::fs::write(web.join("index.html"), "")?;
@@ -202,10 +203,11 @@ mod tests {
         let config = read_config(|name| match name {
             "DATABASE_URL" => Some("postgres://infra@localhost/infra?sslmode=require".to_owned()),
             "INFRA_WEB_DIR" => web.to_str().map(str::to_owned),
-            "INFRA_LISTEN" => listen.map(str::to_owned),
-            AGENT_ADDRESS => agent_address.map(str::to_owned),
             secrets::KEY => Some(STANDARD.encode(key)),
-            _ => None,
+            _ => {
+                let mut named = settings.iter().filter(|(setting, _)| *setting == name);
+                named.next().map(|(_, value)| (*value).to_owned())
+            }
         });
         std::fs::remove_dir_all(&web)?;
         config
@@ -213,16 +215,22 @@ mod tests {
 
     #[test]
     fn only_this_machine_can_connect_by_default() {
-        let config = config(None, None).unwrap();
+        let config = config(&[]).unwrap();
         assert_eq!(config.listen.to_string(), "127.0.0.1:8080");
         assert_eq!(config.agent_listen.to_string(), "127.0.0.1:8443");
         assert_eq!(config.agent_address, "127.0.0.1:8443");
     }
 
     #[test]
-    fn the_command_has_the_address_of_the_setting() {
-        let config = config(None, Some("agents.example:9443")).unwrap();
-        assert_eq!(config.agent_address, "agents.example:9443");
+    fn the_command_has_the_address_of_the_settings() {
+        let url = ("INFRA_URL", "https://infra.example");
+        let by_default = config(&[url]).unwrap();
+        assert_eq!(by_default.agent_address, "infra.example:8443");
+        let named = config(&[url, (AGENT_ADDRESS, "agents.example:9443")]).unwrap();
+        assert_eq!(named.agent_address, "agents.example:9443");
+        let unsafe_url = config(&[("INFRA_URL", "https://$(id).example")]);
+        let error = unsafe_url.err().unwrap().to_string();
+        assert!(error.contains(AGENT_ADDRESS), "{error}");
     }
 
     #[test]
@@ -280,7 +288,7 @@ mod tests {
 
     #[test]
     fn a_bad_listen_address_is_named() {
-        let error = config(Some("localhost"), None).err().unwrap();
+        let error = config(&[("INFRA_LISTEN", "localhost")]).err().unwrap();
         assert!(error.to_string().contains("INFRA_LISTEN"));
     }
 }

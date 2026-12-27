@@ -1,4 +1,5 @@
-//! Tests of the Agent port with real TLS and without a database: no log and no answer has a part of a join.
+//! Tests of the Agent port with real TLS and without a database: no log and no answer has a part of a join, and what a
+//! join keeps until it ends.
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
@@ -60,4 +61,51 @@ async fn no_log_and_no_answer_has_a_part_of_a_join() {
     })
     .await;
     assert_no_secret(&log, &secrets);
+}
+
+/// Waits until the program would wait for so many tasks.
+async fn wait_for_changes(changes: &TaskTracker, count: usize) {
+    let is_reached = async {
+        while changes.len() != count {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let reached = timeout(Duration::from_secs(5), is_reached).await;
+    assert!(reached.is_ok(), "{} and not {count}", changes.len());
+}
+
+#[tokio::test]
+async fn a_stop_waits_for_the_answer_and_a_join_keeps_its_place_without_its_connection() {
+    // It never answers, so each join runs for its 2 s.
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let database = silent.local_addr().unwrap().port();
+    let pool = PgPool::connect_lazy(&format!("postgres://infra@127.0.0.1:{database}/infra"));
+    let authority = authority();
+    let certificate = CertificateDer::from_pem_slice(authority.pem().as_bytes()).unwrap();
+    let changes = TaskTracker::new();
+    let port = AgentPort::new(pool.unwrap(), authority, changes.clone()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let body = serde_json::to_string(&join_request().0).unwrap();
+    let places = Arc::new(Semaphore::new(1));
+    for is_cut_off in [false, true] {
+        let place = Arc::new(places.clone().try_acquire_owned().unwrap());
+        let connects = async { listener.accept().await.unwrap().0 };
+        let answers = async {
+            let connection = tokio::spawn(port.clone().answer(connects.await, place));
+            // The join, and its connection for the answer.
+            wait_for_changes(&changes, 2).await;
+            if is_cut_off {
+                // As at the end of its 10 s.
+                connection.abort();
+                assert!(connection.await.is_err_and(|error| error.is_cancelled()));
+                assert_eq!(changes.len(), 1, "the join ended with its connection");
+                assert_eq!(places.available_permits(), 0, "the join lost its place");
+            }
+        };
+        let (answer, ()) = tokio::join!(ask(&address, &certificate, &body), answers);
+        assert_eq!(answer.starts_with("HTTP/1.1 503 "), !is_cut_off, "{answer}");
+        wait_for_changes(&changes, 0).await;
+        assert_eq!(places.available_permits(), 1);
+    }
 }
