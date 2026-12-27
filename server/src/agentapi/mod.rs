@@ -116,7 +116,10 @@ impl AgentPort {
             async { Ok::<_, Infallible>(answer.await) }
         });
         // An error here is a client that left or sent no HTTP.
+        // NOTE: without `half_close`, hyper drops a request that comes together with the end of its connection, so
+        // somebody who tries a proof and leaves at once has no entry in the History.
         let _ = http1::Builder::new()
+            .half_close(true)
             .keep_alive(false)
             .max_buf_size(BUFFER)
             .serve_connection(TokioIo::new(stream), service)
@@ -138,14 +141,11 @@ impl AgentPort {
             return certificate_required();
         }
         let body = to_bytes(Body::new(request.into_body()), JOIN_LIMIT).await;
-        let Some(request) = body
-            .ok()
-            .and_then(|body| serde_json::from_slice(&body).ok())
-        else {
+        let Some(request) = body.ok().and_then(|body| read_join(&body)) else {
             return machines::Error::InvalidRequest.into_response();
         };
         join_runs.get_or_init(|| self.changes.token());
-        // NOTE: a task of its own, because hyper drops this future when the Agent closes the connection.
+        // NOTE: a task of its own, because this future goes away at the end of the time of its connection.
         let join = self.clone().join(request, place.clone());
         let answer = self.changes.spawn(join).await;
         // Only a panic or the end of the program gives no answer.
@@ -172,6 +172,12 @@ impl AgentPort {
         }
         answer
     }
+}
+
+/// NOTE: a struct also accepts a list of its values without their names, so only an object gets through.
+fn read_join(body: &[u8]) -> Option<JoinRequest> {
+    let is_object = body.trim_ascii_start().starts_with(b"{");
+    is_object.then(|| serde_json::from_slice(body).ok())?
 }
 
 /// The error shape of the API, so that each answer of the Server has one shape.

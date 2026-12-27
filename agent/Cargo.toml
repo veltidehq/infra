@@ -19,6 +19,8 @@ tokio.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# Only the pretend Server of the tests reads certificate requests.
+rcgen = { workspace = true, features = ["x509-parser"] }
 tokio = { workspace = true, features = ["io-util", "test-util"] }
 tokio-rustls.workspace = true
 

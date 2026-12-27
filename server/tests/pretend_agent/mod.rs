@@ -1,13 +1,14 @@
 //! A pretend Agent: its key, its certificate request, and the one request that it sends over TLS to the Agent port.
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
+use std::net::Shutdown;
 use std::sync::Arc;
 use std::time::Duration;
 
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P384_SHA384};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
-use rustls::{ClientConfig, RootCertStore, SupportedProtocolVersion};
+use rustls::{ClientConfig, ClientConnection, RootCertStore, SupportedProtocolVersion};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -98,6 +99,46 @@ impl Joined {
     }
 }
 
+fn trusts_only(
+    authority: &[u8],
+    version: &'static SupportedProtocolVersion,
+) -> TestResult<ClientConfig> {
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from(authority.to_vec()))?;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[version])?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(config)
+}
+
+/// Sends the end of the handshake, a join and the end of the connection in one piece, and reads no answer.
+pub fn join_and_leave(address: &str, authority: &[u8], body: &str) -> TestResult {
+    let config = Arc::new(trusts_only(authority, &rustls::version::TLS13)?);
+    let mut client = ClientConnection::new(config, ServerName::try_from(SERVER_NAME)?)?;
+    let mut stream = std::net::TcpStream::connect(address)?;
+    stream.set_read_timeout(Some(ANSWER_LIMIT))?;
+    while client.is_handshaking() {
+        while client.wants_write() {
+            client.write_tls(&mut stream)?;
+        }
+        client.read_tls(&mut stream)?;
+        client.process_new_packets()?;
+    }
+    let length = body.len();
+    let head =
+        format!("POST {JOIN} HTTP/1.1\r\nHost: {SERVER_NAME}\r\nContent-Length: {length}\r\n\r\n");
+    client.writer().write_all((head + body).as_bytes())?;
+    client.send_close_notify();
+    let mut last = Vec::new();
+    while client.wants_write() {
+        client.write_tls(&mut last)?;
+    }
+    stream.write_all(&last)?;
+    Ok(stream.shutdown(Shutdown::Write)?)
+}
+
 /// A connection that trusts only this authority and `SERVER_NAME`. The handshake fails for each other Server.
 pub async fn connect(address: &str, authority: &[u8]) -> TestResult<TlsStream<TcpStream>> {
     connect_with(address, authority, &rustls::version::TLS13).await
@@ -108,14 +149,7 @@ pub async fn connect_with(
     authority: &[u8],
     version: &'static SupportedProtocolVersion,
 ) -> TestResult<TlsStream<TcpStream>> {
-    let mut roots = RootCertStore::empty();
-    roots.add(CertificateDer::from(authority.to_vec()))?;
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let config = ClientConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[version])?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    let connector = TlsConnector::from(Arc::new(config));
+    let connector = TlsConnector::from(Arc::new(trusts_only(authority, version)?));
     let stream = TcpStream::connect(address).await?;
     let connecting = connector.connect(ServerName::try_from(SERVER_NAME)?, stream);
     Ok(timeout(ANSWER_LIMIT, connecting).await??)

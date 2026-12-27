@@ -57,7 +57,9 @@ fn the_file_has_the_address_and_only_root_reads_it() {
     std::fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
     let folder = Folder::open(&path).unwrap();
     let new_file = folder.new_file().unwrap();
-    // Before the private key is in it.
+    // Before the private key is in it. The room is there already, so a full disk stops the join before it begins.
+    let size = std::fs::metadata(path.join(NEW_FILE)).unwrap().len();
+    assert!(size > 8 * 1024, "only {size} bytes");
     assert_eq!((mode(&path), mode(&path.join(NEW_FILE))), (0o700, 0o600));
     new_file.save(&identity()).unwrap();
     drop(folder);
@@ -65,6 +67,7 @@ fn the_file_has_the_address_and_only_root_reads_it() {
     assert_eq!(files(&path), [FILE]);
     assert_eq!(mode(&path.join(FILE)), 0o600);
     let text = std::fs::read_to_string(path.join(FILE)).unwrap();
+    assert!(text.ends_with('}'), "a part of the room stays");
     let expected = json!({
         "format_version": 1,
         "address": "infra.example:8443",

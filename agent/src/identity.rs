@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::fs::{DirBuilder, File, OpenOptions, Permissions, TryLockError};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind, Seek, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -11,6 +11,8 @@ use serde::Serialize;
 pub const FORMAT_VERSION: u32 = 1;
 const FILE: &str = "identity.json";
 const NEW_FILE: &str = "identity.json.new";
+/// More than an identity needs.
+const RESERVED: usize = 16 * 1024;
 
 /// NOTE: no `Debug`, so that no message can have the private key.
 #[derive(Serialize)]
@@ -45,7 +47,7 @@ impl fmt::Display for Error {
             }
             Self::NotWritable(path, cause) => write!(
                 formatter,
-                "The Agent cannot write {}: {cause}. Run this command as root.",
+                "The Agent cannot write {}: {cause}. Only root can write there.",
                 path.display()
             ),
         }
@@ -89,8 +91,8 @@ impl Folder {
         Ok(Self { path, lock })
     }
 
-    /// Makes the empty file before the Agent connects, so that a folder that nobody can write uses no proof.
-    /// It takes the place of the one that a killed `join` left.
+    /// Makes the file and takes its room before the Agent connects, so that a folder that nobody can write, or a full
+    /// disk, uses no proof. It takes the place of the one that a killed `join` left.
     pub fn new_file(&self) -> Result<NewFile<'_>, Error> {
         let path = self.path.join(NEW_FILE);
         let removed = std::fs::remove_file(&path);
@@ -100,14 +102,16 @@ impl Folder {
         });
         let mut options = OpenOptions::new();
         options.write(true).create_new(true).mode(0o600);
-        match removed.and_then(|()| options.open(&path)) {
-            Ok(file) => Ok(NewFile {
-                folder: self,
-                path,
-                file,
-            }),
-            Err(error) => Err(Error::NotWritable(path, error)),
-        }
+        let file = match removed.and_then(|()| options.open(&path)) {
+            Ok(file) => file,
+            Err(error) => return Err(Error::NotWritable(path, error)),
+        };
+        let folder = self;
+        let mut new_file = NewFile { folder, path, file };
+        let room = new_file.file.write_all(&[b' '; RESERVED]);
+        room.and_then(|()| new_file.file.sync_all())
+            .map_err(|error| Error::NotWritable(new_file.path.clone(), error))?;
+        Ok(new_file)
     }
 }
 
@@ -124,7 +128,11 @@ impl NewFile<'_> {
         let file = self.folder.path.join(FILE);
         let written = serde_json::to_vec_pretty(identity)
             .map_err(io::Error::from)
-            .and_then(|text| self.file.write_all(&text))
+            .and_then(|text| {
+                self.file.rewind()?;
+                self.file.write_all(&text)?;
+                self.file.set_len(text.len() as u64)
+            })
             .and_then(|()| self.file.sync_all())
             .and_then(|()| std::fs::rename(&self.path, &file))
             .and_then(|()| {
@@ -138,7 +146,7 @@ impl NewFile<'_> {
 
 impl Drop for NewFile<'_> {
     fn drop(&mut self) {
-        // After `save` it has another name. A file that stays is empty or useless, and the next `join` replaces it.
+        // After `save` it has another name. A file that stays is useless, and the next `join` replaces it.
         let _ = std::fs::remove_file(&self.path);
     }
 }

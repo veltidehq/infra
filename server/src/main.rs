@@ -141,8 +141,8 @@ async fn run() -> Result<()> {
     let changes = TaskTracker::new();
     let agents = AgentPort::new(pool.clone(), authority, changes.clone())
         .context("cannot make the certificate of this Server")?;
-    let (address, agent_address) = (listener.local_addr()?, agent_listener.local_addr()?);
-    tracing::info!(%address, %agent_address, "Infra listens");
+    let (address, agent_listen) = (listener.local_addr()?, agent_listener.local_addr()?);
+    tracing::info!(%address, %agent_listen, "Infra listens");
     let (begin_stop, stop_begins) = oneshot::channel::<()>();
     let router = httpapi::router(
         pool.clone(),

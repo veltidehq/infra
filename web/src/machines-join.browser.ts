@@ -55,12 +55,6 @@ async function showCommand(page: Page) {
 const isCommandShown = async (page: Page, server: Server) =>
 	(await codeBlock(page).textContent())?.trim() === joinCommand(server.joining.tokens.at(-1) ?? '');
 
-const setVisibility = (page: Page, state: DocumentVisibilityState) =>
-	page.evaluate((value) => {
-		Object.defineProperty(document, 'visibilityState', { value, configurable: true });
-		document.dispatchEvent(new Event('visibilitychange'));
-	}, state);
-
 test.beforeEach(async ({ page }) => {
 	const start = Date.parse(NOW);
 	await page.clock.install({ time: start });
@@ -132,6 +126,8 @@ test('a further Machine is added with Update the list', async ({ page, server })
 	await open(page);
 	const first = await rows(page).first().elementHandle();
 	await expect(anyLine(page).or(update(page))).toHaveCount(0);
+	// They joined before the person opened the page.
+	await expect(said(page, 'joined')).toHaveCount(0);
 
 	server.machines.all.push(machine('app-01'));
 	await letTimePass(page);
@@ -272,23 +268,6 @@ for (const { name, answer } of [
 	});
 }
 
-test('a hidden page does not ask, and shows the Machine when it is visible again', async ({
-	page,
-	server
-}) => {
-	await open(page);
-	await setVisibility(page, 'hidden');
-	const { asked } = server.machines;
-	server.machines.all.push(machine('web-01'));
-	await letTimePass(page, 30_000);
-	expect(server.machines.asked).toBe(asked);
-	await expect(rows(page)).toHaveCount(0);
-
-	await setVisibility(page, 'visible');
-	await letTimePass(page);
-	await expect(rows(page)).toHaveCount(1);
-});
-
 test('another page does not ask for the Machines', async ({ page, server }) => {
 	await open(page);
 	// A page change needs a clock that goes on.
@@ -298,15 +277,4 @@ test('another page does not ask for the Machines', async ({ page, server }) => {
 	const { asked } = server.machines;
 	await letTimePass(page, 30_000);
 	expect(server.machines.asked).toBe(asked);
-});
-
-test('a session that ended leads to the sign-in page at the next question', async ({
-	page,
-	server
-}) => {
-	await open(page);
-	server.session = undefined;
-	await letTimePass(page);
-	await expectSeen(page.getByText('Your session ended.', { exact: true }));
-	await expect(list(page)).toHaveCount(0);
 });

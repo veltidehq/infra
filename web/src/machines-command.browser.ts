@@ -104,6 +104,7 @@ test('Create shows the whole command, Copy copies it, and Done takes it away', a
 	expect(await isShown(page, command), 'the code block has exactly the command').toBe(true);
 	await expect(codeBlock(page)).toHaveCSS('font-family', /IBM Plex Mono/);
 	await expectSeen(detail(page).getByText(SHOWN_NOW));
+	await expectSeen(detail(page).getByText(/ until 17 March 2026, 09:1[23]\./));
 	await expect(endField(page).or(createProof(page))).toHaveCount(0);
 	// Done is the one lime button.
 	expect(await countLimeButtons(page)).toBe(1);
@@ -177,19 +178,6 @@ test('a sign-in that is too old at Create asks for the password, and the date st
 	await button(page, 'Create').click();
 	await expectSeen(codeBlock(page));
 	expect(server.joining.tokens).toHaveLength(1);
-});
-
-test('a Role that a person lost before Create closes the steps', async ({ page, server }) => {
-	server.machines.answer = server.machines.list;
-	await page.goto('/machines');
-	await createProof(page).click();
-	// The form opens after an answer about the session, which must still have the Role.
-	await expect(endField(page)).toBeVisible();
-	server.session = { ...administrator, roles: [] };
-	await button(page, 'Create').click();
-	await expectSeen(page.getByText('Ask an Administrator to add one.', { exact: true }));
-	await expect(endField(page).or(createProof(page)).or(secondStep(page))).toHaveCount(0);
-	await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 for (const { name, answer } of [

@@ -1,4 +1,4 @@
-// Test that the page takes only an answer with entries or proofs that it can show.
+// Test that the page takes only an answer with entries, proofs or Machines that it can show.
 import { afterAll, expect, test, vi } from 'vitest';
 
 let page: unknown;
@@ -12,7 +12,7 @@ vi.stubGlobal(
 		}
 	}
 );
-const { createJoinProof, getHistoryPage, getJoinProofs } = await import('./client');
+const { createJoinProof, getHistoryPage, getJoinProofs, getMachines } = await import('./client');
 afterAll(() => vi.unstubAllGlobals());
 
 const entry = {
@@ -97,4 +97,23 @@ test('the page refuses a list that is no list, and a new proof without itself or
 	expect(await createJoinProof(proof.expires_at)).toBeUndefined();
 	page = { join_proof: proof, token };
 	expect(await createJoinProof(proof.expires_at)).toBeUndefined();
+});
+
+const machine = { id: proof.id, name: 'web-01', joined_at: '2026-03-10T09:12:00.000000Z' };
+
+test('the page takes a list of Machines, also an empty one', async () => {
+	for (const machines of [[], [machine]]) {
+		page = { machines };
+		expect(await getMachines()).toEqual({ data: page });
+	}
+});
+
+test.each([
+	['id', { machines: [machine, { ...machine, id: undefined }] }],
+	['name', { machines: [machine, { ...machine, name: 1 }] }],
+	['joined_at', { machines: [machine, { ...machine, joined_at: 'no time' }] }],
+	['list', { machines: machine }]
+])('the page refuses Machines with a wrong %s', async (_, answer) => {
+	page = answer;
+	expect(await getMachines()).toBeUndefined();
 });

@@ -159,3 +159,6 @@ fn pem(certificate: &CertificateDer<'_>) -> String {
     }
     pem + "\n-----END CERTIFICATE-----\n"
 }
+
+#[cfg(test)]
+pub mod tests;

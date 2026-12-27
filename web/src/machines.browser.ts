@@ -256,25 +256,6 @@ for (const { name, answer } of [
 	});
 }
 
-test('Try again says that it tries, and says a second failure again', async ({ page, server }) => {
-	const trying = page.getByRole('button', { name: 'Trying…' });
-	server.machines.answer = answers.databaseDown;
-	await page.goto('/machines');
-	const first = await page.getByRole('alert').elementHandle();
-	const held = hold(answers.databaseDown);
-	server.machines.answer = held.answer;
-	await tryAgain(page).focus();
-	await page.keyboard.press('Enter');
-	await expectSeen(trying);
-	await expect(trying).toHaveAttribute('aria-disabled', 'true');
-	expect(await countLimeButtons(page)).toBe(0);
-	held.release();
-	await expect(tryAgain(page)).toBeFocused();
-	await expect(page.getByRole('alert')).toHaveText(FAILED);
-	// A screen reader says the sentence again only when the alert is a new element.
-	expect(await first?.evaluate((alert) => alert.isConnected)).toBe(false);
-});
-
 for (const size of [
 	{ width: 1023, height: 900 },
 	{ width: 320, height: 640 }

@@ -104,9 +104,14 @@ impl Machine {
         Ok(machine)
     }
 
+    /// NOTE: the environment names a proxy that is not there, because the Agent must never use one. Podman copies the
+    /// exceptions of this computer into a container, and with them the proxy would prove nothing.
     fn run(&self, user: &str, command: &[&str], input: &str) -> TestResult<Output> {
+        let proxy = ["HTTPS_PROXY=http://127.0.0.1:1", "NO_PROXY=", "no_proxy="];
         let mut run = Command::new("docker")
-            .args(["exec", "--interactive", "--user", user, &self.0])
+            .args(["exec", "--interactive", "--user", user])
+            .args(proxy.iter().flat_map(|one| ["--env", one]))
+            .arg(&self.0)
             .args(command)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

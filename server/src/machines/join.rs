@@ -80,3 +80,6 @@ async fn save(
     transaction.commit().await?;
     Ok(answer)
 }
+
+#[cfg(test)]
+mod tests;

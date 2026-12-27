@@ -86,7 +86,7 @@ The proof goes through the standard input, because `sudo` writes the arguments o
 - **The private key stays on the Machine.** The Agent saves it with its certificate in `/var/lib/infra-agent/identity.json`, which only root can read. The certificate ends after 90 days, and this version cannot renew it.
 - **The name of a Machine** is its host name: 1 to 64 letters, digits, `.`, `-` or `_`.
 - **Each join makes a new Machine,** also with the same name, address or key. Infra never changes or replaces an existing one, and this version cannot remove one.
-- **To join again,** delete `/var/lib/infra-agent/identity.json` on the Machine and run a new command. The old row stays in the list.
+- **To join again,** delete `/var/lib/infra-agent/identity.json` on the Machine and run a new command. The old row stays in the list. Delete this file also before you make an image of a Machine, or each copy has the same private key. The removal of the package does not delete it.
 - **"Infra possibly added this Machine"** means that the answer was lost after the request. Look at the page Machines before you try again.
 - Nothing of the Agent runs after the join in this version.
 
@@ -103,7 +103,7 @@ About the proofs, which are also in Settings, Joining:
 Agents connect to a port of their own, 8443. It has its own TLS 1.3 with the certificate authority of Infra, so do not put a proxy before it that ends TLS. It answers only a join. Each other request gets 401.
 
 - **`INFRA_AGENT_ADDRESS`** is the host and the port in the command. Without it, the command has the host of `INFRA_URL` with the port 8443. After a start with the defaults, this is `127.0.0.1:8443`, which only the host of Infra itself can use: set it for other Machines, for example `INFRA_AGENT_ADDRESS=infra.example:8443`. Agents do not compare the address with the certificate, so it can change later.
-- **Who can delay a join:** the port takes 100 connections at a time and gives each one 10 seconds. So a person who can reach the port can fill it with silent connections, and a join then waits for a free place. Nobody can stop the web interface in this way. Permit the port 8443 in the firewall only for the networks of your Machines. With Docker, a published port goes past the rules of `ufw`: put the rule in the chain `DOCKER-USER`, or in a firewall before the host. A rule for the number of connections from one address helps too.
+- **Who can delay a join:** the port takes 100 connections at a time and gives each one 10 seconds. So a person who can reach the port can fill it with silent connections, and a join then waits for a free place. After 10 seconds without one, the command stops with "The Agent cannot connect to Infra". It sent nothing then, so you can run it again. Nobody can stop the web interface in this way. Permit the port 8443 in the firewall only for the networks of your Machines. With Docker, a published port goes past the rules of `ufw`: put the rule in the chain `DOCKER-USER`, or in a firewall before the host. A rule for the number of connections from one address helps too.
 
 ### The History
 

@@ -84,6 +84,10 @@ async fn container_a_join_that_infra_cannot_read_is_refused() -> TestResult {
         ("no body", String::new()),
         ("no JSON", format!("proof={}", proof.token)),
         ("only the proof", json!(proof.token).to_string()),
+        (
+            "the values without their names",
+            json!([1, proof.token, agent.request, "web-01"]).to_string(),
+        ),
         ("above 16 KiB", too_long),
         ("only the secret", with("proof", json!(secret))),
         (

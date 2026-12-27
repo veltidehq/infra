@@ -22,6 +22,17 @@ async fn the_list_of_machines_ends_in_time_when_the_database_is_away_or_silent()
     }
 }
 
+/// The planted route of `access_check.rs` shows the rule, and this shows that the real list follows it.
+#[tokio::test]
+async fn the_list_of_machines_does_not_run_without_its_scope() {
+    let pool = PgPool::connect_lazy("postgres://infra@127.0.0.1:1/infra").unwrap();
+    let routes = machines::api_routes("infra.example:8443".to_owned()).with_state(pool);
+    let request = Request::get("/machines").body(Body::empty()).unwrap();
+    let (status, _) = read(routes.oneshot(request).await.unwrap()).await;
+    // With a scope, it is 503, because no database is there.
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
 #[tokio::test]
 async fn the_list_of_machines_is_closed_without_a_session() {
     let request = api_request(Method::GET, MACHINES, &[], None);

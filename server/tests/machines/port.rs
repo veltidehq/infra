@@ -145,6 +145,35 @@ async fn container_a_silent_agent_connection_ends_in_time() -> TestResult {
     infra.stop_without_a_secret_in_the_log(&key).await
 }
 
+/// The pretend Agent asks for the end of its connection, and these requests do not.
+#[tokio::test]
+async fn container_the_agent_port_ends_a_connection_after_its_answer_and_refuses_a_long_head()
+-> TestResult {
+    let infra = Infra::start("raw_requests").await?;
+    let authority = authority(&infra).await?;
+    let kib = 1024;
+    for (name, padding, is_read) in [
+        ("a short head", 0, true),
+        ("a head of 15 KiB", 15 * kib, true),
+        ("a head of 64 KiB", 64 * kib, false),
+    ] {
+        let begin = Instant::now();
+        let mut stream = connect(&infra.agent_port, &authority).await?;
+        let padding = "x".repeat(padding);
+        let head = format!("GET / HTTP/1.1\r\nHost: infra\r\nPadding: {padding}\r\n\r\n");
+        // The Server can end the connection before it read all of a long head.
+        let _ = stream.write_all(head.as_bytes()).await;
+        let _ = stream.flush().await;
+        let said = String::from_utf8(read_until_end(&mut stream).await?)?;
+        let time = begin.elapsed();
+        assert!(time < CONNECTION_LIMIT / 2, "{name}: open for {time:?}");
+        let is_refusal = said.starts_with("HTTP/1.1 401 ") && said.contains("certificate_required");
+        assert_eq!(is_refusal, is_read, "{name}: {said}");
+    }
+    let key = [infra.master_key.clone()];
+    infra.stop_without_a_secret_in_the_log(&key).await
+}
+
 async fn silent_clients(infra: &Infra) -> TestResult<Vec<TcpStream>> {
     let mut clients = Vec::new();
     for _ in 0..CONNECTIONS {

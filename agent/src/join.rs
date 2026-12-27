@@ -63,7 +63,7 @@ pub async fn join(folder: &Path, address: &Address, input: impl BufRead) -> Resu
     let folder = Folder::open(folder).map_err(Error::Folder)?;
     let new_file = folder.new_file().map_err(Error::Folder)?;
     let proof = Proof::read(input).ok_or(Error::NoProof)?;
-    let name = host_name().ok_or(Error::HostName)?;
+    let name = host_name(Path::new(HOST_NAME)).ok_or(Error::HostName)?;
     let key = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).map_err(|_| Error::Key)?;
     let request = JoinRequest {
         protocol_version: PROTOCOL_VERSION,
@@ -89,8 +89,8 @@ pub async fn join(folder: &Path, address: &Address, input: impl BufRead) -> Resu
     Ok(name)
 }
 
-fn host_name() -> Option<String> {
-    let name = std::fs::read_to_string(HOST_NAME).ok()?;
+fn host_name(file: &Path) -> Option<String> {
+    let name = std::fs::read_to_string(file).ok()?;
     let name = name.trim_end_matches('\n');
     is_machine_name(name).then(|| name.to_owned())
 }
