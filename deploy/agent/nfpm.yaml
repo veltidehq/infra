@@ -1,0 +1,17 @@
+# The deb and the rpm package of the Agent. `mise run package:agent` gives the version, the architecture and the program.
+name: infra-agent
+version: ${VERSION}
+arch: ${ARCH}
+platform: linux
+section: admin
+maintainer: Veltide
+description: The Agent of Infra, which joins this Machine to an Infra Server.
+license: Apache-2.0
+contents:
+  - src: ${PROGRAM}
+    dst: /usr/bin/infra-agent
+    expand: true
+    file_info:
+      mode: 0755
+      owner: root
+      group: root

@@ -17,8 +17,9 @@ use captured_traffic::{DATABASE_PORT, packets};
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 const ADDRESS: &str = "127.0.0.1:8080";
+const AGENT_ADDRESS: &str = "127.0.0.1:8443";
 const PASSWORD: &str = "do-not-log-me/?#";
-/// The same key as in `server/src/main.rs`.
+/// The same key as in `server/src/main/lock.rs`.
 const LOCK_KEY: i64 = 0x494E_4652;
 const COMPOSE_FILE: &str = "deploy/compose.yaml";
 
@@ -106,6 +107,19 @@ fn wait_until_ready() -> TestResult {
         }
         sleep(Duration::from_millis(500));
     }
+}
+
+/// The image must listen for Agents on each address of its container, or no Machine can join.
+/// NOTE: Docker accepts a connection to a published port also when nobody listens behind it, so this needs an answer.
+fn assert_agent_port_answers_with_tls() -> TestResult {
+    let mut stream = TcpStream::connect(AGENT_ADDRESS)?;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    stream.write_all(b"GET / HTTP/1.1\r\n\r\n")?;
+    let mut kind = [0];
+    stream.read_exact(&mut kind)?;
+    let alert = 21; // The content type of a TLS record that refuses, here a text without TLS.
+    assert_eq!(kind, [alert]);
+    Ok(())
 }
 
 fn assert_web_interface_opens() -> TestResult {
@@ -363,6 +377,7 @@ fn container_compose_starts_infra() -> TestResult {
     let _installation = Installation;
     compose(&["up", "--build", "--detach"])?;
     wait_until_ready()?;
+    assert_agent_port_answers_with_tls()?;
     assert_web_interface_opens()?;
     assert_migrations_ran_first()?;
     assert_settings_name_no_licence()?;
@@ -387,11 +402,17 @@ fn container_compose_publishes_the_interface_here_and_the_agent_port_everywhere(
         .ok_or("the server has no port")?;
     let mut published: Vec<_> = ports
         .iter()
-        .map(|one| (one["published"].as_str(), one["host_ip"].as_str()))
+        .map(|one| {
+            let (published, host) = (one["published"].as_str(), one["host_ip"].as_str());
+            (published, host, one["target"].as_u64())
+        })
         .collect();
     published.sort_unstable();
     // Other Machines must reach the Agent port. It has TLS and answers only a join.
-    let expected = [(Some("8080"), Some("127.0.0.1")), (Some("8443"), None)];
+    let expected = [
+        (Some("8080"), Some("127.0.0.1"), Some(8080)),
+        (Some("8443"), None, Some(8443)),
+    ];
     assert_eq!(published, expected);
     assert!(config["services"]["db"]["ports"].is_null());
     Ok(())

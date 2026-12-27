@@ -16,6 +16,8 @@ use super::identity::fingerprint;
 use super::{Error, in_time};
 use crate::history::{self, Action, Outcome, Person};
 
+/// The first part of a proof, which names the kind that can use it.
+const WORD: &str = "infra-agent";
 const LONGEST_MICROSECONDS: i64 = 365 * 24 * 60 * 60 * 1_000_000;
 
 /// `$1` is an instant in microseconds since 1970, because PostgreSQL has no time for each one that a request can name.
@@ -70,7 +72,13 @@ pub struct JoinProofList {
 pub struct CreatedJoinProof {
     join_proof: JoinProof,
     token: String,
+    /// Where an Agent uses it.
+    agent_address: String,
 }
+
+/// The host and the port in the command that joins a Machine, from the settings.
+#[derive(Clone)]
+pub struct AgentAddress(pub String);
 
 /// NOTE: an enum, because a struct with this one field also accepts the body `["2026-01-01T00:00:00Z"]`.
 #[derive(Deserialize)]
@@ -104,7 +112,20 @@ fn hash(secret: &str) -> Vec<u8> {
 
 /// The proof itself, as an Agent gets it.
 fn token(fingerprint: &str, secret: &str) -> String {
-    format!("infra-agent.{fingerprint}.{secret}")
+    format!("{WORD}.{fingerprint}.{secret}")
+}
+
+/// The hash of the secret in a proof that a request has. `None` when the text has not the form of `token`.
+pub fn read(proof: &str) -> Option<Vec<u8>> {
+    let mut parts = proof.split('.');
+    let (word, fingerprint, secret) = (parts.next()?, parts.next()?, parts.next()?);
+    let has_256_bits = |part: &str| {
+        let bytes = URL_SAFE_NO_PAD.decode(part);
+        bytes.is_ok_and(|bytes| bytes.len() == 32)
+    };
+    let is_proof =
+        word == WORD && parts.next().is_none() && has_256_bits(fingerprint) && has_256_bits(secret);
+    is_proof.then(|| hash(secret))
 }
 
 pub async fn list(State(pool): State<PgPool>) -> Result<Json<JoinProofList>, Error> {
@@ -119,15 +140,21 @@ pub async fn list(State(pool): State<PgPool>) -> Result<Json<JoinProofList>, Err
 pub async fn create(
     State(pool): State<PgPool>,
     Extension(person): Extension<Person>,
+    Extension(AgentAddress(agent_address)): Extension<AgentAddress>,
     body: Result<Json<NewJoinProof>, JsonRejection>,
 ) -> Result<(StatusCode, Json<CreatedJoinProof>), Error> {
     let Json(NewJoinProof::ExpiresAt(end)) = body.map_err(|_| Error::InvalidRequest)?;
     let end = read_end(&end)?;
-    let created = in_time(save(&pool, person, end)).await?;
+    let created = in_time(save(&pool, person, end, agent_address)).await?;
     Ok((StatusCode::CREATED, Json(created)))
 }
 
-async fn save(pool: &PgPool, person: Person, end: i64) -> Result<CreatedJoinProof, Error> {
+async fn save(
+    pool: &PgPool,
+    person: Person,
+    end: i64,
+    agent_address: String,
+) -> Result<CreatedJoinProof, Error> {
     let mut transaction = pool.begin().await?;
     let is_permitted = sqlx::query_scalar(IS_PERMITTED)
         .bind(end)
@@ -148,7 +175,11 @@ async fn save(pool: &PgPool, person: Person, end: i64) -> Result<CreatedJoinProo
     record(&mut transaction, Action::JoinProofCreated, person).await?;
     transaction.commit().await?;
     let token = token(&fingerprint, &secret);
-    Ok(CreatedJoinProof { join_proof, token })
+    Ok(CreatedJoinProof {
+        join_proof,
+        token,
+        agent_address,
+    })
 }
 
 pub async fn withdraw(
@@ -203,6 +234,7 @@ pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
     let created = CreatedJoinProof {
         join_proof: proof(None),
         token: "infra-agent.a.b".to_owned(),
+        agent_address: "infra.example:8443".to_owned(),
     };
     vec![
         (
@@ -257,6 +289,30 @@ mod tests {
     fn a_proof_is_the_kind_then_the_fingerprint_then_the_secret() {
         let token = token("the-fingerprint", "the-secret");
         assert_eq!(token, "infra-agent.the-fingerprint.the-secret");
+    }
+
+    #[test]
+    fn only_the_form_of_a_proof_is_read() {
+        let part = "A".repeat(43);
+        let good = token(&part, &part);
+        assert_eq!(read(&good), Some(hash(&part)));
+        // The message gives only the position, because CodeQL refuses a secret in the output of a test too.
+        let wrong = [
+            String::new(),
+            part.clone(),
+            format!("{good}A"),
+            format!("{good}."),
+            format!("{good}\n"),
+            format!("{good}="),
+            good.replace("infra-agent", "infra-reader"),
+            format!("infra-agent.{part}"),
+            format!("infra-agent..{part}"),
+            // Its last sign has bits that no secret of 256 bits has.
+            format!("infra-agent.{part}.{}B", &part[1..]),
+        ];
+        for (position, bad) in wrong.iter().enumerate() {
+            assert!(read(bad).is_none(), "wrong proof {position}");
+        }
     }
 
     #[test]

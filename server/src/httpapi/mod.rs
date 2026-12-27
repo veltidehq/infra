@@ -128,11 +128,13 @@ struct Database {
 }
 
 /// `origin` is the `Origin` that a browser sends for a request from a page of Infra.
+/// `agent_address` is the host and the port in the command that joins a Machine.
 /// `changes` gets each change that still runs, also when its browser left. Wait for them before the program ends.
 pub fn router(
     pool: PgPool,
     has_lock: watch::Receiver<bool>,
     origin: HeaderValue,
+    agent_address: String,
     web: &Path,
     changes: TaskTracker,
 ) -> Router {
@@ -152,7 +154,7 @@ pub fn router(
     let api = api(
         access::api_routes()
             .merge(history::api_routes())
-            .merge(machines::api_routes()),
+            .merge(machines::api_routes(agent_address)),
         &OPERATIONS,
         find_session,
         record_refusal,

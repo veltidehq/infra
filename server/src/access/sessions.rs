@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::permissions::{Permission, Role};
 use super::{Error, in_time};
-use crate::history::{self, Action, Outcome, Person};
+use crate::history::{self, Action, Outcome, Person, Scope};
 
 /// The session of a request, as the API shows it.
 #[derive(Clone, Serialize)]
@@ -42,6 +42,11 @@ impl Session {
         match self.account {
             Account::Local => Person::LocalAccount,
         }
+    }
+
+    /// The Machines that this person can reach. Each Role now reaches all of them.
+    pub fn scope(&self) -> Scope {
+        Scope::all_machines()
     }
 
     pub fn permits(&self, permission: Permission) -> bool {

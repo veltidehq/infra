@@ -1,4 +1,4 @@
-//! The list of the proofs, a withdrawal, and a change that is saved only together with its History entry.
+//! The list of the proofs, and a change that is saved only together with its History entry.
 
 use std::time::{Duration, Instant};
 
@@ -6,12 +6,12 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    CREATED, IDENTITY_CREATED, NewProof, PROOF_ROWS, PROOFS, WITHDRAWN, create, create_refusal,
-    end_in, list, new_proof, withdraw,
+    CREATED, NewProof, PROOF_ROWS, PROOFS, WITHDRAWN, create, create_refusal, end_in, list,
+    new_proof, withdraw,
 };
+use crate::history::entries;
 use crate::history::saved_together::{COMMIT_FAILS, ENTRY_FAILS, ENTRY_IS_LOST, LOSS, REFUSAL};
-use crate::history::{PASSWORD_SET, SIGN_IN, entries};
-use crate::running_infra::{Browser, Infra};
+use crate::running_infra::Infra;
 use crate::{TestResult, refusal, refused, secrets, signed_in_browser};
 
 /// Moves the times of one proof. Made 60 days before, so that each end is after the start.
@@ -29,13 +29,6 @@ const LISTED: &str = "SELECT jsonb_build_object('id', id, 'kind', 'agent',
 /// The row of one proof with its version, which also changes when a write keeps the values.
 const ROW: &str =
     "SELECT one.xmin::text || one::text FROM machines.join_proofs AS one WHERE id = $1";
-const END_NOW: &str = "UPDATE machines.join_proofs SET created_at = now() - interval '1 day',
-    expires_at = now() - interval '1 second' WHERE id = $1";
-const WITHDRAWN_AFTER: &str =
-    "SELECT (extract(epoch FROM withdrawn_at - $2::timestamptz) * 1000000)::bigint
-    FROM machines.join_proofs WHERE id = $1";
-const NOW: &str = "SELECT clock_timestamp()::text";
-
 /// `(name, the end from now, the withdrawal from now, Machines, is valid)`, in the order of the list.
 const LISTED_PROOFS: [(&str, &str, Option<&str>, i32, bool); 7] = [
     ("valid, the earliest end", "1 day", None, 0, true),
@@ -57,7 +50,13 @@ const LISTED_PROOFS: [(&str, &str, Option<&str>, i32, bool); 7] = [
         0,
         false,
     ),
-    ("ended 29 days ago", "-29 days", None, 5, false),
+    (
+        "ended almost 30 days ago",
+        "-30 days +10 minutes",
+        None,
+        5,
+        false,
+    ),
 ];
 /// An end from more than 30 days ago is not in the list.
 const HIDDEN_PROOFS: [(&str, Option<&str>); 2] = [
@@ -76,7 +75,7 @@ const LATE_PROOF: &str = "
         FOR EACH ROW EXECUTE FUNCTION machines.answer_late();";
 const NOT_LATE: &str = "DROP FUNCTION machines.answer_late() CASCADE"; // with its trigger
 
-async fn row(infra: &Infra, id: Uuid) -> TestResult<String> {
+pub async fn row(infra: &Infra, id: Uuid) -> TestResult<String> {
     let row = sqlx::query_scalar(ROW).bind(id);
     Ok(row.fetch_one(&infra.database.pool).await?)
 }
@@ -140,79 +139,11 @@ async fn container_the_list_has_no_proof_itself() -> TestResult {
     infra.database.change(HUNDRED_MORE).await?;
     let listed = list(&mut browser).await?.len();
     assert_eq!(listed, LISTED_PROOFS.len() + 100);
+    // The Create after them all removes none of them, also not the one that somebody withdrew long ago.
+    proofs.push(new_proof(&mut browser, &infra.database, "7 days").await?);
+    assert_eq!(infra.database.number(PROOF_ROWS).await?, rows + 101);
     let mut secrets = secrets(&[&password], &[&browser]);
     secrets.extend(proofs.iter().flat_map(NewProof::secrets));
-    infra.stop_without_a_secret_in_the_log(&secrets).await
-}
-
-#[tokio::test]
-async fn container_a_withdrawn_proof_ends_at_once() -> TestResult {
-    let infra = Infra::start("withdraw").await?;
-    let pool = &infra.database.pool;
-    let password = infra.set_password()?;
-    let mut browser = signed_in_browser(&infra, &password).await?;
-    let stays = new_proof(&mut browser, &infra.database, "1 day").await?;
-    let ends = new_proof(&mut browser, &infra.database, "7 days").await?;
-    let mut expected = vec![IDENTITY_CREATED, PASSWORD_SET, SIGN_IN, CREATED, CREATED];
-    let valid = async |browser: &mut Browser| -> TestResult<Vec<(Uuid, bool)>> {
-        let listed = list(browser).await?;
-        let state =
-            |one: &Value| Some((one["id"].as_str()?.parse().ok()?, one["is_valid"] == true));
-        let states: Option<Vec<_>> = listed.iter().map(state).collect();
-        Ok(states.ok_or("a proof of the list has no ID")?)
-    };
-    assert_eq!(
-        valid(&mut browser).await?,
-        [(stays.id, true), (ends.id, true)]
-    );
-
-    let before = infra.database.text(NOW).await?;
-    let answer = withdraw(&mut browser, &infra, ends.id).await?;
-    assert_eq!((answer.status, answer.body.as_str()), (204, ""));
-    expected.push(WITHDRAWN);
-    assert_eq!(
-        valid(&mut browser).await?,
-        [(stays.id, true), (ends.id, false)]
-    );
-    // The row stays, with the time of the withdrawal by the clock of the database.
-    assert_eq!(infra.database.number(PROOF_ROWS).await?, 2);
-    let after: i64 = sqlx::query_scalar(WITHDRAWN_AFTER)
-        .bind(ends.id)
-        .bind(&before)
-        .fetch_one(pool)
-        .await?;
-    assert!(
-        (0..5_000_000).contains(&after),
-        "withdrawn after {after} µs"
-    );
-    let listed = list(&mut browser).await?;
-    assert!(listed[1]["withdrawn_at"].is_string(), "{:?}", listed[1]);
-    assert_eq!(entries(&infra).await?, expected);
-
-    // A proof that is not valid any more: the same answer, no change and no entry.
-    let withdrawn = row(&infra, ends.id).await?;
-    let answer = withdraw(&mut browser, &infra, ends.id).await?;
-    assert_eq!((answer.status, answer.body.as_str()), (204, ""), "again");
-    assert_eq!(row(&infra, ends.id).await?, withdrawn, "withdrawn again");
-    let ended = sqlx::query(END_NOW).bind(stays.id).execute(pool).await?;
-    assert_eq!(ended.rows_affected(), 1);
-    let after_its_end = row(&infra, stays.id).await?;
-    let answer = withdraw(&mut browser, &infra, stays.id).await?;
-    assert_eq!((answer.status, answer.body.as_str()), (204, ""), "ended");
-    assert_eq!(row(&infra, stays.id).await?, after_its_end, "after the end");
-
-    let unknown = withdraw(&mut browser, &infra, Uuid::now_v7()).await?;
-    assert_eq!(refusal(&unknown), refused(404, "not_found"));
-    for no_id in ["not-an-id", "1", "%20", "%FF"] {
-        let path = format!("{PROOFS}/{no_id}");
-        let answer = browser.send("DELETE", &path, &[&infra.url]).await?;
-        assert_eq!(refusal(&answer), refused(400, "invalid_request"), "{no_id}");
-    }
-    assert_eq!(entries(&infra).await?, expected);
-
-    let mut secrets = secrets(&[&password], &[&browser]);
-    secrets.extend(stays.secrets());
-    secrets.extend(ends.secrets());
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }
 

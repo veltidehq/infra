@@ -10,12 +10,10 @@ use tokio::time::{sleep, timeout};
 use x509_parser::extensions::GeneralName;
 use x509_parser::parse_x509_certificate;
 
-use super::{ask_to_join, assert_joined, authority, delay, join, wait_for_delayed_write};
+use super::{ask_to_join, assert_joined, authority, join};
 use crate::joining::new_proof;
-use crate::pretend_agent::{
-    JOIN, Joined, PretendAgent, SERVER_NAME, ask, chain, connect, connect_with,
-};
-use crate::running_infra::{Infra, assert_no_secret, guard};
+use crate::pretend_agent::{JOIN, SERVER_NAME, chain, connect, connect_with};
+use crate::running_infra::Infra;
 use crate::{TestResult, secrets, signed_in_browser};
 
 /// From the accept to the last byte of one connection.
@@ -186,49 +184,6 @@ async fn container_a_join_works_after_100_silent_clients() -> TestResult {
     secrets.extend(proof.secrets());
     secrets.extend(agent.secrets());
     infra.stop_without_a_secret_in_the_log(&secrets).await
-}
-
-/// With more than one thread, because the test waits for the end of the program while the join runs.
-#[tokio::test(flavor = "multi_thread")]
-async fn container_a_stop_waits_for_a_join_and_not_for_a_connection() -> TestResult {
-    let mut infra = Infra::start("stop_and_join").await?;
-    let password = infra.set_password()?;
-    let mut browser = signed_in_browser(&infra, &password).await?;
-    let proof = new_proof(&mut browser, &infra.database, "7 days").await?;
-    let own = authority(&infra).await?;
-    let without_tls = TcpStream::connect(&infra.agent_port).await?;
-    let silent = connect(&infra.agent_port, &own).await?;
-    let mut half = connect(&infra.agent_port, &own).await?;
-    half.write_all(format!("POST {JOIN} HTTP/1.1\r\n").as_bytes())
-        .await?;
-    half.flush().await?;
-
-    delay(&infra, "INSERT ON machines.machines", 1.5).await?;
-    let agent = PretendAgent::new()?;
-    let body = agent.body(&proof.token, "web-01").to_string();
-    let address = infra.agent_port.clone();
-    let running = tokio::spawn(async move {
-        let answer = ask(&address, &own, "POST", JOIN, &body).await;
-        let answer = answer.map_err(|error| error.to_string())?;
-        Joined::read(&answer).map_err(|error| error.to_string())
-    });
-    wait_for_delayed_write(&infra).await?;
-    let begin = Instant::now();
-    let log = infra.stop_program()?;
-    let time = begin.elapsed();
-    assert!(time < Duration::from_secs(5), "stopped after {time:?}");
-    running.await??;
-    assert!(log.contains("Infra stopped"), "no clean stop");
-    assert!(!log.contains("a request did not end in time"));
-    assert_joined(&infra, 1, "after the stop").await?;
-    drop((without_tls, silent, half));
-
-    let mut secrets = secrets(&[&password], &[&browser]);
-    secrets.extend(proof.secrets());
-    secrets.extend(agent.secrets());
-    assert_no_secret(&log, &secrets, &infra.master_key)?;
-    guard::check(&infra.database.pool).await?;
-    infra.database.remove().await
 }
 
 /// A Server without its Agent port must not look healthy.

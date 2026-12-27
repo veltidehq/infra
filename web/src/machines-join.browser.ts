@@ -100,6 +100,17 @@ test('the first Machine appears without a reload, and the command stays until Do
 	expect(await isSameDocument(page), 'the page did not load again').toBe(true);
 });
 
+test('a screen reader hears the number when several first Machines appear', async ({
+	page,
+	server
+}) => {
+	await open(page);
+	server.machines.all.push(machine('web-01'), machine('web-02'));
+	await letTimePass(page);
+	await expect(rows(page)).toHaveCount(2);
+	await expect(said(page, '2 Machines joined')).toHaveCount(1);
+});
+
 test('the first Machine does not close a form that a person fills in', async ({ page, server }) => {
 	await open(page);
 	await createProof(page).click();

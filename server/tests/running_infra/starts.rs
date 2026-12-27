@@ -12,6 +12,9 @@ use tokio::time::sleep;
 
 use super::{Database, Infra, START_LIMIT, TestResult, free_addresses};
 
+/// 256 bits in base64url without padding.
+const SECRET_LENGTH: usize = 43;
+
 /// A new master key: 32 random bytes in base64.
 /// Made at run time, because CodeQL refuses a secret in the code of a test too.
 pub fn master_key() -> TestResult<String> {
@@ -44,6 +47,12 @@ pub fn assert_no_secret(log: &str, secrets: &[String], master_key: &str) -> Test
             "the log has secret {position}"
         );
     }
+    // Also the secret alone of a proof that no answer gave to the test, because its Create failed.
+    let is_sign = |sign: char| sign.is_ascii_alphanumeric() || "-_".contains(sign);
+    let has_a_bare_secret = log
+        .split(|sign| !is_sign(sign))
+        .any(|word| word.len() == SECRET_LENGTH);
+    assert!(!has_a_bare_secret, "the log has a word as long as a secret");
     Ok(())
 }
 

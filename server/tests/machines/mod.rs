@@ -1,6 +1,7 @@
 //! The Machines: a pretend Agent joins at the Agent port of the real program, and the list shows its Machine.
 
 mod certificate;
+mod interrupted;
 mod join;
 mod list;
 mod port;
@@ -67,7 +68,7 @@ async fn assert_joined(infra: &Infra, expected: i64, when: &str) -> TestResult {
 }
 
 /// From now on, `change` of a table waits `seconds` in PostgreSQL before it is done.
-async fn delay(infra: &Infra, change: &str, seconds: f32) -> TestResult {
+pub async fn delay(infra: &Infra, change: &str, seconds: f32) -> TestResult {
     let statement = format!(
         "CREATE FUNCTION machines.wait() RETURNS trigger LANGUAGE plpgsql AS
             $$ BEGIN PERFORM pg_sleep({seconds}); RETURN new; END $$;
@@ -88,7 +89,7 @@ async fn remove_delay(infra: &Infra) -> TestResult {
 }
 
 /// Waits until a delayed write is there.
-async fn wait_for_delayed_write(infra: &Infra) -> TestResult {
+pub async fn wait_for_delayed_write(infra: &Infra) -> TestResult {
     let begin = Instant::now();
     while infra.database.number(SLEEPING).await? == 0 {
         if begin.elapsed() > Duration::from_secs(5) {

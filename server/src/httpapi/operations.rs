@@ -18,6 +18,8 @@ pub enum Access {
     SignedIn {
         /// `None` when each valid session is enough.
         permission: Option<Permission>,
+        /// The operation gets the `Scope` of the person, and it reaches only these Machines (AD-17).
+        limited_to_machines: bool,
         needs_recent_sign_in: bool,
     },
 }
@@ -75,12 +77,19 @@ pub const fn change(
 
 const SIGNED_IN: Access = Access::SignedIn {
     permission: None,
+    limited_to_machines: false,
     needs_recent_sign_in: false,
 };
-const VIEW: Access = Access::SignedIn {
-    permission: Some(Permission::View),
-    needs_recent_sign_in: false,
-};
+const VIEW: Access = view(false);
+const VIEW_MACHINES: Access = view(true);
+
+const fn view(limited_to_machines: bool) -> Access {
+    Access::SignedIn {
+        permission: Some(Permission::View),
+        limited_to_machines,
+        needs_recent_sign_in: false,
+    }
+}
 
 const MANAGE_MACHINES: Access = manage_machines(false);
 const CHANGE_MACHINES: Access = manage_machines(true);
@@ -88,13 +97,14 @@ const CHANGE_MACHINES: Access = manage_machines(true);
 const fn manage_machines(needs_recent_sign_in: bool) -> Access {
     Access::SignedIn {
         permission: Some(Permission::ManageMachines),
+        limited_to_machines: false,
         needs_recent_sign_in,
     }
 }
 
 /// Each operation of `api/openapi.yaml` with the same access and the same action. A test compares the two.
 /// NOTE: a route without a row here answers `not_found` to everybody.
-pub static OPERATIONS: [Operation; 8] = [
+pub static OPERATIONS: [Operation; 9] = [
     read("/api/v1/sign-in-methods", Access::Public),
     change(
         Method::POST,
@@ -110,6 +120,7 @@ pub static OPERATIONS: [Operation; 8] = [
         Action::SignOut,
     ),
     read("/api/v1/history-entries", VIEW),
+    read("/api/v1/machines", VIEW_MACHINES),
     read("/api/v1/join-proofs", MANAGE_MACHINES),
     change(
         Method::POST,
@@ -142,6 +153,7 @@ where
             let row = operation_of(operations, &request).ok_or(Error::NotFound)?;
             let Access::SignedIn {
                 permission,
+                limited_to_machines,
                 needs_recent_sign_in,
             } = row.access
             else {
@@ -154,6 +166,9 @@ where
             }
             if needs_recent_sign_in && !session.is_recent() {
                 return Err(Error::SignInTooOld(person));
+            }
+            if limited_to_machines {
+                request.extensions_mut().insert(session.scope());
             }
             request.extensions_mut().insert(session);
             // For the entry of the change, because not each module may know a session.

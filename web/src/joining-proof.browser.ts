@@ -1,6 +1,6 @@
 // Browser tests: the new proof to join, which Infra shows one time with Copy and keeps in no place.
 import type { BrowserContext, Page } from '@playwright/test';
-import { PASSWORD, countLimeButtons, expect, expectSeen, test } from './built-interface';
+import { PASSWORD, answers, countLimeButtons, expect, expectSeen, test } from './built-interface';
 import { NOW, useServerClock } from './join-proofs';
 
 const CREATE_PROOF = 'Create a proof to join';
@@ -118,6 +118,7 @@ test('when Copy fails, the page says to select the proof', async ({ page, server
 	await createOne(page);
 	await copy(page).click();
 	await expectSeen(detail(page).getByText(COPY_FAILED));
+	await expect(polite(page).filter({ hasText: COPY_FAILED })).toHaveCount(1);
 	await expect(copied(page)).toHaveCount(0);
 	await expect(polite(page).filter({ hasText: 'Copied' })).toHaveCount(0);
 	// The proof is still there, and it is selected, so the keyboard can copy it.
@@ -126,6 +127,16 @@ test('when Copy fails, the page says to select the proof', async ({ page, server
 	const selected = await page.evaluate(() => getSelection()?.toString());
 	expect(selected === token, 'exactly the proof is selected').toBe(true);
 	await expect(codeBlock(page)).not.toHaveCSS('user-select', 'none');
+	await expectSeen(done(page));
+});
+
+test('a new proof stays also when the list after it does not come', async ({ page, server }) => {
+	await page.goto('/settings/joining');
+	await expectSeen(createProof(page));
+	server.joining.listAnswer = answers.databaseDown;
+	await createOne(page);
+	await expect(page.getByRole('alert')).toHaveText('Infra cannot show the proofs to join.');
+	expect(await isShown(page, server.joining.tokens[0] ?? ''), 'the proof stays').toBe(true);
 	await expectSeen(done(page));
 });
 
@@ -221,6 +232,10 @@ test('a proof is never in the address, the storage of the browser, a cookie or t
 	await page.goto('/settings/joining');
 	await createOne(page);
 	expect(tokens).toHaveLength(1);
+	// Also not after Copy, which has the proof in its hands.
+	await context.grantPermissions(['clipboard-write']);
+	await copy(page).click();
+	await expectSeen(copied(page));
 	expect(hasOneOf(await keptText(page, context), tokens), 'kept with the proof open').toBe(false);
 
 	// SvelteKit saves the state of a page when the person leaves it.
@@ -267,7 +282,9 @@ test('at 320px the proof wraps, and nothing is cut off', async ({ page, server }
 		await button.scrollIntoViewIfNeeded();
 		await expectSeen(button);
 	}
-	await expectSeen(detail(page).getByText(SHOWN_NOW));
+	const sentence = detail(page).getByText(SHOWN_NOW);
+	await sentence.scrollIntoViewIfNeeded();
+	await expectSeen(sentence);
 	const [content, visible] = await page.evaluate(() => {
 		const root = document.documentElement;
 		return [root.scrollWidth, root.clientWidth];

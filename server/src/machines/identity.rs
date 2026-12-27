@@ -12,8 +12,11 @@ use uuid::Uuid;
 use x509_parser::parse_x509_certificate;
 
 use super::Error;
+use super::certificates::OpenAuthority;
 use crate::history::{self, Action, Outcome, Person};
 use crate::secrets::{MasterKey, Purpose};
+
+const HAS_MACHINES: &str = "SELECT EXISTS (SELECT FROM machines.machines)";
 
 #[derive(FromRow)]
 struct Authority {
@@ -52,15 +55,19 @@ impl Authority {
         })
     }
 
-    /// The private key opens with this master key, and it is the one of the certificate.
-    fn fits(&self, master_key: &MasterKey) -> bool {
+    /// The private key, when it opens with this master key and is the one of the certificate.
+    fn key(&self, master_key: &MasterKey) -> Option<KeyPair> {
         let row = row(self.id, &self.certificate);
-        let key = master_key.open(Purpose::AuthorityKey, &row, &self.sealed_key);
-        let key = key.and_then(|key| KeyPair::try_from(key).ok());
-        let certificate = parse_x509_certificate(&self.certificate).ok();
-        key.zip(certificate).is_some_and(|(key, (_, certificate))| {
-            *key.public_key_raw() == *certificate.public_key().subject_public_key.data
-        })
+        let key = master_key.open(Purpose::AuthorityKey, &row, &self.sealed_key)?;
+        let key = KeyPair::try_from(key).ok()?;
+        let (_, certificate) = parse_x509_certificate(&self.certificate).ok()?;
+        let public_key = &certificate.public_key().subject_public_key.data;
+        (*key.public_key_raw() == **public_key).then_some(key)
+    }
+
+    fn open(self, master_key: &MasterKey) -> Result<OpenAuthority, Error> {
+        let key = self.key(master_key).ok_or(Error::MasterKeyDoesNotFit)?;
+        OpenAuthority::new(self.certificate, key)
     }
 }
 
@@ -73,11 +80,16 @@ fn sha_256(bytes: &[u8]) -> digest::Digest {
     digest::digest(&digest::SHA256, bytes)
 }
 
-/// Makes the certificate authority when there is none. At each later start, refuses a master key that does not open it.
+/// The SHA-256 of a certificate in DER, in base64url without padding. An Agent compares this text.
+fn fingerprint_of(certificate: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(sha_256(certificate))
+}
+
+/// Opens the certificate authority. Makes it when there is none and no Machine trusts a lost one.
 pub async fn ensure_identity(
     connection: &mut PgConnection,
     master_key: &MasterKey,
-) -> Result<(), Error> {
+) -> Result<OpenAuthority, Error> {
     let mut transaction = connection.begin().await?;
     let known: Option<Authority> =
         sqlx::query_as("SELECT id, certificate, sealed_key FROM machines.certificate_authorities")
@@ -86,11 +98,13 @@ pub async fn ensure_identity(
     if let Some(authority) = known {
         // Else the connection of the lock stays in this transaction until its next use.
         transaction.rollback().await?;
-        return if authority.fits(master_key) {
-            Ok(())
-        } else {
-            Err(Error::MasterKeyDoesNotFit)
-        };
+        return authority.open(master_key);
+    }
+    if sqlx::query_scalar(HAS_MACHINES)
+        .fetch_one(&mut *transaction)
+        .await?
+    {
+        return Err(Error::LostAuthority);
     }
     let authority = Authority::create(master_key)?;
     sqlx::query(
@@ -106,7 +120,7 @@ pub async fn ensure_identity(
     history::record(&mut transaction, action, person, Outcome::Done).await?;
     transaction.commit().await?;
     tracing::info!("the Server has a new certificate authority");
-    Ok(())
+    authority.open(master_key)
 }
 
 /// The SHA-256 of the certificate, with which a new Agent recognises this Server.
@@ -116,138 +130,8 @@ pub async fn fingerprint(transaction: &mut Transaction<'_, Postgres>) -> Result<
             .fetch_optional(&mut **transaction)
             .await?;
     let certificate = certificate.ok_or(Error::NoIdentity)?;
-    Ok(URL_SAFE_NO_PAD.encode(sha_256(&certificate)))
+    Ok(fingerprint_of(&certificate))
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io::{self, Read};
-    use std::sync::Arc;
-
-    use super::*;
-    use crate::secrets::KEY;
-    use aws_lc_rs::rand;
-    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
-    use tracing_subscriber::filter::LevelFilter;
-
-    /// Made at run time, because CodeQL refuses a secret in the code of a test too.
-    fn master_key() -> MasterKey {
-        let mut key = [0; 32];
-        rand::fill(&mut key).unwrap();
-        let text = STANDARD.encode(key);
-        MasterKey::read(|name| (name == KEY).then(|| text.clone())).unwrap()
-    }
-
-    #[test]
-    fn an_authority_fits_only_its_master_key_and_its_own_row() {
-        let own_key = master_key();
-        let authority = Authority::create(&own_key).unwrap();
-        assert!(authority.fits(&own_key));
-        assert!(!authority.fits(&master_key()));
-        let other = Authority::create(&own_key).unwrap();
-        let other_id = Authority {
-            id: other.id,
-            certificate: authority.certificate.clone(),
-            sealed_key: authority.sealed_key.clone(),
-        };
-        assert!(!other_id.fits(&own_key));
-        let other_certificate = Authority {
-            certificate: other.certificate,
-            ..authority
-        };
-        assert!(!other_certificate.fits(&own_key));
-    }
-
-    /// NOTE: only with nextest, as each test that follows the log: one process for each test.
-    #[test]
-    fn no_log_has_the_private_key() {
-        let master_key = master_key();
-        let (mut log, writer) = io::pipe().unwrap();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(LevelFilter::TRACE)
-            .with_ansi(false)
-            .with_writer(Arc::new(writer))
-            .finish();
-        let authority = tracing::subscriber::with_default(subscriber, || {
-            let authority = Authority::create(&master_key).unwrap();
-            assert!(authority.fits(&master_key));
-            tracing::trace!("the end of the test");
-            authority
-        });
-        let mut text = String::new();
-        log.read_to_string(&mut text).unwrap();
-        assert!(text.contains("the end of the test"), "no log");
-
-        let row = row(authority.id, &authority.certificate);
-        let key = master_key.open(Purpose::AuthorityKey, &row, &authority.sealed_key);
-        let key = key.unwrap();
-        // The messages give only the position, because CodeQL refuses a secret in the output of a test too.
-        for (position, form) in [
-            key.iter().map(|byte| format!("{byte:02x}")).collect(),
-            format!("{key:?}"),
-            STANDARD_NO_PAD.encode(&key),
-            URL_SAFE_NO_PAD.encode(&key),
-            // The title of PEM.
-            "PRIVATE KEY".to_owned(),
-        ]
-        .iter()
-        .enumerate()
-        {
-            assert!(!text.contains(form), "the log has form {position}");
-        }
-    }
-
-    #[test]
-    fn an_authority_signs_only_certificates_and_has_no_practical_end() {
-        let authority = Authority::create(&master_key()).unwrap();
-        let (_, certificate) = parse_x509_certificate(&authority.certificate).unwrap();
-        let constraints = certificate.basic_constraints().unwrap().unwrap();
-        let limits = (constraints.value.ca, constraints.value.path_len_constraint);
-        assert_eq!(limits, (true, Some(0)), "an authority below it");
-        let usage = certificate.key_usage().unwrap().unwrap();
-        let certificate_signing_only = 1 << 5;
-        assert_eq!(usage.value.flags, certificate_signing_only);
-        let validity = certificate.validity();
-        let years = [validity.not_before, validity.not_after].map(|one| one.to_datetime().year());
-        assert_eq!(years, [1975, 4096]);
-    }
-
-    /// NOTE: the binding is written out here. A change of it locks each database that exists out of its authority.
-    #[test]
-    fn the_key_is_bound_to_the_id_and_then_to_the_hash_of_the_certificate() {
-        let master_key = master_key();
-        let authority = Authority::create(&master_key).unwrap();
-        let hash = digest::digest(&digest::SHA256, &authority.certificate);
-        let bound = [authority.id.as_bytes().as_slice(), hash.as_ref()].concat();
-        assert_eq!(bound.len(), 16 + 32);
-        let key = master_key.open(Purpose::AuthorityKey, &bound, &authority.sealed_key);
-        // The value is PKCS#8 in DER, with a key on the curve P-384.
-        let key = KeyPair::try_from(key.unwrap()).unwrap();
-        assert!(key.algorithm() == &PKCS_ECDSA_P384_SHA384);
-        let (_, certificate) = parse_x509_certificate(&authority.certificate).unwrap();
-        let public_key = &certificate.public_key().subject_public_key.data;
-        assert_eq!(*key.public_key_raw(), **public_key);
-        let ecdsa_with_sha384 = "1.2.840.10045.4.3.3";
-        let signed_with = certificate.signature_algorithm.algorithm.to_id_string();
-        assert_eq!(signed_with, ecdsa_with_sha384);
-    }
-
-    /// The key opens here, so only the comparison with the certificate can refuse it.
-    #[test]
-    fn a_key_that_opens_and_is_not_the_one_of_the_certificate_does_not_fit() {
-        let master_key = master_key();
-        let mut authority = Authority::create(&master_key).unwrap();
-        let row = row(authority.id, &authority.certificate);
-        let purpose = Purpose::AuthorityKey;
-        let own = master_key.open(purpose, &row, &authority.sealed_key);
-        let foreign = KeyPair::generate().unwrap().serialize_der();
-        for (key, fits) in [
-            (own.unwrap(), true),
-            (foreign, false),
-            (b"no key".to_vec(), false),
-        ] {
-            authority.sealed_key = master_key.seal(purpose, &row, &key).unwrap();
-            assert_eq!(authority.fits(&master_key), fits);
-        }
-    }
-}
+mod tests;

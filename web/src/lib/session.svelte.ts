@@ -32,6 +32,11 @@ export class SessionStatus {
 		return Boolean(this.current ?? this.closed ?? this.cause);
 	}
 
+	/** Without an answer about the session nobody knows the Roles, and the Server decides in all cases. */
+	get canManageMachines(): boolean {
+		return !this.current || this.current.roles.includes('administrator');
+	}
+
 	/** Asks one time also when several callers ask together. */
 	ask(): Promise<void> {
 		this.#request ??= this.#ask().finally(() => (this.#request = undefined));

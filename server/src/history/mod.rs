@@ -2,6 +2,7 @@
 
 mod entries;
 mod refusals;
+mod scope;
 
 use std::fmt;
 use std::time::Duration;
@@ -18,6 +19,7 @@ use uuid::Uuid;
 #[cfg(test)]
 pub use entries::answer_examples;
 pub use refusals::{Limit, Reason, Refusal, UNKNOWN, record_refusal};
+pub use scope::Scope;
 
 // The web interface waits 5 s for an answer, and the check of the session or of a password can need 2 s before this.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
@@ -33,17 +35,19 @@ pub enum Action {
     JoinProofWithdrawn,
     /// The certificate authority, which only a start without one makes.
     ServerIdentityCreated,
+    MachineJoined,
 }
 
 impl Action {
     #[cfg(test)]
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::SignIn,
         Self::SignOut,
         Self::PasswordSet,
         Self::JoinProofCreated,
         Self::JoinProofWithdrawn,
         Self::ServerIdentityCreated,
+        Self::MachineJoined,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -54,6 +58,7 @@ impl Action {
             Self::JoinProofCreated => "join_proof_created",
             Self::JoinProofWithdrawn => "join_proof_withdrawn",
             Self::ServerIdentityCreated => "server_identity_created",
+            Self::MachineJoined => "machine_joined",
         }
     }
 }
@@ -67,15 +72,18 @@ pub enum Person {
     NotSignedIn,
     /// The Server itself, with nobody there.
     Infra,
+    /// The Agent of a Machine.
+    Agent,
 }
 
 impl Person {
     #[cfg(test)]
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::LocalAccount,
         Self::HostCommand,
         Self::NotSignedIn,
         Self::Infra,
+        Self::Agent,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -84,6 +92,7 @@ impl Person {
             Self::HostCommand => "host_command",
             Self::NotSignedIn => "not_signed_in",
             Self::Infra => "infra",
+            Self::Agent => "agent",
         }
     }
 }
@@ -91,6 +100,8 @@ impl Person {
 #[derive(Clone, Copy, Debug)]
 pub enum Outcome {
     Done,
+    /// A change of the Machine with this ID. Nobody can add the ID to an entry later.
+    DoneToMachine(Uuid),
     Refused {
         code: &'static str,
         /// More refusals with this code can follow without an entry.
@@ -174,21 +185,23 @@ pub async fn record(
     person: Person,
     outcome: Outcome,
 ) -> Result<(), Error> {
-    let (result, refusal, is_limit_reached) = match outcome {
-        Outcome::Done => ("done", None, false),
+    let (result, machine, refusal, is_limit_reached) = match outcome {
+        Outcome::Done => ("done", None, None, false),
+        Outcome::DoneToMachine(machine) => ("done", Some(machine), None, false),
         Outcome::Refused {
             code,
             is_limit_reached,
-        } => ("refused", Some(code), is_limit_reached),
+        } => ("refused", None, Some(code), is_limit_reached),
     };
     let written = sqlx::query(
-        "INSERT INTO history.entries (id, action, person, result, refusal, is_limit_reached)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO history.entries (id, action, person, result, machine_id, refusal, is_limit_reached)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(Uuid::now_v7())
     .bind(action.name())
     .bind(person.name())
     .bind(result)
+    .bind(machine)
     .bind(refusal)
     .bind(is_limit_reached)
     .execute(&mut **transaction)

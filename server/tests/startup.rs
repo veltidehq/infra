@@ -3,8 +3,10 @@
 mod agent_port_settings;
 mod master_key;
 
+use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
@@ -175,6 +177,8 @@ fn stop_signal_ends_a_start_that_waits_for_the_database() -> TestResult {
     let silent = TcpListener::bind("127.0.0.1:0")?;
     let url = format!("postgres://infra@{}/infra", silent.local_addr()?);
     let server = program(Some(&url), &web_folder("stop")?)
+        // The level that an install has. Each other start here sets one.
+        .env_remove("RUST_LOG")
         .stdout(Stdio::piped())
         .spawn()?;
     let _connection = silent.accept()?;
@@ -187,6 +191,14 @@ fn stop_signal_ends_a_start_that_waits_for_the_database() -> TestResult {
     assert_no_secret(&log);
     assert_eq!(output.status.code(), Some(0), "{log}");
     assert!(begin.elapsed() < Duration::from_secs(3), "{log}");
+    let lines = log.lines().map(serde_json::from_str::<serde_json::Value>);
+    let lines: Vec<_> = lines.collect::<Result<_, _>>()?;
+    let said: Vec<_> = lines
+        .iter()
+        .map(|line| (&line["level"], &line["message"]))
+        .collect();
+    let expected = (&"INFO".into(), &"Infra got a stop signal".into());
+    assert_eq!(said, [expected]);
     Ok(())
 }
 
@@ -297,6 +309,18 @@ fn assert_command_stops(output: &Output, cause: &str) {
 #[test]
 fn the_command_stops_without_a_password_when_the_database_is_away() -> TestResult {
     assert_command_stops(&set_password("127.0.0.1:1")?, "database");
+    Ok(())
+}
+
+/// A value that is no text is wrong and not missing.
+#[test]
+fn the_command_names_a_database_url_that_is_no_text() -> TestResult {
+    let output = Command::new(env!("CARGO_BIN_EXE_infra-server"))
+        .arg("set-password")
+        .env_clear()
+        .env("DATABASE_URL", OsStr::from_bytes(b"mysql://\xff"))
+        .output()?;
+    assert_command_stops(&output, "DATABASE_URL does not start with postgres://");
     Ok(())
 }
 

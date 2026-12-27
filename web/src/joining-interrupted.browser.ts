@@ -126,6 +126,7 @@ test('Cancel after a withdrawal without an answer shows the state of the Server'
 	await expectSeen(page.getByRole('alert'));
 	await button(page, 'Cancel').click();
 	await expect(detail(page).getByRole('heading', { name: /^Ended/ })).toBeVisible();
+	await expect(detail(page).getByText('There are no proofs to join.')).toHaveCount(0);
 	await expect(withdraw(page)).toHaveCount(0);
 	await expect(page.getByRole('heading', { level: 2, name: 'Joining' })).toBeFocused();
 });

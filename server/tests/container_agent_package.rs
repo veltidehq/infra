@@ -168,11 +168,35 @@ async fn container_a_package_joins_a_machine() -> TestResult {
     let infra = Infra::start("package").await?;
     let (mut browser, proof) = new_proof(&infra).await?;
     let address = infra.agent_port.as_str();
-    for (number, image, name, ending, install) in [
-        (1, UBUNTU, "web-01", "deb", ["dpkg", "--install"]),
-        (2, ROCKY_LINUX, "db-01", "rpm", ["rpm", "--install"]),
+    let deb_version = ["dpkg-query", "--show", "--showformat=${Version}"];
+    let rpm_version = ["rpm", "--query", "--queryformat=%{VERSION}"];
+    for (number, image, name, ending, install, version) in [
+        (
+            1,
+            UBUNTU,
+            "web-01",
+            "deb",
+            ["dpkg", "--install"],
+            deb_version,
+        ),
+        (
+            2,
+            ROCKY_LINUX,
+            "db-01",
+            "rpm",
+            ["rpm", "--install"],
+            rpm_version,
+        ),
     ] {
         let machine = Machine::start(image, name, ending, &install)?;
+        // An upgrade compares the version of the package, and the program says its own.
+        let version = machine.say(&[&version[..], &["infra-agent"]].concat())?;
+        let program_version = machine.say(&["infra-agent", "--version"])?;
+        assert_eq!(
+            program_version,
+            format!("infra-agent {version}"),
+            "{ending}"
+        );
         let program = machine.say(&["stat", "--format=%a %U %G", "/usr/bin/infra-agent"])?;
         assert_eq!(program, "755 root root", "{ending}");
         assert!(!machine.has_identity()?, "the package has an identity");

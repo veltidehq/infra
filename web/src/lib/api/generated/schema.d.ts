@@ -82,6 +82,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/machines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Machines, the first that joined first */
+        get: operations["listMachines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/join-proofs": {
         parameters: {
             query?: never;
@@ -148,10 +165,10 @@ export interface components {
             is_recent: boolean;
         };
         /**
-         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, and `server_identity_created` is the start of the Server that makes its certificate authority. So no operation has these two.
+         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an Agent at the Agent port. So no operation has these three.
          * @enum {string}
          */
-        HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created";
+        HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created" | "machine_joined";
         HistoryEntry: {
             /** Format: uuid */
             id: string;
@@ -162,10 +179,10 @@ export interface components {
             occurred_at: string;
             action: components["schemas"]["HistoryAction"];
             /**
-             * @description `host_command` is a command on the host of the Server. `infra` is the Server itself.
+             * @description `host_command` is a command on the host of the Server. `infra` is the Server itself. `agent` is the Agent of a Machine.
              * @enum {string}
              */
-            person: "local_account" | "host_command" | "not_signed_in" | "infra";
+            person: "local_account" | "host_command" | "not_signed_in" | "infra" | "agent";
             /** @enum {string} */
             result: "done" | "refused";
             /** @description The error code of the refusal, or `unknown` when it had none. `null` when the change was done. */
@@ -180,6 +197,20 @@ export interface components {
              * @description The `cursor` of the next page. `null` on the last page.
              */
             next_cursor: string | null;
+        };
+        Machine: {
+            /** Format: uuid */
+            id: string;
+            /** @description The host name that the Agent sent. Several Machines can have the same one. Show it only as text. */
+            name: string;
+            /**
+             * Format: date-time
+             * @description In UTC with microseconds, by the clock of the database.
+             */
+            joined_at: string;
+        };
+        MachineList: {
+            machines: components["schemas"]["Machine"][];
         };
         JoinProof: {
             /** Format: uuid */
@@ -220,6 +251,8 @@ export interface components {
             join_proof: components["schemas"]["JoinProof"];
             /** @description The proof itself: `infra-agent.<fingerprint>.<secret>`. The fingerprint is the SHA-256 of the certificate of the Server in DER, and the secret has 256 random bits. Both are in base64url without padding. */
             token: string;
+            /** @description The host and the port at which an Agent joins, for the command. It has only letters, digits, `.`, `-`, `_`, `:` and brackets. */
+            agent_address: string;
         };
         Error: {
             error: {
@@ -440,6 +473,30 @@ export interface operations {
                 };
             };
             400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listMachines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Each Machine that the person can see, without pages. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineList"];
+                };
+            };
             401: components["responses"]["SignedOut"];
             403: components["responses"]["Forbidden"];
             503: components["responses"]["Unavailable"];

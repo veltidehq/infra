@@ -115,6 +115,11 @@ test('a screen reader says the sentence also when the focus stays in the field',
 	await endField(page).press('Enter');
 	await expect(region).toHaveText('Enter a date and a time.');
 	await expect(endField(page)).toBeFocused();
+	// The same sentence is said again only when it is a new element.
+	const first = await region.getByRole('paragraph').elementHandle();
+	await endField(page).press('Enter');
+	await expect.poll(() => first?.evaluate((old) => old.isConnected)).toBe(false);
+	await expect(region).toHaveText('Enter a date and a time.');
 });
 
 test.describe('in a time zone that is not UTC', () => {

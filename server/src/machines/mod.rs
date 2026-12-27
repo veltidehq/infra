@@ -1,6 +1,9 @@
-//! The Machines: the identity of the Server that each Agent trusts, and the proofs with which a new Agent can join.
+//! The Machines: the identity of the Server that each Agent trusts, the proofs to join, the join itself and the list.
 
+mod certificates;
 mod identity;
+mod join;
+mod list;
 mod proofs;
 
 use std::fmt;
@@ -9,17 +12,18 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::time::timeout;
 
 use crate::history::{self, Reason};
 use crate::secrets;
+use proofs::AgentAddress;
 
+pub use certificates::OpenAuthority;
 pub use identity::ensure_identity;
-#[cfg(test)]
-pub use proofs::answer_examples;
+pub use join::join;
 
 // The web interface waits 5 s for an answer, and the check of the session can need 2 s before this.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
@@ -30,10 +34,16 @@ pub enum Error {
     /// The end date is not in the future, or it is too far away.
     EndNotPermitted,
     NoProof,
+    /// Three reasons why nobody can join with a proof.
+    ProofEnded,
+    ProofWithdrawn,
+    ProofUnknown,
     /// Another master key, or somebody changed the row of the authority.
     MasterKeyDoesNotFit,
     /// Somebody removed the authority while the Server runs.
     NoIdentity,
+    /// The database has Machines, and each one trusts only the authority that is gone.
+    LostAuthority,
     /// The cause for the log, without data of a request.
     Database(String),
     Random,
@@ -49,6 +59,9 @@ impl fmt::Display for Error {
             Self::InvalidRequest => formatter.write_str("the request is not readable"),
             Self::EndNotPermitted => formatter.write_str("the end date is not permitted"),
             Self::NoProof => formatter.write_str("no proof has this ID"),
+            Self::ProofEnded => formatter.write_str("the proof ended"),
+            Self::ProofWithdrawn => formatter.write_str("somebody withdrew the proof"),
+            Self::ProofUnknown => formatter.write_str("nobody made this proof"),
             Self::MasterKeyDoesNotFit => write!(
                 formatter,
                 "the master key does not fit this database; {} or {} must give the key of the first start",
@@ -56,9 +69,13 @@ impl fmt::Display for Error {
                 secrets::KEY_FILE
             ),
             Self::NoIdentity => formatter.write_str("the database has no certificate authority"),
+            Self::LostAuthority => formatter.write_str(
+                "the database has Machines and no certificate authority, and each Machine trusts only the lost one; \
+                 restore the table machines.certificate_authorities from a backup",
+            ),
             Self::Database(cause) => write!(formatter, "the database failed: {cause}"),
             Self::Random => formatter.write_str("the system gave no random numbers"),
-            Self::Certificate => formatter.write_str("cannot make the certificate authority"),
+            Self::Certificate => formatter.write_str("cannot make a certificate"),
             Self::Encryption(error) => error.fmt(formatter),
             Self::History(error) => error.fmt(formatter),
         }
@@ -101,9 +118,25 @@ impl IntoResponse for Error {
                 "not_found",
                 "Infra has no proof with this ID.",
             ),
+            Self::ProofEnded => (
+                StatusCode::FORBIDDEN,
+                "proof_ended",
+                "This proof to join ended.",
+            ),
+            Self::ProofWithdrawn => (
+                StatusCode::FORBIDDEN,
+                "proof_withdrawn",
+                "Somebody withdrew this proof to join.",
+            ),
+            Self::ProofUnknown => (
+                StatusCode::FORBIDDEN,
+                "proof_unknown",
+                "Infra does not know this proof to join.",
+            ),
             // No catch-all here, so that a new error cannot answer as a database that is away.
             error @ (Self::MasterKeyDoesNotFit
             | Self::NoIdentity
+            | Self::LostAuthority
             | Self::Database(_)
             | Self::Random
             | Self::Certificate
@@ -134,10 +167,19 @@ async fn in_time<T>(answer: impl Future<Output = Result<T, Error>>) -> Result<T,
 }
 
 /// The operations of this module below `/api/v1`. `httpapi` closes each one that its list does not open.
-pub fn api_routes() -> Router<PgPool> {
+/// `agent_address` is the host and the port in the command that joins a Machine.
+pub fn api_routes(agent_address: String) -> Router<PgPool> {
     Router::new()
+        .route("/machines", get(list::list))
         .route("/join-proofs", get(proofs::list).post(proofs::create))
         .route("/join-proofs/{id}", delete(proofs::withdraw))
+        .layer(Extension(AgentAddress(agent_address)))
+}
+
+/// Each value of each answer for a schema of the contract, for the test that compares the two.
+#[cfg(test)]
+pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
+    [proofs::answer_examples(), list::answer_examples()].concat()
 }
 
 #[cfg(test)]
@@ -151,6 +193,10 @@ mod tests {
             (Error::InvalidRequest, 400, "invalid_request"),
             (Error::EndNotPermitted, 400, "end_not_permitted"),
             (Error::NoProof, 404, "not_found"),
+            (Error::ProofEnded, 403, "proof_ended"),
+            (Error::ProofWithdrawn, 403, "proof_withdrawn"),
+            (Error::ProofUnknown, 403, "proof_unknown"),
+            (Error::LostAuthority, 503, "not_ready"),
             (Error::MasterKeyDoesNotFit, 503, "not_ready"),
             (Error::NoIdentity, 503, "not_ready"),
             (Error::Database("a cause".to_owned()), 503, "not_ready"),

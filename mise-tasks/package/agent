@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+#MISE description="Build the deb and the rpm package of the Agent for the architecture of this computer, in target/packages/"
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+machine="$(uname -m)"
+case "$machine" in
+  x86_64) ARCH=amd64 ;;
+  arm64 | aarch64) ARCH=arm64 ;;
+  *) echo "package: the Agent has no package for $machine" >&2; exit 1 ;;
+esac
+target="${machine/arm64/aarch64}-unknown-linux-musl"
+# The static program, which needs no library of the Machine.
+cargo-zigbuild zigbuild --package infra-agent --release --locked --target "$target" --target-dir target
+id="$(cargo pkgid --locked --package infra-agent)"
+export ARCH VERSION="${id##*[@#]}" PROGRAM="target/$target/release/infra-agent"
+# A package of an older version must not stay beside the new one.
+rm -rf target/packages
+mkdir -p target/packages
+for packager in deb rpm; do
+  nfpm package --config deploy/agent/nfpm.yaml --packager "$packager" --target target/packages/
+done

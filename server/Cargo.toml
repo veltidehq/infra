@@ -7,9 +7,12 @@ publish = false
 
 [dependencies]
 anyhow = "=1.0.105"
-aws-lc-rs = "=1.20.0"
+aws-lc-rs.workspace = true
 axum = "=0.8.9"
-base64 = "=0.23.1"
+base64.workspace = true
+hyper = { version = "=1.13.1", features = ["http1", "server"] }
+hyper-util = { version = "=0.1.22", features = ["tokio"] }
+infra-protocol.workspace = true
 jiff = "=0.2.46"
 rcgen.workspace = true
 rustls.workspace = true
@@ -17,6 +20,7 @@ serde.workspace = true
 serde_json.workspace = true
 sqlx = { version = "=0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-aws-lc-rs", "uuid"] }
 tokio.workspace = true
+tokio-rustls.workspace = true
 tokio-util = { version = "=0.7.20", features = ["rt"] }
 tower-http = { version = "=0.7.1", features = ["fs", "set-header"] }
 tracing = "=0.1.45"
@@ -26,11 +30,9 @@ uuid.workspace = true
 x509-parser = "=0.18.1"
 
 # The rest of the architecture's stack. Later stories call these crates; this story proves that they build together.
-infra-protocol.workspace = true
 openidconnect = { version = "=4.1.0", default-features = false }
 reqwest.workspace = true
 riverqueue = "=0.6.0"
-tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
 
 [dev-dependencies]
 # Reads `api/openapi.yaml` in the tests that compare the contract with the Server.

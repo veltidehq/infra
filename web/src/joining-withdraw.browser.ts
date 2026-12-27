@@ -253,13 +253,19 @@ for (const { name, answer } of [
 			new RegExp(NOT_USED)
 		]);
 
+		// A screen reader says the sentence again only when the alert is a new element.
+		const alert = await page.getByRole('alert').elementHandle();
+		await tryAgain(page).click();
+		await expect.poll(() => alert?.evaluate((old) => old.isConnected)).toBe(false);
+		await expect(page.getByRole('alert')).toHaveCount(1);
+
 		server.joining.withdrawAnswer = undefined;
 		await tryAgain(page).click();
 		await expect(endedTitle(page).or(rows(page))).toHaveText([/./, /^\s*Ended/, /3 Machines/, /./]);
 		await expect(page.getByRole('alert')).toHaveCount(0);
 		// The button with the focus went away.
 		await expect(title(page)).toBeFocused();
-		expect(server.joining.withdrawn).toEqual([first?.id, first?.id]);
+		expect(server.joining.withdrawn).toEqual([first?.id, first?.id, first?.id]);
 	});
 }
 

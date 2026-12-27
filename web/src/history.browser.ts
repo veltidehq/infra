@@ -28,6 +28,9 @@ const REASONS = {
 	signed_out: 'There was no session.',
 	forbidden: 'The Roles did not permit this.',
 	sign_in_too_old: 'The sign-in was older than 15 minutes.',
+	proof_ended: 'The proof to join ended before.',
+	proof_withdrawn: 'Somebody withdrew the proof to join.',
+	proof_unknown: 'Infra never made this proof to join.',
 	unknown: 'Infra did not record the reason.'
 };
 
@@ -137,6 +140,12 @@ test('each action and each person has its words', async ({ page, server }) => {
 		'join_proof_created local_account': ['Proof to join created', 'Local account'],
 		'join_proof_withdrawn local_account': ['Proof to join withdrawn', 'Local account'],
 		'server_identity_created infra': ['Identity of the Server created', 'Infra'],
+		'machine_joined agent': ['Machine joined', 'Agent of a Machine'],
+		'machine_joined agent proof_ended': [
+			'New Machine refused',
+			'Agent of a Machine',
+			REASONS.proof_ended
+		],
 		'join_proof_created not_signed_in signed_out': ['New proof to join refused', 'Not signed in'],
 		'join_proof_withdrawn local_account sign_in_too_old': [
 			'Withdrawal of a proof to join refused',

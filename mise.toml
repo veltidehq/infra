@@ -7,6 +7,8 @@ rust = { version = "1.100.1", components = "rustfmt,clippy,rust-analyzer", profi
 # The C compiler and the linker for the static Agent.
 zig = "0.15.2"
 "aqua:rust-cross/cargo-zigbuild" = "0.25.1"
+# Makes the deb and rpm packages of the Agent.
+"aqua:goreleaser/nfpm" = "2.49.2"
 node = "26.13.1"
 # The dev loop and the CI job e2e.
 okteto = "3.25.0"
