@@ -13,11 +13,7 @@
 	const joining = { path: 'settings/joining', ...text.joining } as const;
 	const personal = { path: 'settings/personal', ...text.personal } as const;
 
-	// Without an answer about the session nobody knows the Roles, and the Server decides in all cases.
-	const canManageMachines = $derived(
-		!session.current || session.current.roles.includes('administrator')
-	);
-	const panels = $derived(canManageMachines ? [joining, personal] : [personal]);
+	const panels = $derived(session.canManageMachines ? [joining, personal] : [personal]);
 	const isJoining = $derived(page.route.id === '/settings/joining');
 	// The address /settings opens Personal.
 	const open = $derived(isJoining ? joining : personal);
@@ -26,7 +22,7 @@
 	const hasTwoColumns = new MediaQuery('width >= 64rem');
 </script>
 
-{#if isJoining && !canManageMachines}
+{#if isJoining && !session.canManageMachines}
 	<ErrorPage words={text.notFound} />
 {:else}
 	<!-- The list is here and not in a page, so that a row stays the same element when it opens. -->

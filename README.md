@@ -8,7 +8,7 @@ The machine counterpart to Armoury. Armoury shows which shipped software is vuln
 
 Container images and application packages belong to Dependencies.
 
-Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and an Administrator can create a proof to join. But no Machine can use it yet.
+Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Infra then shows its name and nothing more: it finds no vulnerability and updates nothing yet.
 
 ## Start Infra
 
@@ -40,6 +40,7 @@ Open <http://127.0.0.1:8080> and sign in with this password. Only your own machi
 Safari needs HTTPS, because it does not keep the session cookie from an `http` address.
 A browser sends a cookie to each port of an address. So other programs that you open at `127.0.0.1` also get the session cookie of Infra. When you do not trust them, use Infra through a proxy with a name of its own ("Other computers").
 
+- The port 8443 is for Agents, and Compose opens it on each address of the host. See [The Agent port](#the-agent-port).
 - Without `INFRA_MASTER_KEY`, each Compose command stops with a message, also `down` and `logs`.
 - The database password is `INFRA_DATABASE_PASSWORD`, with the default `infra`. Set it before the first start: PostgreSQL keeps the first password. The port of the database is not published.
 - `GET /healthz` answers when the Server runs. `GET /readyz` answers 200 only when the database answers too and this Server has the database lock.
@@ -57,6 +58,7 @@ Without a key, with both settings, or with a key that is not usable, the Server 
 
 - **Keep a copy of the key, apart from the database** and from its backups. A person who has both can pretend to be this Server.
 - **Without this key,** Infra does not start with this database again, and nobody can repair that. With another key it also stops: "the master key does not fit this database". It never replaces its certificate authority, because each Machine trusts only that one.
+- **Without the row of the certificate authority** in the table `machines.certificate_authorities`, Infra stops when a Machine joined before, because no Machine would trust a new one. Restore the row from a backup of the database. When no Machine joined yet, the start makes a new authority, and each older proof to join is then useless: withdraw it.
 - **An upgrade** from a version without this setting needs the key before the start.
 
 ### The local account
@@ -69,7 +71,26 @@ Without a key, with both settings, or with a key that is not usable, the Server 
 
 ### Joining
 
-A new Machine needs a proof to join. An Administrator creates one in Settings, Joining, with an end date of at most 365 days from now. In this version nothing can use a proof yet.
+A new Machine needs a proof to join, with an end date of at most 365 days from now. An Administrator adds a Machine on the page Machines, in two steps:
+
+1. **Install the Agent package.** There is no package source yet, so build the packages from a checkout of this repository, with [mise](https://mise.jdx.dev): `mise install`, then `mise run package:agent`. This makes one `deb` and one `rpm` in `target/packages/`, for the architecture of your computer. They have no signature. Copy one to the Machine, and install it with `sudo dpkg --install infra-agent_*.deb` or `sudo rpm --install infra-agent-*.rpm`.
+2. **Run the command.** The page creates a proof and shows the whole command one time:
+
+   ```sh
+   echo '<proof>' | sudo infra-agent join infra.example:8443
+   ```
+
+The proof goes through the standard input, because `sudo` writes the arguments of a command to the system log and each user of the Machine can see them. Your shell possibly keeps the command in its history: remove it there, or withdraw the proof when all Machines joined.
+
+- **The Agent checks the Server first.** The proof has the fingerprint of the certificate authority of Infra. The Agent sends nothing to another Server: "This is not the Server that made the proof."
+- **The private key stays on the Machine.** The Agent saves it with its certificate in `/var/lib/infra-agent/identity.json`, which only root can read. The certificate ends after 90 days, and this version cannot renew it.
+- **The name of a Machine** is its host name: 1 to 64 letters, digits, `.`, `-` or `_`.
+- **Each join makes a new Machine,** also with the same name, address or key. Infra never changes or replaces an existing one, and this version cannot remove one.
+- **To join again,** delete `/var/lib/infra-agent/identity.json` on the Machine and run a new command. The old row stays in the list.
+- **"Infra possibly added this Machine"** means that the answer was lost after the request. Look at the page Machines before you try again.
+- Nothing of the Agent runs after the join in this version.
+
+About the proofs, which are also in Settings, Joining:
 
 - **Infra shows a proof one time.** The database keeps only a hash of it, so nobody can show it again. When you lose it, withdraw it and create a new one.
 - **A proof works for several Machines** until its end date. The list shows how many Machines used it.
@@ -77,20 +98,29 @@ A new Machine needs a proof to join. An Administrator creates one in Settings, J
 - To create or withdraw a proof, you need a sign-in from the last 15 minutes. The page asks for the password again.
 - The list shows an ended proof for 30 days. Its row stays in the database.
 
+### The Agent port
+
+Agents connect to a port of their own, 8443. It has its own TLS 1.3 with the certificate authority of Infra, so do not put a proxy before it that ends TLS. It answers only a join. Each other request gets 401.
+
+- **`INFRA_AGENT_ADDRESS`** is the host and the port in the command. Without it, the command has the host of `INFRA_URL` with the port 8443. After a start with the defaults, this is `127.0.0.1:8443`, which only the host of Infra itself can use: set it for other Machines, for example `INFRA_AGENT_ADDRESS=infra.example:8443`. Agents do not compare the address with the certificate, so it can change later.
+- **Who can delay a join:** the port takes 100 connections at a time and gives each one 10 seconds. So a person who can reach the port can fill it with silent connections, and a join then waits for a free place. Nobody can stop the web interface in this way. Permit the port 8443 in the firewall only for the networks of your Machines. A rule for the number of connections from one address helps too.
+
 ### The History
 
-The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, each new and each withdrawn proof to join, and the start of the Server that makes its certificate authority. So has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
+The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, each new and each withdrawn proof to join, each Machine that joined, and the start of the Server that makes its certificate authority. So has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
 
 What the History does not show:
 
 - **Reads:** a request that only reads has no entry, also when Infra refuses it.
-- **All refusals of a flood:** without a session, Infra keeps ten refusals of each kind in ten minutes, so that nobody can fill the disk. The tenth entry says that more can follow. Each wrong password that Infra checked has its entry.
+- **All refusals of a flood:** without a session, and at the Agent port, Infra keeps ten refusals of each kind in ten minutes, so that nobody can fill the disk. The tenth entry says that more can follow. Each wrong password that Infra checked has its entry.
 - **A session that ends without a sign-out:** it ends after 12 hours, at a new password, or at a new sign-in in the same browser. Only the new password and the new sign-in have an entry.
 - **A sign-in that Infra could not finish:** when the database fails after the count of the attempt, the attempt counts, but it has no entry.
 - **A question of the browser before a request:** when a page of another address wants to send a sign-out or a sign-in in JSON, the browser asks first. Infra refuses, and the request itself never comes.
 - **A request that Infra cannot read:** for example one of more than 16 KiB. Infra checks no password then, and it counts no attempt.
 - **A change that Infra can read and does not do:** a new proof to join with an end date that is not permitted, or the withdrawal of a proof that does not exist.
 - **Which proof to join an entry is for:** an entry says only that a person created or withdrew one, and when.
+- **Which Machine joined:** the entry says "Machine joined" and "Agent of a Machine". The database has the Machine of the entry, and a later version shows it.
+- **Requests to the Agent port that are no join,** and joins that Infra cannot read. Only a join with a proof that ended, was withdrawn or is unknown has an entry.
 - **A request to an address that Infra does not have, or with a method that the address does not permit:** it can change nothing, so its refusal has no entry.
 - **A refusal that the database cannot save:** the log then has a warning with the action and the code.
 - **A change directly in the database:** only Infra writes entries. The owner of the database can also remove the protection of the entries, so limit who can use this account.
@@ -99,7 +129,7 @@ This version removes no entry, also after one year.
 
 ### Other computers
 
-Put a proxy with HTTPS before Infra, and set `INFRA_URL` to its address, for example `INFRA_URL=https://infra.example`. The Compose file passes this setting on. Infra accepts a sign-in and each other change only from this address, and a browser keeps the session cookie only with HTTPS or on the same machine. The proxy must not change the header `Origin`.
+Put a proxy with HTTPS before Infra, and set `INFRA_URL` to its address, for example `INFRA_URL=https://infra.example`. The Compose file passes this setting on. Agents do not use this proxy: see [The Agent port](#the-agent-port). Infra accepts a sign-in and each other change only from this address, and a browser keeps the session cookie only with HTTPS or on the same machine. The proxy must not change the header `Origin`.
 
 ### Without a container
 
@@ -112,5 +142,7 @@ To run the Server without a container, build the interface (`npm ci && npm run b
 | `INFRA_MASTER_KEY` or `INFRA_MASTER_KEY_FILE` | See [The master key](#the-master-key) | none, one of them is required |
 | `INFRA_LISTEN` | IP address and port of the Server. For another port, set `INFRA_URL` too | `127.0.0.1:8080` |
 | `INFRA_URL` | Address that people open: `https`, or `http` only for this machine (`localhost` or a loopback address). Without a path | `http://127.0.0.1:8080` |
+| `INFRA_AGENT_LISTEN` | IP address and port for Agents. For other Machines, for example `0.0.0.0:8443` | `127.0.0.1:8443` |
+| `INFRA_AGENT_ADDRESS` | Host and port in the command that joins a Machine. See [The Agent port](#the-agent-port) | the host of `INFRA_URL` with the port 8443 |
 | `INFRA_WEB_DIR` | Folder of the built interface | `web/build` |
 | `RUST_LOG` | Log level. `debug` and `trace` also show the logs of the libraries, which can contain private data | `info` |

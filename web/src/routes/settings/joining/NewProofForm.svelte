@@ -15,12 +15,21 @@
 		/** The sign-in is too old, so the Server created nothing. */
 		ontooold: () => void;
 		/** No useful answer came, so the proof is possibly in the list. */
-		onlost: () => void;
+		onlost?: () => void;
+		/** What the form says then: where the person finds the proof. */
+		lost?: string;
 		oncancel: () => void;
 	}
-	let { end = $bindable(), oncreated, ontooold, onlost, oncancel }: Props = $props();
-	const session = getSessionStatus();
 	const words = text.joining.form;
+	let {
+		end = $bindable(),
+		oncreated,
+		ontooold,
+		onlost,
+		lost = words.lost,
+		oncancel
+	}: Props = $props();
+	const session = getSessionStatus();
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 	const id = $props.id();
 	/** The refusals that Infra sends before it creates a proof. Another code can come from a proxy, after the proof. */
@@ -58,8 +67,8 @@
 		else if (refusal === 'end_not_permitted') await refuse(words.notPermitted);
 		else if (refusal !== undefined && MADE_NOTHING.includes(refusal)) failure = words.refused;
 		else {
-			failure = words.lost;
-			onlost();
+			failure = lost;
+			onlost?.();
 		}
 	}
 

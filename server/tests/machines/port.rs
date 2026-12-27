@@ -10,13 +10,16 @@ use tokio::time::{sleep, timeout};
 use x509_parser::extensions::GeneralName;
 use x509_parser::parse_x509_certificate;
 
-use super::{ask_to_join, assert_joined, authority, delay, join, wait_for_delayed_write};
+use super::{
+    ask_to_join, assert_joined, authority, delay, join, join_refusal, wait_for_delayed_write,
+};
+use crate::history::entries;
 use crate::joining::new_proof;
 use crate::pretend_agent::{
     JOIN, Joined, PretendAgent, SERVER_NAME, ask, chain, connect, connect_with,
 };
 use crate::running_infra::{Infra, assert_no_secret, guard};
-use crate::{TestResult, secrets, signed_in_browser};
+use crate::{TestResult, refused, secrets, signed_in_browser};
 
 /// From the accept to the last byte of one connection.
 const CONNECTION_LIMIT: Duration = Duration::from_secs(10);
@@ -222,6 +225,54 @@ async fn container_a_stop_waits_for_a_join_and_not_for_a_connection() -> TestRes
     assert!(!log.contains("a request did not end in time"));
     assert_joined(&infra, 1, "after the stop").await?;
     drop((without_tls, silent, half));
+
+    let mut secrets = secrets(&[&password], &[&browser]);
+    secrets.extend(proof.secrets());
+    secrets.extend(agent.secrets());
+    assert_no_secret(&log, &secrets, &infra.master_key)?;
+    guard::check(&infra.database.pool).await?;
+    infra.database.remove().await
+}
+
+const WITHDRAW: &str = "UPDATE machines.join_proofs SET withdrawn_at = now() WHERE id = $1";
+const WAITING: &str = "SELECT count(*) FROM pg_stat_activity
+    WHERE datname = current_database() AND wait_event_type = 'Lock'";
+
+/// The refusal writes its entry after the join, when the program already closes its connections to the database.
+#[tokio::test(flavor = "multi_thread")]
+async fn container_a_join_that_is_refused_during_a_stop_keeps_its_entry() -> TestResult {
+    let mut infra = Infra::start("stop_and_refusal").await?;
+    let password = infra.set_password()?;
+    let mut browser = signed_in_browser(&infra, &password).await?;
+    let proof = new_proof(&mut browser, &infra.database, "7 days").await?;
+    let own = authority(&infra).await?;
+    // The join waits for this withdrawal, which ends after the stop signal.
+    let mut withdrawal = infra.database.pool.begin().await?;
+    let withdrawn = sqlx::query(WITHDRAW).bind(proof.id);
+    withdrawn.execute(&mut *withdrawal).await?;
+    let agent = PretendAgent::new()?;
+    let body = agent.body(&proof.token, "web-01").to_string();
+    let address = infra.agent_port.clone();
+    let running = tokio::spawn(async move {
+        let answer = ask(&address, &own, "POST", JOIN, &body).await;
+        answer.map_err(|error| error.to_string())
+    });
+    let begin = Instant::now();
+    while infra.database.number(WAITING).await? == 0 {
+        assert!(begin.elapsed() < CONNECTION_LIMIT, "no join waits");
+        sleep(Duration::from_millis(5)).await;
+    }
+    let ends = tokio::spawn(async move {
+        sleep(Duration::from_millis(500)).await;
+        withdrawal.commit().await
+    });
+    let log = infra.stop_program()?;
+    ends.await??;
+    let answer = running.await??;
+    assert_eq!(join_refusal(&answer), refused(403, "proof_withdrawn"));
+    let entries = entries(&infra).await?;
+    let expected = "machine_joined agent refused proof_withdrawn";
+    assert_eq!(entries.last().map(String::as_str), Some(expected));
 
     let mut secrets = secrets(&[&password], &[&browser]);
     secrets.extend(proof.secrets());

@@ -11,18 +11,57 @@ export const text = {
 
 	home: {
 		title: 'Home',
-		summary: 'Infra has no Machines yet.',
+		summary: 'Your Machines are on the page Machines.',
 		detailTitle: 'Nothing to show yet',
+		detail: 'This version of Infra finds no vulnerabilities and updates nothing.'
+	},
+	machines: {
+		title: 'Machines',
+		summary: 'Each Machine that joined Infra is here.',
+		detailTitle: 'What this page shows',
 		detail:
-			'This version of Infra cannot add a Machine. So it finds no vulnerabilities and updates nothing.'
+			'This version of Infra knows only the name of a Machine and when it joined. A Machine that joins again is a new one here.',
+		none: 'No Machines yet.',
+		ask: 'Ask an Administrator to add one.',
+		joinedOn: 'Joined on',
+		/** For a screen reader, when the first ones appear. */
+		joined: (names: string[]) =>
+			names.length === 1 ? `${names[0]} joined` : `${names.length} Machines joined`,
+		newOnes: (count: number) =>
+			count === 1 ? '1 new Machine joined' : `${count} new Machines joined`,
+		update: 'Update the list',
+		failed: 'Infra cannot show the Machines.',
+		tryAgain: 'Try again',
+		trying: 'Trying…',
+		add: 'Add a Machine',
+		close: 'Close',
+		install: '1. Install the Agent package',
+		installDetail: 'The documentation of Infra has the package source and its key.',
+		run: '2. Run this command',
+		runDetail: 'The command has a proof to join, so create the proof first.',
+		create: 'Create a proof to join',
+		lost: 'Infra gave no useful answer. The proof is possibly there, and nobody can show it. Press Cancel, and withdraw it in Settings, Joining.',
+		/** NOTE: the proof goes through the standard input, because each user of a Machine can see the arguments. */
+		command: (proof: string, address: string) =>
+			`echo '${proof}' | sudo infra-agent join ${address}`,
+		created: {
+			title: 'The command for the new Machine',
+			onlyNow: 'Infra shows this proof only now. Copy the command before you go on.',
+			use: (end: string) =>
+				`It works on several Machines until ${end}. Everybody who has it can add a Machine.`,
+			copy: 'Copy',
+			copied: 'Copied',
+			copyFailed: 'Select the command and copy it.',
+			done: 'Done'
+		}
 	},
 	history: {
 		title: 'History',
 		summary: 'Nobody can edit or delete an entry. Entries stay for one year.',
 		detailTitle: 'What the History keeps',
 		detail: [
-			'Each sign-in, each sign-out, each new password and each change of a proof to join has an entry. So has the start of Infra that makes the identity of the Server. A request for a change has one too when Infra refuses its sender, for example because the password was wrong.',
-			'Without a session, Infra keeps ten refusals of one kind in ten minutes. So nobody can fill the History from outside.',
+			'Each sign-in, each sign-out, each new password, each change of a proof to join and each new Machine has an entry. So has the start of Infra that makes the identity of the Server. A request for a change has one too when Infra refuses its sender, for example because the password was wrong.',
+			'Without a session, and for new Agents, Infra keeps ten refusals of one kind in ten minutes. So nobody can fill the History from outside.',
 			'The days and the times are in the time zone of this browser.'
 		],
 		none: 'There are no entries yet.',
@@ -45,13 +84,15 @@ export const text = {
 			server_identity_created: {
 				done: 'Identity of the Server created',
 				refused: 'New identity of the Server refused'
-			}
+			},
+			machine_joined: { done: 'Machine joined', refused: 'New Machine refused' }
 		},
 		people: {
 			local_account: 'Local account',
 			host_command: 'Command on the host',
 			not_signed_in: 'Not signed in',
-			infra: 'Infra'
+			infra: 'Infra',
+			agent: 'Agent of a Machine'
 		},
 		/** For a code that is not here, the page uses `unknown`. */
 		refusals: {
@@ -61,6 +102,9 @@ export const text = {
 			signed_out: 'There was no session.',
 			forbidden: 'The Roles did not permit this.',
 			sign_in_too_old: 'The sign-in was older than 15 minutes.',
+			proof_ended: 'The proof to join ended before.',
+			proof_withdrawn: 'Somebody withdrew the proof to join.',
+			proof_unknown: 'Infra never made this proof to join.',
 			unknown: 'Infra did not record the reason.'
 		},
 		moreCanFollow: 'More refusals of this kind can follow without an entry.'

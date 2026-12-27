@@ -12,6 +12,7 @@ reason for each check.
 | `mise run check` | The project gate. It must pass before each handoff |
 | `mise run check:<step>` | One step: `pins`, `workflows`, `structure`, `secrets`, `tasks`, `rust`, `web` |
 | `mise run check:agent` | Lint and build the static Agent, also on macOS. Its tests run only on Linux. Not part of the gate |
+| `mise run package:agent` | Build the `deb` and the `rpm` of the Agent for this architecture in `target/packages/`. Not part of the gate. Install them only in a container that you throw away |
 | `mise run dev` | The dev loop: the Server on Okteto at `http://127.0.0.1:8082`, with each change of the Server and the interface |
 | `mise run e2e` | The end-to-end tests of `web/e2e/` against the dev loop |
 | `gh run view --log-failed` | Read a failed CI run |
@@ -38,6 +39,8 @@ reason for each check.
 - **The Agent never runs there.** Okteto gets only the Server and PostgreSQL.
 - The Server does not start without a master key. `deploy/dev/stack.yaml` has one for test data. For a start on this Mac, set
   `INFRA_MASTER_KEY="$(openssl rand -base64 32)"` and keep it: another key does not fit the same database.
+- **A checkout for development has no `deploy/.env`,** because the sync of the dev loop and each tool here can read it. Keep the master key of an
+  install outside the checkout, and start with `docker compose --env-file <file> -f deploy/compose.yaml up --build`.
 - The dev database keeps its data. A saved migration runs at once, so finish it before you save it: PostgreSQL refuses
   a migration that changes after it ran.
 - Each `okteto` and `kubectl` command names its context and namespace. Never use the current context, because this Mac
@@ -48,19 +51,21 @@ reason for each check.
 ## Layout
 
 - `api/openapi.yaml`: the API contract. Change it first, then run `npm run generate` in `web/`.
-- `protocol/`: the five operations; later also messages, the Plan and its comparison. No network, file or
+- `protocol/`: the five operations, and the messages, limits and names of a join; later also the Plan and its comparison. No network, file or
   database code. `modules.json` lists the crates that it may use.
 - `server/`: the Rust server. `src/<module>/`, `migrations/<number>_<module>_<what>.sql`, and `tests/` for
-  tests of the whole program. `access` has the local account, sessions and permissions. `httpapi` has the routes and the access list.
+  tests of the whole program. `src/main/` has the settings and the database lock, which are a part of `main.rs`. `access` has the local account, sessions and permissions. `httpapi` has the routes and the access list.
 - `server/src/secrets/`: the master key and the only encryption. It has no table. A new kind of secret needs its own `Purpose`.
-- `server/src/machines/`: the certificate authority of the Server, which `main.rs` asks for before the listener, and the proofs to join.
+- `server/src/machines/`: the certificate authority of the Server, which `main.rs` opens before the listeners, the certificates that it signs, the proofs to join, the join and the list.
+- `server/src/agentapi/`: the Agent port with its own TLS. One function there refuses each request without a valid certificate that is no join.
 - `server/src/history/`: the entries of the History, the limit of refusals and the list. `history::record` is the only function that writes an entry.
-- `agent/`: the program on each Machine, which runs as root. Now it only prints its name and version.
+- `agent/`: the program on each Machine, which runs as root. Now it has only the command `join`: `link/` is the connection and the check of the
+  Server, `identity.rs` the file with the key. `pretend_server.rs` is a Server with real TLS for its unit tests.
 - `web/`: the SvelteKit interface. The server sends the static files of `web/build/`.
   `src/app.css` has the design tokens, `src/lib/text.ts` all UI text, `src/lib/shell/` the layout and the sign-in page, `src/lib/api/` the client and `src/lib/ui/` the shadcn components.
 - `okteto.yaml` and `deploy/dev/`: the dev loop and the deployment for the end-to-end tests, never for an install.
-- `deploy/`: the Dockerfile and the Compose file. `README.md` says how to start Infra and lists the settings.
-- Planned: `talos-reader/`, and charts and packages in `deploy/`.
+- `deploy/`: the Dockerfile, the Compose file and `agent/nfpm.yaml` for the packages of the Agent. `README.md` says how to start Infra and lists the settings.
+- Planned: `talos-reader/`, and charts in `deploy/`.
 
 ## Agent safety
 
@@ -84,6 +89,8 @@ reason for each check.
   Two checks fail without it. (1) An operation that is not a `GET` needs `x-history` in `api/openapi.yaml` and the same action in `OPERATIONS`.
   (2) `server/tests/running_infra/guard.rs` watches each table in each `container_` test with `Infra`, and names the table and the change.
   A new action or person also goes in the contract, `history::Action` or `history::Person`, the check of the table (a new migration), `text.ts` and `client.ts`.
+- **An operation that shows Machines** has `limited_to_machines: true` in the contract and in `OPERATIONS`. Its handler takes `Extension<Scope>`,
+  which only `access::Session` makes. A change of one Machine gives `Outcome::DoneToMachine`, because nobody can add the Machine to an entry later.
 - A table for data that is no change by a person, for example the reports of an Agent, needs a named exception with its reason in `EXCEPTIONS` of `guard.rs`.
 - A refusal (401, 403 or 429) of a change gets its entry from the layer in `httpapi/refused.rs`. Give a new error its code with `history::Reason` in the `into_response` of its error enum, or the entry says `unknown`.
 - A `GET` writes nothing to the database, because another site can start it.

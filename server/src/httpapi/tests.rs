@@ -39,7 +39,15 @@ fn server(web: &Path, port: u16) -> Router {
     let (_state, has_lock) = watch::channel(true);
     let pool = PgPool::connect_lazy(&url).unwrap();
     let origin = HeaderValue::from_static(INFRA);
-    router(pool, has_lock, origin, web, TaskTracker::new())
+    let agent_address = "infra.example:8443".to_owned();
+    router(
+        pool,
+        has_lock,
+        origin,
+        agent_address,
+        web,
+        TaskTracker::new(),
+    )
 }
 
 async fn respond(test: &str, port: u16, path: &str) -> Response {
@@ -382,7 +390,7 @@ fn api_for_administrator(port: u16) -> Router {
     api(
         access::api_routes()
             .merge(history::api_routes())
-            .merge(machines::api_routes()),
+            .merge(machines::api_routes("infra.example:8443".to_owned())),
         &OPERATIONS,
         move |_| async move { Ok(administrator()) },
         async |_| {},

@@ -7,8 +7,7 @@ import { done, refusals } from './server-answers';
 
 type Session = components['schemas']['Session'];
 
-/** TODO: take it from `components['schemas']` as soon as `api/openapi.yaml` has `Machine`. */
-export type Machine = { id: string; name: string; joined_at: string };
+export type Machine = components['schemas']['Machine'];
 
 /** A Machine that joined at `joined_at`, which is in UTC with microseconds, as the real server gives it. */
 export function machine(name: string, joined_at = '2026-03-09T14:30:00.123456Z'): Machine {

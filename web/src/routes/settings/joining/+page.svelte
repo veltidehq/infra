@@ -186,7 +186,12 @@
 		{words.create}
 	</Button>
 {:else if open.kind === 'proof'}
-	<NewProof created={open.created} ondone={closeWithTitle} />
+	<NewProof
+		block={open.created.token}
+		end={open.created.join_proof.expires_at}
+		words={words.created}
+		ondone={closeWithTitle}
+	/>
 {:else if open.kind === 'form'}
 	<NewProofForm
 		bind:end

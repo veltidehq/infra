@@ -33,11 +33,15 @@ services:
       INFRA_MASTER_KEY: ${INFRA_MASTER_KEY:?set it in deploy/.env, see "Start Infra" in the README}
       # The address that people open. Infra refuses a change that comes from a page of another one.
       INFRA_URL: ${INFRA_URL:-http://127.0.0.1:8080}
+      # The host and the port at which other Machines reach the port 8443. Empty: the host of INFRA_URL with 8443.
+      INFRA_AGENT_ADDRESS: ${INFRA_AGENT_ADDRESS:-}
       # Not in the URL, so that a password may contain each character.
       PGPASSWORD: ${INFRA_DATABASE_PASSWORD:-infra}
     ports:
       # Only this machine, because this port has no TLS. For other computers, use an HTTPS proxy and set INFRA_URL.
       - "127.0.0.1:8080:8080"
+      # Each address, because other Machines must reach it. This port has its own TLS and answers only a join.
+      - "8443:8443"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

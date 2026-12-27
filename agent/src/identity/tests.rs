@@ -1,0 +1,122 @@
+//! Tests of the identity file, in a folder of their own, so that no test needs root or changes this computer.
+
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::*;
+
+/// The place for the folder of one test, which goes away with the test.
+pub struct Place(PathBuf);
+
+impl Place {
+    pub fn new() -> Self {
+        let place = std::env::temp_dir().join(format!("infra-agent-{}", Uuid::now_v7()));
+        std::fs::create_dir(&place).unwrap();
+        Self(place)
+    }
+
+    /// Not there yet, as on a new Machine.
+    pub fn folder(&self) -> PathBuf {
+        self.0.join("infra-agent")
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn identity() -> Identity {
+    Identity {
+        format_version: FORMAT_VERSION,
+        address: "infra.example:8443".to_owned(),
+        machine_id: "an ID".to_owned(),
+        private_key: "a key".to_owned(),
+        certificate: "one".to_owned(),
+        certificate_authority: "two".to_owned(),
+    }
+}
+
+fn mode(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+fn files(folder: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(folder).unwrap();
+    let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+    names.collect()
+}
+
+#[test]
+fn the_file_has_the_address_and_only_root_reads_it() {
+    let place = Place::new();
+    let path = place.folder();
+    // A folder that somebody made with more rights gets the right ones.
+    std::fs::create_dir(&path).unwrap();
+    std::fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
+    let folder = Folder::open(&path).unwrap();
+    let new_file = folder.new_file().unwrap();
+    // Before the private key is in it.
+    assert_eq!((mode(&path), mode(&path.join(NEW_FILE))), (0o700, 0o600));
+    new_file.save(&identity()).unwrap();
+    drop(folder);
+
+    assert_eq!(files(&path), [FILE]);
+    assert_eq!(mode(&path.join(FILE)), 0o600);
+    let text = std::fs::read_to_string(path.join(FILE)).unwrap();
+    let expected = json!({
+        "format_version": 1,
+        "address": "infra.example:8443",
+        "machine_id": "an ID",
+        "private_key": "a key",
+        "certificate": "one",
+        "certificate_authority": "two",
+    });
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), expected);
+
+    let error = Folder::open(&path).err().unwrap().to_string();
+    assert!(error.contains(path.join(FILE).to_str().unwrap()), "{error}");
+}
+
+#[test]
+fn a_second_join_at_the_same_time_stops() {
+    let place = Place::new();
+    let first = Folder::open(&place.folder()).unwrap();
+    let second = Folder::open(&place.folder());
+    assert!(matches!(second.err().unwrap(), Error::OtherJoin));
+    // Also when the first one failed, the next one can go on.
+    drop(first);
+    assert!(Folder::open(&place.folder()).is_ok());
+}
+
+#[test]
+fn the_file_of_a_killed_join_never_blocks_the_next_one() {
+    let place = Place::new();
+    let path = place.folder();
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join(NEW_FILE), "an old and longer text ".repeat(100)).unwrap();
+    std::fs::set_permissions(path.join(NEW_FILE), Permissions::from_mode(0o444)).unwrap();
+    let folder = Folder::open(&path).unwrap();
+    folder.new_file().unwrap().save(&identity()).unwrap();
+    let text = std::fs::read_to_string(path.join(FILE)).unwrap();
+    assert!(serde_json::from_str::<Value>(&text).is_ok(), "an old part");
+}
+
+#[test]
+fn a_join_that_fails_leaves_no_file() {
+    let place = Place::new();
+    let path = place.folder();
+    let folder = Folder::open(&path).unwrap();
+    drop(folder.new_file().unwrap());
+    assert_eq!(files(&path), [""; 0]);
+}
+
+#[test]
+fn a_place_that_is_not_there_is_named() {
+    let place = Place::new();
+    let path = place.folder().join("deeper");
+    let error = Folder::open(&path).err().unwrap();
+    assert!(matches!(error, Error::NotWritable(..)));
+    assert!(error.to_string().contains(path.to_str().unwrap()));
+}

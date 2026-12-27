@@ -21,6 +21,7 @@ const SIGNED_IN: Access = needs(None, false);
 const fn needs(permission: Option<Permission>, needs_recent_sign_in: bool) -> Access {
     Access::SignedIn {
         permission,
+        limited_to_machines: false,
         needs_recent_sign_in,
     }
 }

@@ -2,6 +2,7 @@
 <script lang="ts" module>
 	const paths = {
 		home: 'M3.5 10.5 12 3.5l8.5 7V20a1 1 0 0 1-1 1H15v-6H9v6H4.5a1 1 0 0 1-1-1z',
+		machines: 'M4 4.5h16V11H4zM4 13h16v6.5H4zM7.5 7.75h.01M7.5 16.25h.01',
 		settings:
 			'M4 7h9M17 7h3M4 17h3M11 17h9M17 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM11 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0z',
 		clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5.5l3.5 2',

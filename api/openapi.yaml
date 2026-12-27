@@ -5,7 +5,7 @@
 # server/src/httpapi/operations.rs says the same, the Server enforces it before the operation runs, and a test compares the two.
 #   permission: `public` (everybody), `signed_in` (each valid session), or one of view, update, reboot, accept_risk,
 #     export_history, view_script_output, manage_machines, manage_tags, manage_scripts, manage_roles, manage_settings, operate_server.
-#   limited_to_machines: `true` when the operation reaches only the Machines of the person. The Server cannot enforce it yet, so only `false` passes.
+#   limited_to_machines: `true` when the operation reaches only the Machines of the person. The Server then gives the operation the scope of the person.
 #   recent_sign_in: `true` when the password entry must be in the last 15 minutes. Never together with `public`.
 #
 # Each operation that is not a GET has `x-history` with one value of `HistoryAction`: the action of the entry that the change, or its
@@ -176,6 +176,30 @@ paths:
                 $ref: "#/components/schemas/HistoryPage"
         "400":
           $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/machines:
+    get:
+      operationId: listMachines
+      summary: The Machines, the first that joined first
+      x-access:
+        permission: view
+        limited_to_machines: true
+        recent_sign_in: false
+      responses:
+        "200":
+          description: Each Machine that the person can see, without pages.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineList"
         "401":
           $ref: "#/components/responses/SignedOut"
         "403":
@@ -370,10 +394,11 @@ components:
           description: Whether the password entry was in the last 15 minutes, by the clock of the database.
     HistoryAction:
       type: string
-      enum: [sign_in, sign_out, password_set, join_proof_created, join_proof_withdrawn, server_identity_created]
+      enum: [sign_in, sign_out, password_set, join_proof_created, join_proof_withdrawn, server_identity_created, machine_joined]
       description: >-
-        Each type of change that Infra records. `password_set` is the command `infra-server set-password`, and
-        `server_identity_created` is the start of the Server that makes its certificate authority. So no operation has these two.
+        Each type of change that Infra records. `password_set` is the command `infra-server set-password`,
+        `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an
+        Agent at the Agent port. So no operation has these three.
     HistoryEntry:
       type: object
       required: [id, occurred_at, action, person, result, refusal, is_limit_reached]
@@ -389,8 +414,8 @@ components:
           $ref: "#/components/schemas/HistoryAction"
         person:
           type: string
-          enum: [local_account, host_command, not_signed_in, infra]
-          description: "`host_command` is a command on the host of the Server. `infra` is the Server itself."
+          enum: [local_account, host_command, not_signed_in, infra, agent]
+          description: "`host_command` is a command on the host of the Server. `infra` is the Server itself. `agent` is the Agent of a Machine."
         result:
           type: string
           enum: [done, refused]
@@ -412,6 +437,30 @@ components:
           type: [string, "null"]
           format: uuid
           description: The `cursor` of the next page. `null` on the last page.
+    Machine:
+      type: object
+      required: [id, name, joined_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The host name that the Agent sent. Several Machines can have the same one. Show it only as text.
+        joined_at:
+          type: string
+          format: date-time
+          description: In UTC with microseconds, by the clock of the database.
+    MachineList:
+      type: object
+      required: [machines]
+      properties:
+        machines:
+          type: array
+          items:
+            $ref: "#/components/schemas/Machine"
     JoinProof:
       type: object
       required: [id, kind, created_at, expires_at, withdrawn_at, is_valid, machine_count]
@@ -460,7 +509,7 @@ components:
           description: In the future, and at most 365 days from now by the clock of the database. With `Z` or an offset.
     CreatedJoinProof:
       type: object
-      required: [join_proof, token]
+      required: [join_proof, token, agent_address]
       properties:
         join_proof:
           $ref: "#/components/schemas/JoinProof"
@@ -469,6 +518,9 @@ components:
           description: >-
             The proof itself: `infra-agent.<fingerprint>.<secret>`. The fingerprint is the SHA-256 of the certificate of the
             Server in DER, and the secret has 256 random bits. Both are in base64url without padding.
+        agent_address:
+          type: string
+          description: The host and the port at which an Agent joins, for the command. It has only letters, digits, `.`, `-`, `_`, `:` and brackets.
     Error:
       type: object
       required: [error]

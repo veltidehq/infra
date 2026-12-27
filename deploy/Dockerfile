@@ -27,6 +27,6 @@ WORKDIR /usr/src/infra
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=server /infra-server /infra-server
 COPY --from=web /src/web/build /web
-ENV INFRA_LISTEN=0.0.0.0:8080 INFRA_WEB_DIR=/web
-EXPOSE 8080
+ENV INFRA_LISTEN=0.0.0.0:8080 INFRA_AGENT_LISTEN=0.0.0.0:8443 INFRA_WEB_DIR=/web
+EXPOSE 8080 8443
 ENTRYPOINT ["/infra-server"]

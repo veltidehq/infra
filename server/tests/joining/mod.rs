@@ -4,6 +4,7 @@ mod identity;
 mod list;
 mod lost_authority;
 mod proofs;
+mod withdrawal;
 
 use aws_lc_rs::digest;
 use base64::Engine;
@@ -20,6 +21,8 @@ pub const IDENTITY_CREATED: &str = "server_identity_created infra done";
 pub const CREATED: &str = "join_proof_created local_account done";
 const WITHDRAWN: &str = "join_proof_withdrawn local_account done";
 const PROOF_ROWS: &str = "SELECT count(*) FROM machines.join_proofs";
+/// What the join does for each Machine that uses the proof.
+const THREE_MACHINES: &str = "UPDATE machines.join_proofs SET machine_count = 3 WHERE id = $1";
 /// A time by the clock of the database, as the form sends it: RFC 3339 in UTC with seconds.
 const END: &str = "SELECT to_char(now() AT TIME ZONE 'UTC' + $1::interval, \
     'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')";

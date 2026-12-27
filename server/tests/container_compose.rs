@@ -18,7 +18,7 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 const ADDRESS: &str = "127.0.0.1:8080";
 const PASSWORD: &str = "do-not-log-me/?#";
-/// The same key as in `server/src/main.rs`.
+/// The same key as in `server/src/main/lock.rs`.
 const LOCK_KEY: i64 = 0x494E_4652;
 const COMPOSE_FILE: &str = "deploy/compose.yaml";
 

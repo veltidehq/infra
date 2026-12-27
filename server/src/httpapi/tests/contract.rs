@@ -169,18 +169,18 @@ fn the_server_enforces_what_the_contract_declares() {
     let mut enforced: Vec<_> = OPERATIONS
         .iter()
         .map(|row| {
-            let (permission, recent_sign_in) = match row.access {
-                operations::Access::Public => ("public".to_owned(), false),
+            let access = match row.access {
+                operations::Access::Public => access("public", false),
                 operations::Access::SignedIn {
                     permission,
+                    limited_to_machines,
                     needs_recent_sign_in,
-                } => {
-                    let permission = permission.map_or_else(|| "signed_in".to_owned(), word);
-                    (permission, needs_recent_sign_in)
-                }
+                } => Access {
+                    permission: permission.map_or_else(|| "signed_in".to_owned(), word),
+                    limited_to_machines,
+                    recent_sign_in: needs_recent_sign_in,
+                },
             };
-            // TODO: `limited_to_machines` of the row, as soon as `operations::Access::SignedIn` has it.
-            let access = access(&permission, recent_sign_in);
             let action = row.action().map(|action| action.name().to_owned());
             let address = (row.path.to_owned(), row.method().to_string());
             (address, access, action)

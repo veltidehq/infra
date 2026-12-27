@@ -68,3 +68,25 @@ fn the_command_of_the_readme_makes_one_master_key() -> TestResult {
     }
     Ok(())
 }
+
+/// Without a key, an empty line would look like a setting, and the next run would not repair it.
+#[test]
+fn the_command_of_the_readme_writes_nothing_without_openssl() -> TestResult {
+    let command = command_of_the_readme()?;
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("readme-{}", Uuid::now_v7()));
+    let programs = folder.join("programs");
+    std::fs::create_dir_all(folder.join("deploy"))?;
+    std::fs::create_dir_all(&programs)?;
+    let openssl = programs.join("openssl");
+    std::fs::write(&openssl, "#!/bin/sh\nexit 1\n")?;
+    std::fs::set_permissions(&openssl, PermissionsExt::from_mode(0o755))?;
+    let path = std::env::var("PATH")?;
+    let status = Command::new("sh")
+        .args(["-c", &command])
+        .env("PATH", format!("{}:{path}", programs.display()))
+        .current_dir(&folder)
+        .status()?;
+    assert!(!status.success(), "the command hides the failure");
+    assert!(!folder.join("deploy/.env").exists(), "a file without a key");
+    Ok(std::fs::remove_dir_all(&folder)?)
+}

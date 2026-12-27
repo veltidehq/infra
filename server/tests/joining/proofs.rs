@@ -8,8 +8,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::json;
 
 use super::{
-    CREATED, IDENTITY_CREATED, NewProof, PROOF_ROWS, PROOFS, WITHDRAWN, create, create_refusal,
-    each_row, end_in, hexadecimal, list, new_proof, withdraw,
+    CREATED, IDENTITY_CREATED, NewProof, PROOF_ROWS, PROOFS, THREE_MACHINES, WITHDRAWN, create,
+    create_refusal, each_row, end_in, hexadecimal, list, new_proof, withdraw,
 };
 use crate::history::{PASSWORD_SET, SIGN_IN, entries};
 use crate::running_infra::{Database, Infra};
@@ -23,8 +23,6 @@ const CREATED_AT: &str = "SELECT to_char(created_at AT TIME ZONE 'UTC', \
 const COPY: &str = "INSERT INTO machines.join_proofs
     SELECT (jsonb_populate_record(one, jsonb_build_object('id', gen_random_uuid()))).*
     FROM machines.join_proofs AS one WHERE one.id = $1";
-/// What the join does for each Machine that uses the proof.
-const THREE_MACHINES: &str = "UPDATE machines.join_proofs SET machine_count = 3 WHERE id = $1";
 const OLD_SIGN_IN: &str =
     "UPDATE access.sessions SET signed_in_at = now() - interval '15 minutes 1 second'";
 const ALMOST_OLD_SIGN_IN: &str =
@@ -182,6 +180,10 @@ const PLANTED: &str =
     "INSERT INTO machines.join_proofs (id, secret_hash, expires_at, machine_count)
     VALUES (gen_random_uuid(), decode(repeat('00', $1), 'hex'), now() + $2::interval, $3)";
 
+const PLANTED_AUTHORITY: &str =
+    "INSERT INTO machines.certificate_authorities (id, certificate, sealed_key)
+    VALUES (gen_random_uuid(), 'a certificate', decode(repeat('00', $1), 'hex'))";
+
 #[tokio::test]
 async fn container_the_database_refuses_a_row_that_is_no_proof() -> TestResult {
     let database = Database::create("no_proof").await?;
@@ -202,6 +204,13 @@ async fn container_the_database_refuses_a_row_that_is_no_proof() -> TestResult {
             None => error.to_string(),
         });
         assert_eq!(state, *expected, "{name}");
+    }
+    // The nonce and the tag alone, without an encrypted key.
+    for (length, expected) in [(12 + 16, &check_violation), (12 + 16 + 1, &None)] {
+        let planted = sqlx::query(PLANTED_AUTHORITY).bind(length);
+        let error = planted.execute(&database.pool).await.err();
+        let state = error.and_then(|error| Some(error.as_database_error()?.code()?.into_owned()));
+        assert_eq!(state, *expected, "a sealed key of {length} bytes");
     }
     database.remove().await
 }

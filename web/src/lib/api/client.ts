@@ -6,6 +6,8 @@ export type Session = components['schemas']['Session'];
 export type SignInMethods = components['schemas']['SignInMethods'];
 export type HistoryEntry = components['schemas']['HistoryEntry'];
 export type HistoryPage = components['schemas']['HistoryPage'];
+export type Machine = components['schemas']['Machine'];
+export type MachineList = components['schemas']['MachineList'];
 export type JoinProof = components['schemas']['JoinProof'];
 export type JoinProofList = components['schemas']['JoinProofList'];
 /** Has the proof itself. NOTE: keep it only in the panel that shows it, never in a storage or an address. */
@@ -68,13 +70,15 @@ const actions: Record<HistoryEntry['action'], true> = {
 	password_set: true,
 	join_proof_created: true,
 	join_proof_withdrawn: true,
-	server_identity_created: true
+	server_identity_created: true,
+	machine_joined: true
 };
 const people: Record<HistoryEntry['person'], true> = {
 	local_account: true,
 	host_command: true,
 	not_signed_in: true,
-	infra: true
+	infra: true,
+	agent: true
 };
 const isWordOf = (words: Record<string, true>, data: unknown) =>
 	typeof data === 'string' && Object.hasOwn(words, data);
@@ -97,6 +101,15 @@ const isHistoryPage = (data: unknown): data is HistoryPage =>
 	data.history_entries.every(isHistoryEntry) &&
 	isTextOrNull(data.next_cursor);
 
+const isMachine = (data: unknown): data is Machine =>
+	isObject(data) &&
+	typeof data.id === 'string' &&
+	typeof data.name === 'string' &&
+	isTime(data.joined_at);
+
+const isMachineList = (data: unknown): data is MachineList =>
+	isObject(data) && Array.isArray(data.machines) && data.machines.every(isMachine);
+
 const isJoinProof = (data: unknown): data is JoinProof =>
 	isObject(data) &&
 	typeof data.id === 'string' &&
@@ -111,7 +124,10 @@ const isJoinProofList = (data: unknown): data is JoinProofList =>
 	isObject(data) && Array.isArray(data.join_proofs) && data.join_proofs.every(isJoinProof);
 
 const isCreatedJoinProof = (data: unknown): data is CreatedJoinProof =>
-	isObject(data) && isJoinProof(data.join_proof) && typeof data.token === 'string';
+	isObject(data) &&
+	isJoinProof(data.join_proof) &&
+	typeof data.token === 'string' &&
+	typeof data.agent_address === 'string';
 
 export function getSession(): Promise<Answer<Session>> {
 	return ask((signal) => client.GET('/api/v1/sessions/current', { signal }), isSession);
@@ -130,6 +146,11 @@ export function signIn(password: string): Promise<Answer<Session>> {
 export function getHistoryPage(cursor: string | null): Promise<Answer<HistoryPage>> {
 	const params = { query: cursor === null ? {} : { cursor } };
 	return ask((signal) => client.GET('/api/v1/history-entries', { params, signal }), isHistoryPage);
+}
+
+/** The first that joined first. */
+export function getMachines(): Promise<Answer<MachineList>> {
+	return ask((signal) => client.GET('/api/v1/machines', { signal }), isMachineList);
 }
 
 export function getJoinProofs(): Promise<Answer<JoinProofList>> {

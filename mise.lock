@@ -53,6 +53,7 @@ provenance = "github-attestations"
 version = "0.22.2"
 backend = "aqua:EmbarkStudios/cargo-deny"
 specifiers = ["0.22.2"]
+unsupported_platforms = ["macos-x64"]
 
 [tools."aqua:EmbarkStudios/cargo-deny"."platforms.linux-arm64"]
 checksum = "sha256:e35a08517fd126a360361b316af76fbbbb55e608ce765010a9b5a537851b80fd"
@@ -89,6 +90,53 @@ checksum = "sha256:da696b3647f5a661d599807cadb13ed120e56fb421ee3ef113082c2741945
 checksum_source = "mise-versions"
 url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/cargo-deny-0.22.2-x86_64-pc-windows-msvc.tar.gz"
 url_api = "https://api.github.com/repos/EmbarkStudios/cargo-deny/releases/assets/801050064"
+
+[[tools."aqua:goreleaser/nfpm"]]
+version = "2.49.2"
+backend = "aqua:goreleaser/nfpm"
+specifiers = ["2.49.2"]
+
+[tools."aqua:goreleaser/nfpm"."platforms.linux-arm64"]
+checksum = "sha256:c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde"
+url = "https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/goreleaser/nfpm/releases/assets/868455024"
+provenance = "cosign"
+
+[tools."aqua:goreleaser/nfpm"."platforms.linux-arm64-musl"]
+checksum = "sha256:c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde"
+url = "https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/goreleaser/nfpm/releases/assets/868455024"
+provenance = "cosign"
+
+[tools."aqua:goreleaser/nfpm"."platforms.linux-x64"]
+checksum = "sha256:494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15"
+url = "https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_x86_64.tar.gz"
+url_api = "https://api.github.com/repos/goreleaser/nfpm/releases/assets/868454970"
+provenance = "cosign"
+
+[tools."aqua:goreleaser/nfpm"."platforms.linux-x64-musl"]
+checksum = "sha256:494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15"
+url = "https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_x86_64.tar.gz"
+url_api = "https://api.github.com/repos/goreleaser/nfpm/releases/assets/868454970"
+provenance = "cosign"
+
+[tools."aqua:goreleaser/nfpm"."platforms.macos-arm64"]
+checksum = "sha256:fefbb37d38ab236eb467d01ae231354e87bdeca49556fab0a3799d75de1900c5"
+url = "https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/goreleaser/nfpm/releases/assets/868455028"
+provenance = "cosign"
+
+[tools."aqua:goreleaser/nfpm"."platforms.macos-x64"]
+checksum = "sha256:9d1da4552d61985a234904fb09323b0df334392e439f5957e3bff85408e71d1e"
+url = "https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Darwin_x86_64.tar.gz"
+url_api = "https://api.github.com/repos/goreleaser/nfpm/releases/assets/868455022"
+provenance = "cosign"
+
+[tools."aqua:goreleaser/nfpm"."platforms.windows-x64"]
+checksum = "sha256:bff0281ea31e9606b203809750309073b7a721bac09e6d866b9b917125c73aa0"
+url = "https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Windows_x86_64.zip"
+url_api = "https://api.github.com/repos/goreleaser/nfpm/releases/assets/868455025"
+provenance = "cosign"
 
 [[tools."aqua:nextest-rs/nextest/cargo-nextest"]]
 version = "0.9.152"

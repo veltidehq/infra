@@ -1,21 +1,27 @@
-<!-- The new proof to join, which nobody can see again after this. -->
+<!-- The new proof to join, alone or in its command. Nobody can see it again after this. -->
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { CreatedJoinProof } from '#lib/api/client.js';
-	import { momentInWords, text } from '#lib/text.js';
+	import { momentInWords, type text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
 
-	let { created, ondone }: { created: CreatedJoinProof; ondone: () => void } = $props();
-	const words = text.joining.created;
+	interface Props {
+		/** The text to copy, which has the proof. */
+		block: string;
+		/** The end date of the proof, as the API gives it. */
+		end: string;
+		words: typeof text.joining.created;
+		ondone: () => void;
+	}
+	let { block, end, words, ondone }: Props = $props();
 	let title: HTMLElement;
 	let code: HTMLElement | undefined;
 	let copy = $state<'copied' | 'failed'>();
 
-	async function copyToken() {
+	async function copyBlock() {
 		// The message goes away first, so that a screen reader says the same one again.
 		copy = undefined;
 		try {
-			await navigator.clipboard.writeText(created.token);
+			await navigator.clipboard.writeText(block);
 			copy = 'copied';
 		} catch {
 			// The browser does not permit it, or has no clipboard for this address.
@@ -31,14 +37,14 @@
 <div class="mt-6 max-w-[58ch]">
 	<h3 bind:this={title} tabindex="-1" class="text-cell-heading">{words.title}</h3>
 	<p class="mt-2 font-medium">{words.onlyNow}</p>
-	<p class="mt-1 text-text-2">{words.use(momentInWords(created.join_proof.expires_at))}</p>
+	<p class="mt-1 text-text-2">{words.use(momentInWords(end))}</p>
 	<code
 		bind:this={code}
 		class="mt-4 block rounded-sm border border-rule bg-paper px-4 py-3 font-mono text-mono-small break-all select-all"
 	>
-		{created.token}
+		{block}
 	</code>
-	<Button variant="secondary" size="sm" class="mt-3" onclick={copyToken}>
+	<Button variant="secondary" size="sm" class="mt-3" onclick={copyBlock}>
 		{copy === 'copied' ? words.copied : words.copy}
 	</Button>
 	<!-- The button already shows that it copied, so only a screen reader needs the word again. -->
