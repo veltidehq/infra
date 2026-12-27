@@ -47,33 +47,38 @@ fn no_log_has_the_private_key() {
         .with_ansi(false)
         .with_writer(Arc::new(writer))
         .finish();
-    let authority = tracing::subscriber::with_default(subscriber, || {
+    let (row, sealed_key, server_key) = tracing::subscriber::with_default(subscriber, || {
         let authority = Authority::create(&master_key).unwrap();
-        assert!(authority.key(&master_key).is_some());
+        let row = row(authority.id, &authority.certificate);
+        let sealed_key = authority.sealed_key.clone();
+        // Each start of the Server does this too.
+        let server = authority.open(&master_key).unwrap().server_identity();
         tracing::trace!("the end of the test");
-        authority
+        (row, sealed_key, server.unwrap().key)
     });
     let mut text = String::new();
     log.read_to_string(&mut text).unwrap();
     assert!(text.contains("the end of the test"), "no log");
 
-    let row = row(authority.id, &authority.certificate);
-    let key = master_key.open(Purpose::AuthorityKey, &row, &authority.sealed_key);
-    let key = key.unwrap();
+    let key = master_key.open(Purpose::AuthorityKey, &row, &sealed_key);
+    let forms = |key: &[u8]| -> [String; 4] {
+        [
+            key.iter().map(|byte| format!("{byte:02x}")).collect(),
+            format!("{key:?}"),
+            STANDARD_NO_PAD.encode(key),
+            URL_SAFE_NO_PAD.encode(key),
+        ]
+    };
     // The messages give only the position, because CodeQL refuses a secret in the output of a test too.
-    for (position, form) in [
-        key.iter().map(|byte| format!("{byte:02x}")).collect(),
-        format!("{key:?}"),
-        STANDARD_NO_PAD.encode(&key),
-        URL_SAFE_NO_PAD.encode(&key),
-        // The title of PEM.
-        "PRIVATE KEY".to_owned(),
-    ]
-    .iter()
-    .enumerate()
-    {
-        assert!(!text.contains(form), "the log has form {position}");
+    for (name, key) in [
+        ("the authority", &key.unwrap()[..]),
+        ("the Server", server_key.secret_der()),
+    ] {
+        for (position, form) in forms(key).iter().enumerate() {
+            assert!(!text.contains(form), "{name}: the log has form {position}");
+        }
     }
+    assert!(!text.contains("PRIVATE KEY"), "the log has a title of PEM");
 }
 
 #[test]

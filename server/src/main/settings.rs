@@ -192,7 +192,7 @@ mod tests {
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
 
-    fn config(listen: Option<&str>) -> Result<Config> {
+    fn config(listen: Option<&str>, agent_address: Option<&str>) -> Result<Config> {
         let web = env::temp_dir().join(format!("infra-config-{}", std::process::id()));
         std::fs::create_dir_all(&web)?;
         std::fs::write(web.join("index.html"), "")?;
@@ -203,6 +203,7 @@ mod tests {
             "DATABASE_URL" => Some("postgres://infra@localhost/infra?sslmode=require".to_owned()),
             "INFRA_WEB_DIR" => web.to_str().map(str::to_owned),
             "INFRA_LISTEN" => listen.map(str::to_owned),
+            AGENT_ADDRESS => agent_address.map(str::to_owned),
             secrets::KEY => Some(STANDARD.encode(key)),
             _ => None,
         });
@@ -212,13 +213,22 @@ mod tests {
 
     #[test]
     fn only_this_machine_can_connect_by_default() {
-        let config = config(None).unwrap();
+        let config = config(None, None).unwrap();
         assert_eq!(config.listen.to_string(), "127.0.0.1:8080");
         assert_eq!(config.agent_listen.to_string(), "127.0.0.1:8443");
+        assert_eq!(config.agent_address, "127.0.0.1:8443");
+    }
+
+    #[test]
+    fn the_command_has_the_address_of_the_setting() {
+        let config = config(None, Some("agents.example:9443")).unwrap();
+        assert_eq!(config.agent_address, "agents.example:9443");
     }
 
     #[test]
     fn the_address_for_agents_has_the_host_of_infra_url() {
+        let name_of = |length| format!("{}:8443", &"a.".repeat(127)[..length]);
+        let (longest, too_long) = (name_of(HOST_LIMIT), name_of(HOST_LIMIT + 1));
         for (url, setting, expected) in [
             ("http://127.0.0.1:8080", None, Some("127.0.0.1:8443")),
             (
@@ -243,6 +253,8 @@ mod tests {
             ("https://infra.example", Some("-x:8443"), None),
             ("https://infra.example", Some("infra.example:+8443"), None),
             ("https://infra.example", Some("256.1.1.1:8443"), None),
+            ("https://infra.example", Some(&longest), Some(&longest)),
+            ("https://infra.example", Some(&too_long), None),
         ] {
             let read = read_url(Some(url.to_owned())).unwrap();
             let address = read_agent_address(setting.map(str::to_owned), &read);
@@ -268,7 +280,7 @@ mod tests {
 
     #[test]
     fn a_bad_listen_address_is_named() {
-        let error = config(Some("localhost")).err().unwrap();
+        let error = config(Some("localhost"), None).err().unwrap();
         assert!(error.to_string().contains("INFRA_LISTEN"));
     }
 }

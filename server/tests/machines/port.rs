@@ -18,6 +18,8 @@ use crate::{TestResult, secrets, signed_in_browser};
 
 /// From the accept to the last byte of one connection.
 const CONNECTION_LIMIT: Duration = Duration::from_secs(10);
+/// Each time of a test begins before its connection, so the Server never ends one earlier than this.
+const EARLIEST_END: Duration = Duration::from_secs(9);
 const CONNECTIONS: usize = 100;
 
 /// Checks the certificate that the Server shows now. Gives its public key.
@@ -93,7 +95,7 @@ async fn assert_ends_in_time(
     stream.flush().await?;
     read_until_end(&mut stream).await?;
     let time = begin.elapsed();
-    let is_in_time = time > CONNECTION_LIMIT / 2 && time < CONNECTION_LIMIT * 5 / 4;
+    let is_in_time = time > EARLIEST_END && time < CONNECTION_LIMIT * 5 / 4;
     assert!(is_in_time, "{name}: it ended after {time:?}");
     Ok(())
 }
@@ -110,7 +112,7 @@ async fn assert_a_slow_request_ends_in_time(infra: &Infra, authority: &[u8]) -> 
         sleep(Duration::from_millis(200)).await;
     }
     let time = begin.elapsed();
-    assert!(time > CONNECTION_LIMIT / 2, "it ended after {time:?}");
+    assert!(time > EARLIEST_END, "it ended after {time:?}");
     Ok(())
 }
 
@@ -195,7 +197,7 @@ async fn container_a_join_works_after_100_silent_clients() -> TestResult {
     let (joined, web) = tokio::join!(join(&infra, &proof.token, "web-01"), browser.get("/readyz"));
     let time = begin.elapsed();
     let (agent, _) = joined?;
-    let has_waited = time > CONNECTION_LIMIT / 2 && time < CONNECTION_LIMIT * 5 / 4;
+    let has_waited = time > EARLIEST_END && time < CONNECTION_LIMIT * 5 / 4;
     assert!(has_waited, "the join ended after {time:?}");
     assert_eq!(web?.status, 200, "the port for browsers");
     drop(clients);

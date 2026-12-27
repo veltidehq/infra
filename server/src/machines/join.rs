@@ -82,4 +82,4 @@ async fn save(
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

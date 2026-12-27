@@ -149,11 +149,16 @@ pub async fn start_that_stops(database: &Database, master_key: &str) -> TestResu
 impl Infra {
     /// Starts the stopped program again, with the same database, addresses and master key.
     pub async fn start_again(&mut self) -> TestResult {
+        self.start_again_with(&[]).await
+    }
+
+    /// The same with more settings, each a name and a value.
+    pub async fn start_again_with(&mut self, settings: &[(&str, &str)]) -> TestResult {
         let address = self.url.trim_start_matches("http://");
         let addresses = [address, &self.agent_port];
         let (mut program, _) = program(&self.database, addresses, &self.master_key).await?;
         self.log_start = self.log()?.len();
-        self.program = program.spawn()?;
+        self.program = program.envs(settings.iter().copied()).spawn()?;
         self.wait_until_ready().await
     }
 }

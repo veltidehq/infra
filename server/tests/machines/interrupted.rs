@@ -2,9 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use super::{assert_joined, authority, delay, join_refusal, wait_for_delayed_write};
 use crate::history::entries;
@@ -21,6 +21,14 @@ const WAITING: &str = "SELECT count(*) FROM pg_stat_activity
 const REFUSED: &str = "machine_joined agent refused proof_withdrawn";
 /// Shorter than the 10 s after which the Server ends a connection.
 const WAIT_LIMIT: Duration = Duration::from_secs(5);
+/// The Server ends the connection after 10 s and the join 2 s after its begin, so both sides have time on a busy computer.
+const LATE: Duration = Duration::from_millis(9300);
+
+/// A join as text, for a test that sends it in parts or leaves before the answer.
+fn request(body: &str) -> String {
+    let length = body.len();
+    format!("POST {JOIN} HTTP/1.1\r\nHost: infra\r\nContent-Length: {length}\r\n\r\n{body}")
+}
 
 /// Waits until a join waits for a row that another transaction changed.
 async fn wait_for_lock(infra: &Infra) -> TestResult {
@@ -56,7 +64,7 @@ async fn container_a_stop_waits_for_a_join_and_not_for_a_connection() -> TestRes
         .await?;
     half.flush().await?;
 
-    delay(&infra, "INSERT ON machines.machines", 1.5).await?;
+    delay(&infra, "INSERT ON machines.machines", 1.0).await?;
     let agent = PretendAgent::new()?;
     let body = agent.body(&proof.token, "web-01").to_string();
     let address = infra.agent_port.clone();
@@ -104,16 +112,55 @@ async fn container_a_join_that_is_refused_during_a_stop_keeps_its_entry() -> Tes
         answer.map_err(|error| error.to_string())
     });
     wait_for_lock(&infra).await?;
-    let ends = tokio::spawn(async move {
-        sleep(Duration::from_millis(500)).await;
-        withdrawal.commit().await
-    });
-    let log = infra.stop_program()?;
-    ends.await??;
+    infra.begin_stop().await?;
+    withdrawal.commit().await?;
+    let log = infra.wait_for_end()?;
     let answer = running.await??;
     assert_eq!(join_refusal(&answer), refused(403, "proof_withdrawn"));
     let entries = entries(&infra).await?;
     assert_eq!(entries.last().map(String::as_str), Some(REFUSED));
+
+    let mut secrets = secrets(&[&password], &[&browser]);
+    secrets.extend(proof.secrets());
+    secrets.extend(agent.secrets());
+    assert_no_secret(&log, &secrets, &infra.master_key)?;
+    guard::check(&infra.database.pool).await?;
+    infra.database.remove().await
+}
+
+/// The end of its connection does not end a join, and the program waits for a join that has no connection any more.
+/// Else somebody can send the last byte late and try a withdrawn proof without an entry.
+#[tokio::test]
+async fn container_a_join_outlives_its_connection_and_a_stop_waits_for_its_entry() -> TestResult {
+    let mut infra = Infra::start("join_outlives").await?;
+    let password = infra.set_password()?;
+    let mut browser = signed_in_browser(&infra, &password).await?;
+    let proof = new_proof(&mut browser, &infra.database, "7 days").await?;
+    let own = authority(&infra).await?;
+    let mut withdrawal = infra.database.pool.begin().await?;
+    let withdrawn = sqlx::query(WITHDRAW).bind(proof.id);
+    withdrawn.execute(&mut *withdrawal).await?;
+    let agent = PretendAgent::new()?;
+    let request = request(&agent.body(&proof.token, "web-01").to_string());
+    let (most, last) = request.split_at(request.len() - 1);
+    let begin = Instant::now();
+    let mut stream = connect(&infra.agent_port, &own).await?;
+    stream.write_all(most.as_bytes()).await?;
+    stream.flush().await?;
+    sleep(LATE.saturating_sub(begin.elapsed())).await;
+    stream.write_all(last.as_bytes()).await?;
+    stream.flush().await?;
+    wait_for_lock(&infra).await?;
+    let mut said = Vec::new();
+    // NOTE: a reset is an end too.
+    let _ = timeout(WAIT_LIMIT, stream.read_to_end(&mut said)).await?;
+    assert_eq!(said.len(), 0, "the join ended before its connection");
+    infra.begin_stop().await?;
+    withdrawal.commit().await?;
+    let log = infra.wait_for_end()?;
+    let entries = entries(&infra).await?;
+    assert_eq!(entries.last().map(String::as_str), Some(REFUSED));
+    assert_joined(&infra, 0, "after the connection ended").await?;
 
     let mut secrets = secrets(&[&password], &[&browser]);
     secrets.extend(proof.secrets());
@@ -135,11 +182,9 @@ async fn container_an_agent_that_leaves_does_not_hide_its_refusal() -> TestResul
     let withdrawn = sqlx::query(WITHDRAW).bind(proof.id);
     withdrawn.execute(&mut *withdrawal).await?;
     let agent = PretendAgent::new()?;
-    let body = agent.body(&proof.token, "web-01").to_string();
+    let request = request(&agent.body(&proof.token, "web-01").to_string());
     let mut stream = connect(&infra.agent_port, &own).await?;
-    let length = body.len();
-    let head = format!("POST {JOIN} HTTP/1.1\r\nHost: infra\r\nContent-Length: {length}\r\n\r\n");
-    stream.write_all((head + &body).as_bytes()).await?;
+    stream.write_all(request.as_bytes()).await?;
     stream.flush().await?;
     wait_for_lock(&infra).await?;
     drop(stream);
@@ -182,10 +227,7 @@ async fn container_a_join_keeps_its_place_when_its_agent_leaves() -> TestResult 
     let proof = new_proof(&mut browser, &infra.database, "7 days").await?;
     let own = authority(&infra).await?;
     let agent = PretendAgent::new()?;
-    let body = agent.body(&proof.token, "web-01").to_string();
-    let length = body.len();
-    let request =
-        format!("POST {JOIN} HTTP/1.1\r\nHost: infra\r\nContent-Length: {length}\r\n\r\n{body}");
+    let request = request(&agent.body(&proof.token, "web-01").to_string());
     let mut streams = Vec::new();
     for _ in 0..CONNECTIONS {
         streams.push(connect(&infra.agent_port, &own).await?);
@@ -203,7 +245,8 @@ async fn container_a_join_keeps_its_place_when_its_agent_leaves() -> TestResult 
     let time = begin.elapsed();
     assert!(time > Duration::from_secs(1), "a place after {time:?}");
     assert!(time < WAIT_LIMIT, "a place only after {time:?}");
-    withdrawal.rollback().await?;
+    // Not a rollback: a join that still waits then succeeds.
+    withdrawal.commit().await?;
     assert_joined(&infra, 0, "after the joins").await?;
     let mut secrets = secrets(&[&password], &[&browser]);
     secrets.extend(proof.secrets());

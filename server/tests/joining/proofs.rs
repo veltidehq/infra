@@ -113,6 +113,24 @@ async fn container_a_proof_has_an_end_date_the_fingerprint_and_the_kind() -> Tes
 }
 
 #[tokio::test]
+async fn container_the_answer_to_create_has_the_address_of_the_setting() -> TestResult {
+    let mut infra = Infra::start("agent_address").await?;
+    let password = infra.set_password()?;
+    infra.stop_program()?;
+    let address = "agents.example:9443";
+    let settings = [("INFRA_AGENT_ADDRESS", address)];
+    infra.start_again_with(&settings).await?;
+    let mut browser = signed_in_browser(&infra, &password).await?;
+    let end = end_in(&infra.database, "7 days").await?;
+    let answer = create(&mut browser, &end).await?;
+    assert_eq!(answer.status, 201, "Create");
+    assert_eq!(answer.json()?["agent_address"], address);
+    let mut secrets = secrets(&[&password], &[&browser]);
+    secrets.extend(NewProof::read(&answer)?.secrets());
+    infra.stop_without_a_secret_in_the_log(&secrets).await
+}
+
+#[tokio::test]
 async fn container_an_end_date_that_is_not_permitted_is_refused() -> TestResult {
     let infra = Infra::start("end_date").await?;
     let password = infra.set_password()?;

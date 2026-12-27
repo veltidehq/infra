@@ -25,6 +25,13 @@ pub use certificates::OpenAuthority;
 pub use identity::ensure_identity;
 pub use join::join;
 
+/// For the tests of the Agent port, which need a join too.
+#[cfg(test)]
+pub use {
+    certificates::tests::authority,
+    join::tests::{assert_no_secret, join_request, log_of},
+};
+
 // The web interface waits 5 s for an answer, and the check of the session can need 2 s before this.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 

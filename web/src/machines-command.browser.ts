@@ -13,7 +13,9 @@ import {
 import { daysFromNow, joinCommand, joinProof, useServerClock } from './join-proofs';
 import { machine } from './machines';
 
-const SHOWN_NOW = 'Infra shows this proof only now';
+const SHOWN_NOW = 'Infra shows this proof only now. Copy the command before you go on.';
+const USE =
+	/^It works on several Machines until 17 March 2026, 09:1[23]\. Each one must reach the address at the end of the command\. Everybody who has the command can add a Machine, and a shell can keep it in its history\.$/;
 const COPY_FAILED = /Select the (proof|command) and copy it/;
 const NEEDS_SIGN_IN = 'This needs a sign-in from the last 15 minutes.';
 const SIGN_IN_AGAIN = 'Sign in again to save this. What you entered stays here.';
@@ -103,8 +105,8 @@ test('Create shows the whole command, Copy copies it, and Done takes it away', a
 	const command = joinCommand(server.joining.tokens[0] ?? '');
 	expect(await isShown(page, command), 'the code block has exactly the command').toBe(true);
 	await expect(codeBlock(page)).toHaveCSS('font-family', /IBM Plex Mono/);
-	await expectSeen(detail(page).getByText(SHOWN_NOW));
-	await expectSeen(detail(page).getByText(/ until 17 March 2026, 09:1[23]\./));
+	await expectSeen(said(page, SHOWN_NOW));
+	await expectSeen(detail(page).getByText(USE));
 	await expect(endField(page).or(createProof(page))).toHaveCount(0);
 	// Done is the one lime button.
 	expect(await countLimeButtons(page)).toBe(1);

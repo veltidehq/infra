@@ -1,7 +1,7 @@
 //! Tests of the connection with real TLS: who gets the request, and what the Agent says about each answer.
 
 use infra_protocol::{PROTOCOL_VERSION, SERVER_NAME};
-use rcgen::{ExtendedKeyUsagePurpose, KeyPair};
+use rcgen::{ExtendedKeyUsagePurpose, KeyPair, PKCS_ECDSA_P256_SHA256};
 use serde_json::json;
 use tokio::net::TcpListener;
 use tokio::time::Instant;
@@ -9,10 +9,12 @@ use tokio::time::Instant;
 use super::*;
 use crate::pretend_server::{Answer, Authority, PretendServer, Shown, http, new_key};
 
+const PROOF: &str = "a proof";
+
 fn request() -> JoinRequest {
     JoinRequest {
         protocol_version: PROTOCOL_VERSION,
-        proof: "a proof".to_owned(),
+        proof: PROOF.to_owned(),
         certificate_request: "a request".to_owned(),
         name: "web-01".to_owned(),
     }
@@ -20,7 +22,13 @@ fn request() -> JoinRequest {
 
 async fn ask(server: &PretendServer, authority: &Authority) -> Result<JoinAnswer, Error> {
     let fingerprint = authority.fingerprint();
-    join(&server.address, &fingerprint, &request(), Limits::default()).await
+    let answer = join(&server.address, &fingerprint, &request(), Limits::default()).await;
+    answer.inspect_err(assert_shows_no_proof)
+}
+
+fn assert_shows_no_proof(error: &Error) {
+    let said = format!("{error} {error:?}");
+    assert!(!said.contains(PROOF), "{said}");
 }
 
 /// The Agent stops at this Server and sends nothing.
@@ -41,6 +49,10 @@ async fn another_authority_gets_no_byte_of_the_request() {
     let mut mixed = Shown::by(&other);
     mixed.chain[1] = authority.certificate.der().clone();
     assert_no_byte("a mixed chain", &authority, mixed).await;
+    // Everybody can see the certificate of the true authority and show it behind an own chain that is complete.
+    let mut both = Shown::by(&other);
+    both.chain.push(authority.certificate.der().clone());
+    assert_no_byte("both authorities", &authority, both).await;
     let mut alone = Shown::by(&authority);
     alone.chain.truncate(1);
     assert_no_byte("no authority", &authority, alone).await;
@@ -58,7 +70,10 @@ async fn the_true_certificates_with_another_key_get_no_byte() {
     let authority = Authority::new();
     for (name, key) in [
         ("the same curve", new_key()),
-        ("another curve", KeyPair::generate().unwrap()),
+        (
+            "another curve",
+            KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap(),
+        ),
     ] {
         let shown = Shown {
             key,
@@ -149,6 +164,7 @@ async fn a_server_that_is_silent_gives_up_the_connection_after_10_s() {
     let start = Instant::now();
     let error = join(&address, &[0; 32], &request(), Limits::default()).await;
     let error = error.err().unwrap();
+    assert_shows_no_proof(&error);
     assert_eq!(start.elapsed().as_secs(), 10);
     assert!(!error.has_possibly_joined());
     assert!(error.to_string().contains(&text), "{error}");
@@ -166,6 +182,8 @@ async fn an_answer_that_never_comes_ends_the_join_after_30_s() {
     let start = Instant::now();
     let error = ask(&server, &authority).await.err().unwrap();
     assert!(matches!(error, Error::NoAnswer(_)), "{error:?}");
+    let address = server.address.to_string();
+    assert!(error.to_string().contains(&address), "{error}");
     let seconds = start.elapsed().as_secs_f32();
     assert!((29.0..31.0).contains(&seconds), "{seconds} s");
 }

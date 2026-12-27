@@ -71,6 +71,9 @@ async fn container_a_proof_that_ended_or_was_withdrawn_is_refused() -> TestResul
         ("unknown", &unknown, "proof_unknown"),
     ] {
         let answer = ask_to_join(&infra, &agent.body(proof, "web-01")).await?;
+        let secret = proof.rsplit('.').next().ok_or("no secret")?;
+        let has_secret = answer.body.contains(secret);
+        assert!(!has_secret, "{name}: the answer has the proof");
         assert_eq!(join_refusal(&answer), refused(403, code), "{name}");
         expected.push(entry(code));
         assert_eq!(entries(&infra).await?, expected, "{name}");
@@ -159,10 +162,12 @@ async fn container_a_proof_opens_only_the_join() -> TestResult {
 
     // The Agent port: each other address or method, with the proof in the body and in a header.
     let closed = refused(401, "certificate_required");
+    let with_a_query = format!("{JOIN}?x=1");
     for (method, path) in [
         ("GET", JOIN),
         ("PUT", JOIN),
         ("DELETE", JOIN),
+        ("POST", with_a_query.as_str()),
         ("POST", "/"),
         ("POST", "/agent/v1/report"),
         ("POST", "/agent/v1/join/more"),

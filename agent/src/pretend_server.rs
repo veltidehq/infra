@@ -159,7 +159,7 @@ impl PretendServer {
 }
 
 /// The JSON of a request that is complete.
-fn whole_request(said: &[u8]) -> Option<Value> {
+pub fn whole_request(said: &[u8]) -> Option<Value> {
     let said = std::str::from_utf8(said).ok()?;
     let (_, body) = said.split_once("\r\n\r\n")?;
     serde_json::from_str(body).ok()

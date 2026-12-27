@@ -168,12 +168,39 @@ impl Infra {
         Ok(secret.to_owned())
     }
 
-    /// Stops the program and gives its log. The database stays, so the test calls `guard::check` itself.
-    pub fn stop_program(&mut self) -> TestResult<String> {
+    fn send_stop_signal(&self) -> TestResult {
         let sent = Command::new("kill")
             .arg(self.program.id().to_string())
             .status()?;
         assert!(sent.success(), "the program got no stop signal");
+        Ok(())
+    }
+
+    /// Sends the stop signal and waits until the program has it. Then the program still ends what runs.
+    pub async fn begin_stop(&self) -> TestResult {
+        self.send_stop_signal()?;
+        let begin = Instant::now();
+        loop {
+            let log = self.log()?;
+            let of_this_start = log.get(self.log_start..).unwrap_or_default();
+            if of_this_start.contains("Infra got a stop signal") {
+                return Ok(());
+            }
+            if begin.elapsed() > START_LIMIT {
+                return Err("the program does not see the stop signal".into());
+            }
+            sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// Stops the program and gives its log. The database stays, so the test calls `guard::check` itself.
+    pub fn stop_program(&mut self) -> TestResult<String> {
+        self.send_stop_signal()?;
+        self.wait_for_end()
+    }
+
+    /// Waits for the end of a program that has the stop signal, and gives its log.
+    pub fn wait_for_end(&mut self) -> TestResult<String> {
         self.program.wait()?;
         let log = std::fs::read_to_string(&self.log)?;
         assert!(log.contains("Infra listens"), "the log is not complete");

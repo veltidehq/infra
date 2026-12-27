@@ -153,6 +153,11 @@ const WITHOUT_MEANING: [(&str, &str); 10] = [
 const WITHOUT_TIME: &str = "INSERT INTO history.entries (id, occurred_at, action, person, result)
     VALUES (gen_random_uuid(), NULL, 'sign_in', 'local_account', 'done')";
 
+/// The Machine is not there, so PostgreSQL refuses each of these rows, and the code says why.
+const WITH_A_MACHINE: &str = "INSERT INTO history.entries
+    (id, action, person, result, refusal, machine_id)
+    VALUES (gen_random_uuid(), 'machine_joined', 'agent', $1, $2, gen_random_uuid())";
+
 #[tokio::test]
 async fn container_the_database_refuses_an_entry_without_meaning() -> TestResult {
     let infra = Infra::start("meaning").await?;
@@ -178,6 +183,17 @@ async fn container_the_database_refuses_an_entry_without_meaning() -> TestResult
     }
     let refused = run(pool, WITHOUT_TIME.to_owned()).await;
     assert!(refused.is_err(), "the database accepts no time");
+    for (result, refusal, code) in [
+        // The check of the table: a refusal has no Machine.
+        ("refused", Some("proof_ended"), "23514"),
+        // The control: a join goes on to the search for its Machine.
+        ("done", None, "23503"),
+    ] {
+        let planted = sqlx::query(WITH_A_MACHINE).bind(result).bind(refusal);
+        let error = planted.execute(pool).await.err().ok_or("it is there")?;
+        let state = error.as_database_error().and_then(|error| error.code());
+        assert_eq!(state.as_deref(), Some(code), "{result} with a Machine");
+    }
     assert_eq!(
         entries(&infra).await?.len(),
         3,

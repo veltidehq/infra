@@ -5,6 +5,7 @@ use rcgen::{
     BasicConstraints, IsCa, PKCS_ECDSA_P256_SHA256, PKCS_ECDSA_P521_SHA384, PKCS_ED25519,
     SignatureAlgorithm,
 };
+use x509_parser::extensions::GeneralName;
 use x509_parser::parse_x509_certificate;
 
 /// A key on the curve P-256 with a signature of ECDSA with SHA-384, as `openssl req -sha384` makes it.
@@ -68,7 +69,31 @@ fn only_a_signed_request_with_a_key_on_p_384_is_read() {
     }
 }
 
-/// The names, the dates and the trust of the certificate have their test in `server/tests/machines/certificate.rs`.
+#[test]
+fn the_certificate_of_an_agent_names_its_identity_and_ends_after_90_days() {
+    let key = AgentKey::read(&request_with(&PKCS_ECDSA_P384_SHA384)).unwrap();
+    let identity = Uuid::now_v7();
+    let pem = authority().sign_agent(&key, identity, 7).unwrap();
+    let certificate = CertificateDer::from_pem_slice(pem.as_bytes()).unwrap();
+    let (_, certificate) = parse_x509_certificate(&certificate).unwrap();
+    assert_eq!(certificate.subject().to_string(), format!("CN={identity}"));
+    let names = certificate.subject_alternative_name().unwrap().unwrap();
+    let own_name = format!("urn:infra:agent:{identity}:7");
+    assert_eq!(names.value.general_names, [GeneralName::URI(&own_name)]);
+    let usage = certificate.key_usage().unwrap().unwrap();
+    let digital_signature_only = 1;
+    assert_eq!(usage.value.flags, digital_signature_only);
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let now = i64::try_from(now.unwrap().as_secs()).unwrap();
+    let validity = certificate.validity();
+    let begin = now - validity.not_before.timestamp();
+    let end = validity.not_after.timestamp() - now;
+    let (hour, minute) = (60 * 60, 60);
+    assert!((begin - hour).abs() < minute, "it began {begin} s ago");
+    assert!((end - 90 * 24 * hour).abs() < minute, "it ends in {end} s");
+}
+
+/// The trust of the certificate has its test in `server/tests/machines/certificate.rs`.
 #[test]
 fn a_certificate_has_only_the_use_of_its_owner_and_a_serial_number_of_its_own() {
     let authority = authority();

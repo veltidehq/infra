@@ -157,6 +157,8 @@ async fn container_a_join_that_infra_cannot_read_is_refused() -> TestResult {
     // The messages give the position and not the body, because the body has the proof.
     for (position, (name, body)) in unreadable.iter().enumerate() {
         let answer = ask(body).await?;
+        let has_secret = answer.body.contains(secret);
+        assert!(!has_secret, "{position}: the answer has the proof");
         let expected = refused(400, "invalid_request");
         assert_eq!(join_refusal(&answer), expected, "{position}: {name}");
     }

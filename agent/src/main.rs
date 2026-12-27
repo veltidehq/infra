@@ -1,5 +1,8 @@
 //! The program on each Machine. Now it can only join its Machine to Infra, and print its name and version.
 
+// NOTE: only `say` and `fail` write to a person, so that no message has a proof or a key by accident.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
 mod identity;
 mod join;
 mod link;

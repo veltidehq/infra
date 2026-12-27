@@ -98,6 +98,22 @@ test('a Role that a person lost before Create closes the steps', async ({ page, 
 	await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
+test('after a failed first answer, only Try again asks', async ({ page, server }) => {
+	server.machines.answer = answers.databaseDown;
+	const start = Date.parse(NOW);
+	await page.clock.install({ time: start });
+	await page.clock.pauseAt(start + 1000);
+	await page.goto('/machines');
+	await expect(page.getByRole('alert')).toHaveText(FAILED);
+	server.machines.answer = undefined;
+	await letTimePass(page);
+	expect(server.machines.asked).toBe(1);
+	await expect(tryAgain(page)).toBeVisible();
+	await tryAgain(page).click();
+	await expectSeen(page.getByText(NO_MACHINES, { exact: true }));
+	expect(server.machines.asked).toBe(2);
+});
+
 test('Try again asks one time, says that it tries, and says a second failure again', async ({
 	page,
 	server

@@ -43,6 +43,11 @@ async function open(page: Page) {
 	await expect(rows(page).or(page.getByText(NO_MACHINES)).first()).toBeVisible();
 	await page.evaluate(() => Object.assign(window, { isSameDocument: true }));
 }
+/** A screen reader follows only a region that was there before its text. */
+const markRegions = (page: Page) =>
+	page
+		.getByRole('status')
+		.evaluateAll((regions) => regions.forEach((one) => one.setAttribute('data-was-there', '')));
 const isSameDocument = (page: Page) => page.evaluate(() => 'isSameDocument' in window);
 
 /** Creates a proof in the steps that are open. */
@@ -67,14 +72,12 @@ test('the first Machine appears without a reload, and the command stays until Do
 }) => {
 	await open(page);
 	await showCommand(page);
-	// A screen reader follows only a region that was there before its text.
-	await page
-		.getByRole('status')
-		.evaluateAll((regions) => regions.forEach((one) => one.setAttribute('data-was-there', '')));
+	await markRegions(page);
 	await expect(said(page, 'joined')).toHaveCount(0);
 
 	server.machines.all.push(machine('web-01'));
-	await letTimePass(page);
+	// Not all of the 6 s, because a real answer needs time too.
+	await letTimePass(page, 5000);
 	await expect(rows(page)).toHaveCount(1);
 	await expectSeen(rows(page).getByText('web-01', { exact: true }));
 	await expect(said(page, 'web-01 joined')).toHaveCount(1);
@@ -128,10 +131,13 @@ test('a further Machine is added with Update the list', async ({ page, server })
 	await expect(anyLine(page).or(update(page))).toHaveCount(0);
 	// They joined before the person opened the page.
 	await expect(said(page, 'joined')).toHaveCount(0);
+	await markRegions(page);
 
-	server.machines.all.push(machine('app-01'));
+	// A Machine that joins again has the same name, and it is a new one.
+	server.machines.all.push(machine('db-01'));
 	await letTimePass(page);
 	await expectSeen(line(page, '1 new Machine joined'));
+	await expect(line(page, '1 new Machine joined')).toHaveAttribute('data-was-there', '');
 	await expectSeen(update(page));
 	await expect(rows(page)).toContainText(['web-02', 'db-01']);
 	await expect(rows(page)).toHaveCount(2);
@@ -149,7 +155,7 @@ test('a further Machine is added with Update the list', async ({ page, server })
 
 	await update(page).focus();
 	await page.keyboard.press('Enter');
-	await expect(rows(page)).toContainText(['web-02', 'db-01', 'app-01', 'app-02']);
+	await expect(rows(page)).toContainText(['web-02', 'db-01', 'db-01', 'app-02']);
 	await expect(anyLine(page).or(update(page))).toHaveCount(0);
 	await expect(body(page)).not.toBeFocused();
 	expect(await first?.evaluate((row) => row.isConnected), 'the first row is the same').toBe(true);

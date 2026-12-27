@@ -189,3 +189,6 @@ fn certificate_required() -> Response {
     }});
     (StatusCode::UNAUTHORIZED, Json(body)).into_response()
 }
+
+#[cfg(test)]
+mod tests;

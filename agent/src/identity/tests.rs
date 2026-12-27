@@ -1,5 +1,7 @@
 //! Tests of the identity file, in a folder of their own, so that no test needs root or changes this computer.
 
+use std::os::unix::fs::MetadataExt;
+
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -58,7 +60,8 @@ fn the_file_has_the_address_and_only_root_reads_it() {
     let folder = Folder::open(&path).unwrap();
     let new_file = folder.new_file().unwrap();
     // Before the private key is in it. The room is there already, so a full disk stops the join before it begins.
-    let size = std::fs::metadata(path.join(NEW_FILE)).unwrap().len();
+    let reserved = std::fs::metadata(path.join(NEW_FILE)).unwrap();
+    let size = reserved.len();
     assert!(size > 8 * 1024, "only {size} bytes");
     assert_eq!((mode(&path), mode(&path.join(NEW_FILE))), (0o700, 0o600));
     new_file.save(&identity()).unwrap();
@@ -66,6 +69,9 @@ fn the_file_has_the_address_and_only_root_reads_it() {
 
     assert_eq!(files(&path), [FILE]);
     assert_eq!(mode(&path.join(FILE)), 0o600);
+    // The same file with another name. A copy can stop in the middle, and leaves a part of an identity.
+    let saved = std::fs::metadata(path.join(FILE)).unwrap();
+    assert_eq!(saved.ino(), reserved.ino(), "not one step");
     let text = std::fs::read_to_string(path.join(FILE)).unwrap();
     assert!(text.ends_with('}'), "a part of the room stays");
     let expected = json!({
