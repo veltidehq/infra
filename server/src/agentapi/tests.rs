@@ -1,8 +1,12 @@
 //! Tests of the Agent port with real TLS and without a database: no log and no answer has a part of a join, and what a
 //! join keeps until it ends.
 
+mod of_an_agent;
+
+use rustls::crypto::aws_lc_rs::sign::any_ecdsa_type;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use rustls::{ClientConfig, RootCertStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex, split};
 use tokio::net::{TcpListener, TcpStream};
@@ -35,8 +39,9 @@ async fn ask_with(
 
 async fn say(mut stream: TlsStream<TcpStream>, head: &str, body: &str) -> String {
     let request = request(head, body);
-    stream.write_all(request.as_bytes()).await.unwrap();
-    stream.flush().await.unwrap();
+    // A Server that refuses the certificate can end the connection before this.
+    let _ = stream.write_all(request.as_bytes()).await;
+    let _ = stream.flush().await;
     let mut answer = Vec::new();
     // An end without its last message is an end too. The text shows if the answer is complete.
     let _ = stream.read_to_end(&mut answer).await;
@@ -62,10 +67,14 @@ async fn shake_hands<S: AsyncRead + AsyncWrite + Unpin>(
         .unwrap()
         .with_root_certificates(roots);
     let config = match own {
-        Some((certificate, key)) => builder.with_client_auth_cert(vec![certificate], key),
-        None => Ok(builder.with_no_client_auth()),
+        Some((certificate, key)) => {
+            // Without the check of the library that the key fits, because a thief of a certificate has another one.
+            let key = any_ecdsa_type(&key).unwrap();
+            let shown = SingleCertAndKey::from(CertifiedKey::new(vec![certificate], key));
+            builder.with_client_cert_resolver(Arc::new(shown))
+        }
+        None => builder.with_no_client_auth(),
     };
-    let config = config.unwrap();
     let name = ServerName::try_from(infra_protocol::SERVER_NAME).unwrap();
     let connector = TlsConnector::from(Arc::new(config));
     connector.connect(name, stream).await.unwrap()
@@ -102,40 +111,6 @@ async fn no_log_and_no_answer_has_a_part_of_a_join() {
             assert_no_secret(&answer, &secrets);
             assert!(answer.starts_with(&format!("HTTP/1.1 {status} ")), "{code}");
             assert!(answer.contains(code), "{answer}");
-        }
-        runs.abort();
-    })
-    .await;
-    assert_no_secret(&log, &secrets);
-}
-
-#[tokio::test]
-async fn no_log_and_no_answer_has_a_part_of_the_request_of_an_agent() {
-    let authority = authority();
-    let certificate = CertificateDer::from_pem_slice(authority.pem().as_bytes()).unwrap();
-    let (own, key) = agent_of(&authority);
-    // A port that no database has, so each request gets as far as the question about the identity.
-    let pool = PgPool::connect_lazy("postgres://infra@127.0.0.1:1/infra").unwrap();
-    let encoded = |bytes: &[u8]| {
-        use base64::Engine;
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    };
-    let marked = "do-not-log-me".to_owned();
-    let secrets = [marked.clone(), encoded(&own), encoded(key.secret_der())];
-    let body = json!({"protocol_version": 1, "later": marked}).to_string();
-    let log = log_of(async {
-        let port = AgentPort::new(pool, authority, TaskTracker::new()).unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap().to_string();
-        let runs = tokio::spawn(port.serve(listener));
-        for path in [WORK_PATH, RENEWAL_PATH, "/agent/v1/do-not-log-me"] {
-            let stream = TcpStream::connect(&address).await.unwrap();
-            let own = Some((own.clone(), key.clone_key()));
-            let stream = shake_hands(stream, &certificate, own).await;
-            let head = format!("POST {path} HTTP/1.1\r\nAuthorization: {marked}");
-            let answer = say(stream, &head, &body).await;
-            assert!(answer.starts_with("HTTP/1.1 503 "), "{path}: {answer}");
-            assert_no_secret(&answer, &secrets);
         }
         runs.abort();
     })

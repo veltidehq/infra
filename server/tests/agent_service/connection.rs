@@ -86,7 +86,7 @@ async fn container_an_expired_agent_renews_and_goes_on() -> TestResult {
     let files = machine.say(&["ls", "-A", FOLDER])?;
     assert_eq!(files, "identity.json", "a file stays");
     assert_eq!(infra.database.number(COUNTED).await?, 1, "a second join");
-    agent.log_lines(&renewed)?;
+    assert!(agent.log_lines(&renewed)? > 0, "no line about the renewal");
 
     // The saved certificate also works after a new start.
     agent.stop()?;

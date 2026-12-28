@@ -80,6 +80,10 @@ async fn container_another_id_generation_or_key_is_refused() -> TestResult {
             assert_eq!(log_lines(&site)?, lines + 1, "{name}: {path}, the log");
         }
     }
+    for path in [WORK, RENEWAL] {
+        let answer = site.ask_without_body(&unknown[0].1, path).await?;
+        assert_eq!(refusal(&answer), refused(403, "identity_unknown"), "{path}");
+    }
     assert_eq!(entries(&site.infra).await?, before, "a refusal");
     // The control: the same signer with the true values.
     let shown = agent.shown_with(&own, &good)?;

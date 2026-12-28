@@ -1,6 +1,7 @@
 //! Tests of the identity file, in a folder of their own, so that no test needs root or changes this computer.
 
 use std::os::unix::fs::MetadataExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -202,6 +203,8 @@ fn only_a_whole_identity_of_this_format_is_read() {
         std::fs::write(path.join(FILE), &text).unwrap();
         let error = Folder::open_joined(&path).err().unwrap();
         assert!(matches!(error, Error::NoIdentity(_)), "{name}");
+        let has_key = format!("{error} {error:?}").contains("PRIVATE KEY");
+        assert!(!has_key, "{name}: the message has the private key");
         let is_same = std::fs::read_to_string(path.join(FILE)).unwrap() == text;
         assert!(is_same, "{name}: the file changed");
     }
@@ -232,6 +235,31 @@ fn a_replace_that_fails_keeps_the_old_identity() {
     drop(folder);
     let (_, read) = Folder::open_joined(&path).unwrap();
     assert_eq!(read.machine_id, new.machine_id);
+}
+
+/// Without the file, for example after a power failure in a gap, systemd does not start the Agent any more.
+#[test]
+fn a_replace_never_takes_the_file_away() {
+    let place = Place::new();
+    let path = place.folder();
+    let identity = saved(&path);
+    let (folder, _) = Folder::open_joined(&path).unwrap();
+    let file = path.join(FILE);
+    let is_over = AtomicBool::new(false);
+    let (replaced, gone) = std::thread::scope(|scope| {
+        let looks = scope.spawn(|| {
+            let mut gone = 0;
+            while !is_over.load(Ordering::Relaxed) {
+                gone += usize::from(std::fs::symlink_metadata(&file).is_err());
+            }
+            gone
+        });
+        let replaced = (0..100).try_for_each(|_| folder.replace(&identity));
+        is_over.store(true, Ordering::Relaxed);
+        (replaced, looks.join().unwrap())
+    });
+    replaced.unwrap();
+    assert_eq!(gone, 0, "looks without a file");
 }
 
 /// For example, the identity is on a disk that is not there now. A join must not replace it.

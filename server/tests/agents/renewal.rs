@@ -22,8 +22,15 @@ async fn container_an_expired_certificate_opens_only_the_renewal() -> TestResult
         end: -2,
         ..Fields::of_an_agent(agent.identity, 1)?
     };
+    // A Machine can be off for a long time.
+    let long_ago = Fields {
+        begin: -490 * DAY,
+        end: -400 * DAY,
+        ..Fields::of_an_agent(agent.identity, 1)?
+    };
+    let yesterday = Fields::of_an_expired_agent(agent.identity, 1)?;
     let with_a_query = format!("{RENEWAL}?x=1");
-    for fields in [Fields::of_an_expired_agent(agent.identity, 1)?, just_ended] {
+    for fields in [yesterday, just_ended, long_ago] {
         let expired = agent.shown_with(&own, &fields)?;
         for request in [
             ["POST", WORK],
@@ -41,6 +48,8 @@ async fn container_an_expired_certificate_opens_only_the_renewal() -> TestResult
             let time = begin.elapsed();
             assert!(time < AT_ONCE, "{request:?} waited for {time:?}");
         }
+        let answer = site.ask_without_body(&expired, WORK).await?;
+        assert_eq!(refusal(&answer), refused(401, "certificate_expired"));
         let answer = site.ask(Some(&expired), ["POST", RENEWAL], &body()).await?;
         let new = shown(&[&renewed(&answer)?], &agent.key)?;
         let mut waiting = site.begin_work(&new).await?;

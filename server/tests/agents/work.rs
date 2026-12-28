@@ -10,9 +10,10 @@ use crate::running_infra::{Answer, assert_no_secret, guard};
 const SLACK: Duration = Duration::from_secs(4);
 /// More than the 10 connections that the Server has to its database.
 const AGENTS: usize = 12;
-/// Connections of the Server in a transaction or in a question, without the one that asks here.
+/// Connections of the Server in a transaction or in a question, without the one that asks here and without PostgreSQL's own
+/// work, for example an autovacuum.
 const BUSY: &str = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
-    AND pid <> pg_backend_pid() AND state <> 'idle'";
+    AND pid <> pg_backend_pid() AND state <> 'idle' AND backend_type = 'client backend'";
 
 #[tokio::test]
 async fn container_a_request_without_work_waits_60_s() -> TestResult {

@@ -71,6 +71,9 @@ async fn container_work_and_renewal_need_the_certificate_of_an_agent() -> TestRe
             shown(&[&by_an_agent, &agent.certificate], &other_key)?,
         ),
     ];
+    for (_, shown) in &foreign {
+        site.keep_secret(&shown.cert[0]);
+    }
     for (name, shown) in &foreign {
         for path in [WORK, RENEWAL, "/"] {
             let begin = Instant::now();
@@ -142,14 +145,8 @@ async fn container_a_good_certificate_opens_only_work_renewal_and_join() -> Test
         assert_eq!(refusal(&answer), refused(404, "not_found"), "{request:?}");
     }
     // The answer comes before the body, which never comes here.
-    let begin = Instant::now();
-    let mut stream = site.connect(Some(&shown)).await?;
-    let without_body = head("POST", "/agent/v1/report", 1000);
-    stream.write_all(without_body.as_bytes()).await?;
-    stream.flush().await?;
-    let answer = Answer::read(&said(stream).await?)?;
+    let answer = site.ask_without_body(&shown, "/agent/v1/report").await?;
     assert_eq!(refusal(&answer), refused(404, "not_found"));
-    assert!(begin.elapsed() < AT_ONCE, "it waited for the body");
     assert_eq!(entries(&site.infra).await?, expected, "a refusal");
 
     // A join works as before, also with a certificate that ended, and always makes a new Machine.

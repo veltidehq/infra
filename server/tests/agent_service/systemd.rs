@@ -9,7 +9,7 @@ use crate::machine_container::{
 use crate::running_infra::Infra;
 
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
-/// With this file, the service does not start and does not stop.
+/// Each line of this file is a word that fails.
 const FAILS: &str = "/systemctl.fails";
 /// At the start of the service, the Agent needs the file, and the lock that `join` had.
 const PRETEND_SYSTEMCTL: &str = "#!/bin/sh
@@ -18,11 +18,12 @@ case \"$1\" in restart)
     test -s /var/lib/infra-agent/identity.json && echo 'the identity is there' >> /systemctl.calls
     flock --nonblock /var/lib/infra-agent true && echo 'the lock is free' >> /systemctl.calls
 esac
-case \"$1\" in enable | daemon-reload) exit 0 ;; esac
-test ! -e /systemctl.fails && exit 0
+grep -q -x -e \"$1\" /systemctl.fails 2>/dev/null || exit 0
 echo 'a pretend cause' >&2
 exit 1
 ";
+/// The service does not start and does not stop.
+const NO_START: &str = "restart\ntry-restart\ndisable\n";
 /// What a person must read when the service does not start.
 const CAUSE: &str = "a pretend cause";
 const RELOAD: &str = "daemon-reload";
@@ -36,8 +37,8 @@ const START: [&str; 4] = [
     "the lock is free",
 ];
 const START_COMMAND: &str = "sudo systemctl enable --now infra-agent";
-/// What the service must say, with its section, because systemd ignores a line in another one. Story 1.8 decides about a
-/// sandbox.
+/// All that the service says, with its section, because systemd ignores a line in another one. One more line can stop the
+/// restarts, or the renewal, which writes the identity. Story 1.8 decides about a sandbox.
 const LINES: [[&str; 2]; 6] = [
     ["[Unit]", "After=network.target"],
     [
@@ -59,14 +60,18 @@ fn machine_with_systemd(image: &str, name: &str) -> TestResult<Machine> {
     Ok(machine)
 }
 
-/// Each line of the service with its section.
+/// Each setting of the service with its section, without the two that only a person reads.
 fn with_sections(service: &str) -> Vec<[&str; 2]> {
     let mut section = "";
-    let lines = service.lines().map(|line| {
+    let lines = service.lines().filter_map(|line| {
         if line.starts_with('[') {
             section = line;
         }
-        [section, line]
+        let is_setting = !line.is_empty()
+            && !["[", "#", ";", "Description=", "Documentation="]
+                .iter()
+                .any(|one| line.starts_with(one));
+        is_setting.then_some([section, line])
     });
     lines.collect()
 }
@@ -96,7 +101,7 @@ async fn container_the_package_and_the_join_control_the_service() -> TestResult 
             ],
         ),
         (
-            3,
+            4,
             ROCKY_LINUX,
             "db-01",
             "rpm",
@@ -112,11 +117,7 @@ async fn container_the_package_and_the_join_control_the_service() -> TestResult 
         // `try-restart` does nothing for a service that does not run, so the installation starts nothing.
         assert_eq!(calls(&machine)?, [RELOAD, RESTART], "{ending}: install");
         let service = machine.say(&["cat", SERVICE])?;
-        for line in LINES {
-            let has_line = with_sections(&service).contains(&line);
-            assert!(has_line, "{ending}: no {line:?} in:\n{service}");
-        }
-        assert!(!service.contains("network-online"), "{service}");
+        assert_eq!(with_sections(&service), LINES, "{ending}");
 
         let joined = format!("This Machine joined Infra as {name}.");
         let (code, said) = machine.join("root", &infra.agent_port, &proof)?;
@@ -149,7 +150,7 @@ async fn container_the_package_and_the_join_control_the_service() -> TestResult 
 
         // A service that does not start: the Machine joined, and the person gets the command.
         machine.say(&["rm", IDENTITY])?;
-        machine.write(FAILS, "")?;
+        machine.write(FAILS, NO_START)?;
         let (code, said) = machine.join("root", &infra.agent_port, &proof)?;
         assert_eq!(code, Some(1), "{ending}: {said}");
         assert!(said.contains(&joined), "{ending}: {said}");
@@ -159,6 +160,16 @@ async fn container_the_package_and_the_join_control_the_service() -> TestResult 
         let is_new = Identity::read(&machine)? != identity;
         assert!(is_new, "{ending}: the identity of the second join");
         assert_eq!(infra.database.number(COUNTED).await?, number + 1);
+
+        // The same for a service that only starts now, and not at the next start of the Machine.
+        machine.say(&["rm", IDENTITY])?;
+        machine.write(FAILS, "enable\n")?;
+        let (code, said) = machine.join("root", &infra.agent_port, &proof)?;
+        assert_eq!(code, Some(1), "{ending}: {said}");
+        assert!(said.contains(START_COMMAND), "{ending}: {said}");
+        assert!(said.contains(CAUSE), "{ending}: {said}");
+        assert_eq!(calls(&machine)?, START[..1], "{ending}: a failed enable");
+        machine.write(FAILS, NO_START)?;
 
         // It also keeps no package on the Machine that is half installed or that nobody can remove.
         machine.say(upgrade)?;

@@ -7,7 +7,7 @@ mod renewal;
 mod unreadable;
 mod work;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -155,6 +155,18 @@ impl Site {
         body: &str,
     ) -> TestResult<Answer> {
         Answer::read(&self.say(shown, request, body).await?)
+    }
+
+    /// The answer to a request whose body never comes. It must come at once.
+    async fn ask_without_body(&self, shown: &CertifiedKey, path: &str) -> TestResult<Answer> {
+        let begin = Instant::now();
+        let mut stream = self.connect(Some(shown)).await?;
+        let head = head("POST", path, 1000);
+        stream.write_all(head.as_bytes()).await?;
+        stream.flush().await?;
+        let answer = Answer::read(&said(stream).await?)?;
+        assert!(begin.elapsed() < AT_ONCE, "{path} waited for the body");
+        Ok(answer)
     }
 
     /// The status and the code of a request in version 1 that the Server refuses.

@@ -1,13 +1,11 @@
 //! Tests of the waits, and of each step with a pretend Server. `server/tests/agent_service/` has the real program.
 
-use std::io;
-use std::sync::{Arc, Mutex};
-
 use rcgen::KeyPair;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use serde_json::json;
 
+use super::log::tests::{Lines, MARK, keep_each_line};
 use super::*;
 use crate::identity::tests::Place;
 use crate::link::Address;
@@ -55,36 +53,6 @@ async fn the_wait_after_the_same_failure_is_not_always_the_same() {
     assert!(waits.iter().any(|wait| *wait != waits[0]), "{waits:?}");
 }
 
-/// Keeps the log of this thread. NOTE: only the messages count, because `log.rs` alone makes the JSON.
-#[derive(Clone, Default)]
-struct Lines(Arc<Mutex<Vec<u8>>>);
-
-impl Lines {
-    fn follow(&self) -> tracing::subscriber::DefaultGuard {
-        let lines = self.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer(move || lines.clone());
-        tracing::subscriber::set_default(subscriber.finish())
-    }
-
-    /// How many lines have this text.
-    fn count(&self, text: &str) -> usize {
-        let lines = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
-        lines.lines().filter(|line| line.contains(text)).count()
-    }
-}
-
-impl io::Write for Lines {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().write(bytes)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 fn work(is_renewal_due: bool) -> Answer {
     let body = json!({"operation": null, "is_renewal_due": is_renewal_due});
     Answer::Text(http(200, &body.to_string()))
@@ -95,7 +63,7 @@ fn renewal(certificate: &str) -> Answer {
 }
 
 fn refusal(status: u16, code: &str) -> Answer {
-    let body = json!({"error": {"code": code}});
+    let body = json!({"error": {"code": code, "message": MARK}});
     Answer::Text(http(status, &body.to_string()))
 }
 
@@ -105,6 +73,7 @@ fn expired() -> Answer {
 
 /// An Agent that joined a pretend Server with these answers.
 fn agent(place: &Place, authority: &Authority, key: &KeyPair, server: &Address) -> Agent {
+    keep_each_line();
     let folder = Folder::open(&place.folder()).unwrap();
     let identity = authority.identity(key, server);
     folder.new_file().unwrap().save(&identity).unwrap();
@@ -165,6 +134,7 @@ async fn a_renewal_that_nobody_can_save_still_counts_in_the_memory() {
         let expected = if number == 6 { &new } else { &old };
         assert!(showed(heard, expected), "request {number}");
     }
+    lines.assert_has_no_secret(&agent);
 }
 
 #[tokio::test]
@@ -193,6 +163,24 @@ async fn a_certificate_that_ends_directly_after_its_renewal_is_a_failure() {
     assert!(waits[4] >= 2 * HALF_A_SECOND, "{waits:?}");
     // Else the last line about the connection still says that it works, while each renewal fails.
     assert_eq!(lines.count("not connected"), 1);
+    lines.assert_has_no_secret(&agent);
+}
+
+/// As after 90 more days. Only a certificate that ends directly after its renewal is a failure.
+#[tokio::test]
+async fn a_certificate_that_the_server_accepted_renews_again_without_a_wait() {
+    let (place, authority, key) = (Place::new(), Authority::new(), new_key());
+    let new = authority.agent_certificate(&key);
+    let answers = vec![expired(), renewal(&new), work(false), expired()];
+    let server = ServerOfAgents::start(&authority, answers);
+    let mut agent = agent(&place, &authority, &key, &server.address);
+    let mut log = Log::default();
+    let mut waits = Vec::new();
+    for _ in 0..4 {
+        waits.push(agent.step(&mut log).await);
+    }
+    let zero = Duration::ZERO;
+    assert_eq!(waits, [zero, zero, PAUSE, zero]);
 }
 
 /// Else the last line of the log is not the state of now: a failure that is over, or an older cause.
@@ -229,6 +217,7 @@ async fn the_log_has_one_line_for_each_change() {
         let texts = ["is connected", "is not connected", "no new certificate"];
         assert_eq!(texts.map(|text| lines.count(text)), expected, "{number}");
     }
+    lines.assert_has_no_secret(&agent);
 }
 
 /// This version can do no operation, also one that it knows.

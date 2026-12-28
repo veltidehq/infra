@@ -54,6 +54,24 @@ pub fn agent_of(authority: &OpenAuthority) -> (CertificateDer<'static>, PrivateK
     (certificate, key)
 }
 
+/// A certificate of this authority that ended, and its key.
+pub fn ended(
+    authority: &OpenAuthority,
+    is_of_a_server: bool,
+) -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
+    let key = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).unwrap();
+    let key_use = if is_of_a_server {
+        KeyUse::Server
+    } else {
+        KeyUse::Agent
+    };
+    let mut params = params("one", key_use).unwrap();
+    params.not_after = rcgen::date_time_ymd(2020, 1, 1);
+    let certificate = authority.sign(&params, &key).unwrap();
+    let key = PrivateKeyDer::try_from(key.serialize_der()).unwrap();
+    (certificate, key)
+}
+
 #[test]
 fn only_a_signed_request_with_a_key_on_p_384_is_read() {
     let good = request_with(&PKCS_ECDSA_P384_SHA384);

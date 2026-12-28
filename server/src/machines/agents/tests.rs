@@ -9,6 +9,7 @@ use tokio::time::{Duration, Instant};
 use super::super::certificates::AgentKey;
 use super::super::certificates::tests::{authority, request_with};
 use super::super::client_certificate::AgentName;
+use super::super::join::tests::{assert_no_secret, log_of};
 use super::*;
 
 const NAME: AgentName = AgentName {
@@ -57,4 +58,36 @@ fn a_renewal_keeps_the_name_the_key_and_the_begin() {
     assert!(renewed.public_key == shown.public_key, "another key");
     assert_eq!(renewed.begin, shown.begin);
     assert!(!renewed.is_renewal_due());
+}
+
+/// The Server shows only INFO and above without another setting, and a renewal has no other trace.
+#[tokio::test]
+async fn the_log_has_each_renewal_and_each_unknown_identity_and_no_certificate() {
+    let authority = authority();
+    let shown = shown_by(&authority);
+    let machine = Uuid::now_v7();
+    let mut certificate = String::new();
+    let log = log_of(async {
+        certificate = renew(&authority, machine, &shown).unwrap().certificate;
+    })
+    .await;
+    let lines = certificate.lines().filter(|line| line.len() == 64);
+    let lines: Vec<_> = lines.map(str::to_owned).collect();
+    assert!(!lines.is_empty(), "no whole line of the certificate");
+    assert_no_secret(&log, &lines);
+    let has = |level: &str, text: &str| {
+        let mut lines = log.lines();
+        lines.any(|line| line.contains(level) && line.contains(text))
+    };
+    assert!(has(" INFO ", &machine.to_string()), "no renewal");
+
+    let mut without_a_name = shown;
+    without_a_name.name = None;
+    let pool = PgPool::connect_lazy("postgres://infra@127.0.0.1:1/infra").unwrap();
+    let log = log_of(async {
+        let error = identify(&pool, &without_a_name).await.err();
+        assert!(matches!(error, Some(Error::IdentityUnknown)));
+    })
+    .await;
+    assert!(log.lines().any(|line| line.contains(" WARN ")), "no line");
 }

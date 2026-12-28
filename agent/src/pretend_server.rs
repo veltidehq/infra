@@ -14,7 +14,7 @@ use rustls::crypto::aws_lc_rs::sign::any_ecdsa_type;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
-use rustls::{RootCertStore, ServerConfig, SupportedProtocolVersion};
+use rustls::{HandshakeKind, RootCertStore, ServerConfig, SupportedProtocolVersion};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -159,6 +159,7 @@ pub struct Heard {
     pub said: Vec<u8>,
     /// The certificate that the client showed, in DER.
     pub certificate: Option<Vec<u8>>,
+    pub handshake: Option<HandshakeKind>,
 }
 
 /// NOTE: does not check that the key belongs to the certificate, because a thief of certificates has another key.
@@ -196,6 +197,7 @@ async fn serve(
     };
     let chain = stream.get_ref().1.peer_certificates();
     heard.certificate = chain.map(|chain| chain[0].to_vec());
+    heard.handshake = stream.get_ref().1.handshake_kind();
     while stream
         .read_buf(&mut heard.said)
         .await

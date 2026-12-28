@@ -1,6 +1,6 @@
 //! The log of `run`: JSON on the standard error, one line for each change and not one for each try.
 
-use std::panic;
+use std::panic::{self, PanicHookInfo};
 
 use tracing::subscriber::{SetGlobalDefaultError, set_global_default};
 use tracing::{Level, error, info, info_span, warn};
@@ -23,12 +23,15 @@ pub fn start(machine_id: &str) -> Result<(), SetGlobalDefaultError> {
     set_global_default(registry().with(lines.with_filter(own)))?;
     // It never ends, because the program has only this one task and this one Machine.
     std::mem::forget(info_span!("agent", machine_id).entered());
-    // Without this, a panic writes a line that is not JSON. NOTE: only its place, because its text can have an answer.
-    panic::set_hook(Box::new(|panic| {
-        let place = panic.location().map(ToString::to_string);
-        error!(place, "a part of the Agent failed");
-    }));
+    // Without this, a panic writes a line that is not JSON.
+    panic::set_hook(Box::new(note_panic));
     Ok(())
+}
+
+/// NOTE: only its place, because its text can have an answer.
+fn note_panic(panic: &PanicHookInfo<'_>) {
+    let place = panic.location().map(ToString::to_string);
+    error!(place, "a part of the Agent failed");
 }
 
 /// What the log said last, so that it says each state one time.
@@ -78,3 +81,6 @@ fn is_other(last: &mut Option<String>, now: String) -> bool {
     *last = Some(now);
     is_other
 }
+
+#[cfg(test)]
+pub mod tests;

@@ -32,7 +32,7 @@ pub use join::join;
 /// For the tests of the Agent port, which need a join too.
 #[cfg(test)]
 pub use {
-    certificates::tests::{agent_of, authority},
+    certificates::tests::{agent_of, authority, ended},
     join::tests::{assert_no_secret, join_request, log_of},
 };
 

@@ -1,5 +1,7 @@
 //! Tests of the requests of an Agent that joined: who gets them, and which answers it refuses.
 
+use rustls::HandshakeKind;
+
 use super::*;
 use crate::pretend_server::ServerOfAgents;
 
@@ -30,6 +32,8 @@ async fn an_agent_sends_its_requests_only_to_its_server() {
     let heard = server.heard.await.unwrap();
     for (heard, path) in heard.iter().zip(["/agent/v1/work", "/agent/v1/renewal"]) {
         assert!(heard.certificate.is_some(), "{path}");
+        // A session that continues has no new check of the two certificates.
+        assert_eq!(heard.handshake, Some(HandshakeKind::Full), "{path}");
         let said = String::from_utf8_lossy(&heard.said);
         assert!(
             said.starts_with(&format!("POST {path} HTTP/1.1\r\n")),
@@ -43,7 +47,7 @@ async fn an_agent_sends_its_requests_only_to_its_server() {
 async fn an_agent_refuses_each_other_answer() {
     let refusal = |code: &str| json!({"error": {"code": code}}).to_string();
     let good = json!({"operation": null, "is_renewal_due": false}).to_string();
-    let too_long = good.clone() + &" ".repeat(ANSWER_LIMIT);
+    let too_long = good.clone() + &" ".repeat(64 * 1024);
     for (answer, said) in [
         (http(401, &refusal("certificate_expired")), "ended"),
         (http(403, &refusal("identity_unknown")), "the identity"),
@@ -62,6 +66,18 @@ async fn an_agent_refuses_each_other_answer() {
         let error = error.err().unwrap().to_string();
         assert!(error.contains(said), "{said}: {error}");
     }
+}
+
+/// The long wait for an answer is not one for a connection. The clock jumps when nothing else can happen.
+#[tokio::test(start_paused = true)]
+async fn an_agent_gives_up_a_silent_connection_after_10_s() {
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = Address::read(&silent.local_addr().unwrap().to_string()).unwrap();
+    let link = link(&Authority::new(), &address);
+    let start = Instant::now();
+    let error = link.ask_for_work().await.err().unwrap();
+    assert!(matches!(error, Error::NoConnection(_)), "{error:?}");
+    assert_eq!(start.elapsed().as_secs(), 10);
 }
 
 /// Longer than the 60 s for which the Server holds a request.
