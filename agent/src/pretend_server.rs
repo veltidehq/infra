@@ -140,6 +140,8 @@ pub enum Answer {
     End,
     /// Nothing, and the connection stays open.
     Silence,
+    /// The same, and from now on the clock jumps when nothing else can happen.
+    SilenceInNoTime,
     /// This text, one byte more after 20 s, and then nothing.
     Slow(String),
 }
@@ -211,6 +213,10 @@ async fn serve(
             Answer::Text(text) => drop(stream.write_all(text.as_bytes()).await),
             Answer::End => {}
             Answer::Silence => std::future::pending().await,
+            Answer::SilenceInNoTime => {
+                tokio::time::pause();
+                std::future::pending().await
+            }
             Answer::Slow(begin) => {
                 stream.write_all(begin.as_bytes()).await.unwrap();
                 tokio::time::sleep(Duration::from_secs(20)).await;

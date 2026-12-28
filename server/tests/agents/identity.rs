@@ -34,40 +34,53 @@ async fn container_another_id_generation_or_key_is_refused() -> TestResult {
         name: None,
         ..Fields::of_an_agent(agent.identity, 1)?
     };
+    let nobody = Uuid::now_v7();
+    let name_of = |identity, generation| format!("urn:infra:agent:{identity}:{generation}");
     let unknown = [
         (
             "an ID that nobody has",
-            agent.shown_with(&own, &Fields::of_an_agent(Uuid::now_v7(), 1)?)?,
+            agent.shown_with(&own, &Fields::of_an_agent(nobody, 1)?)?,
+            name_of(nobody, 1),
         ),
         (
             "the ID of another Agent",
             agent.shown_with(&own, &Fields::of_an_agent(other.identity, 1)?)?,
+            name_of(other.identity, 1),
         ),
         (
             "the ID of the Machine",
             agent.shown_with(&own, &Fields::of_an_agent(agent.machine_id, 1)?)?,
+            name_of(agent.machine_id, 1),
         ),
         (
             "the next generation",
             agent.shown_with(&own, &Fields::of_an_agent(agent.identity, 2)?)?,
+            name_of(agent.identity, 2),
         ),
         (
             "the generation before",
             agent.shown_with(&own, &Fields::of_an_agent(agent.identity, 0)?)?,
+            name_of(agent.identity, 0),
         ),
         (
             "a new key",
             shown(&[&own.sign(&good, &new_key)?], &new_key)?,
+            name_of(agent.identity, 1),
         ),
         // The check of the identity comes before the one of the end date.
         (
             "a new key, expired",
             shown(&[&own.sign(&expired, &new_key)?], &new_key)?,
+            name_of(agent.identity, 1),
         ),
-        ("no name", agent.shown_with(&own, &without_a_name)?),
+        (
+            "no name",
+            agent.shown_with(&own, &without_a_name)?,
+            String::new(),
+        ),
     ];
     let before = entries(&site.infra).await?;
-    for (name, shown) in &unknown {
+    for (name, shown, in_the_log) in &unknown {
         // The last one is no request of the port, and the identity comes before that too.
         for path in [WORK, RENEWAL, "/agent/v1/report"] {
             let begin = Instant::now();
@@ -78,6 +91,11 @@ async fn container_another_id_generation_or_key_is_refused() -> TestResult {
             let time = begin.elapsed();
             assert!(time < AT_ONCE, "{name}: {path} waited for {time:?}");
             assert_eq!(log_lines(&site)?, lines + 1, "{name}: {path}, the log");
+            // The refusal has no entry in the History, so only this line says which identity it was.
+            let log = site.infra.log()?;
+            let line = log.lines().last().ok_or("no log")?;
+            let expected = format!("\"name\":\"{in_the_log}\"");
+            assert!(line.contains(&expected), "{name}: {path}: {line}");
         }
     }
     for path in [WORK, RENEWAL] {
@@ -97,11 +115,13 @@ async fn container_an_identity_that_changes_while_its_request_waits_is_refused()
     let mut site = Site::start("changed_identity").await?;
     let agent = site.join("web-01").await?;
     let before = entries(&site.infra).await?;
+    let sent = Instant::now();
     let mut waiting = site.begin_work(&agent.shown()?).await?;
     assert_held([&mut waiting], AT_ONCE).await?;
     site.infra.database.change(NEXT_GENERATION).await?;
     let answer = Answer::read(&said(waiting).await?)?;
     assert_eq!(refusal(&answer), refused(403, "identity_unknown"));
+    assert!(sent.elapsed() >= HOLD, "the refusal of the first check");
     // The renewal does not give the old generation a new certificate, and does not move it to the new one.
     let renewal = site.refusal(&agent.shown()?, RENEWAL).await?;
     assert_eq!(renewal, refused(403, "identity_unknown"));
@@ -131,7 +151,8 @@ async fn container_a_late_database_gives_not_ready_in_time() -> TestResult {
     let answer = Answer::read(&said(waiting).await?)?;
     assert_eq!(refusal(&answer), not_ready, "after the wait");
     let time = sent.elapsed();
-    assert!(time < HOLD + AT_ONCE, "after the wait: {time:?}");
+    let is_after_the_wait = time >= HOLD && time < HOLD + AT_ONCE;
+    assert!(is_after_the_wait, "after the wait: {time:?}");
     late.rollback().await?;
     let answer = site.ask(Some(&shown), ["POST", RENEWAL], &body()).await?;
     renewed(&answer)?;

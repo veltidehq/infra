@@ -101,6 +101,8 @@ async fn container_an_agent_refuses_an_unknown_operation_or_field() -> TestResul
     assert!(after > before, "no line for the refused answers");
     let log = agent.log()?;
     assert!(!log.contains(marked), "the log has the text of an answer");
+    let cause = "an answer that this Agent does not know (200)";
+    assert!(log.contains(cause), "no cause: {log}");
     let is_same = Identity::read(&machine)? == identity;
     assert!(is_same, "the identity changed");
     agent.stop()?;

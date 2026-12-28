@@ -1,6 +1,9 @@
 //! Tests of the connections with a client certificate: which one gets an answer, and that no log has a part of one.
 
+use rustls::HandshakeKind;
+
 use super::*;
+use crate::agentapi::places::CONNECTIONS_OF_AN_AGENT;
 use crate::machines::ended;
 
 #[tokio::test]
@@ -64,4 +67,60 @@ async fn a_copied_or_foreign_certificate_gets_no_answer() {
         assert_eq!(!answer.is_empty(), has_answer, "{name}: {answer}");
     }
     runs.abort();
+}
+
+/// A session that continues skips the check of the certificate. The setting is the same for each connection.
+#[tokio::test]
+async fn no_connection_continues_an_older_one() {
+    let authority = authority();
+    let certificate = CertificateDer::from_pem_slice(authority.pem().as_bytes()).unwrap();
+    let pool = PgPool::connect_lazy("postgres://infra@127.0.0.1:1/infra").unwrap();
+    let port = AgentPort::new(pool, authority, TaskTracker::new()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let runs = tokio::spawn(port.serve(listener));
+    let settings = settings(&certificate, None);
+    for number in [1, 2, 3] {
+        let stream = TcpStream::connect(address).await.unwrap();
+        let stream = shake_hands_with(stream, settings.clone()).await;
+        let kind = stream.get_ref().1.handshake_kind();
+        assert_eq!(kind, Some(HandshakeKind::Full), "connection {number}");
+        // It reads to the end, so the client has each ticket for a next session.
+        let answer = say(stream, &format!("POST {WORK_PATH} HTTP/1.1"), "").await;
+        assert!(answer.starts_with("HTTP/1.1 401 "), "{answer}");
+    }
+    runs.abort();
+}
+
+/// Else one Agent can start joins without a limit: each connection ends, and its join goes on.
+#[tokio::test]
+async fn a_join_with_a_certificate_keeps_a_place_of_its_agent() {
+    let (_silent, pool) = silent_database().await;
+    let authority = authority();
+    let certificate = CertificateDer::from_pem_slice(authority.pem().as_bytes()).unwrap();
+    let own = agent_of(&authority);
+    let name = ClientCertificate::read(&own.0).unwrap().name;
+    let changes = TaskTracker::new();
+    let port = AgentPort::new(pool, authority, changes.clone()).unwrap();
+    let others: Vec<_> = (1..CONNECTIONS_OF_AN_AGENT)
+        .map(|_| port.places.of_agent(name).unwrap())
+        .collect();
+    let place = Arc::new(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap());
+    let (client, server) = duplex(64 * 1024);
+    let connection = tokio::spawn(port.clone().answer(server, place));
+    let mut stream = shake_hands(client, &certificate, Some(own)).await;
+    let body = serde_json::to_string(&join_request().0).unwrap();
+    let request = request(&format!("POST {JOIN_PATH} HTTP/1.1"), &body);
+    stream.write_all(request.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+    wait_for_changes(&changes, 2).await;
+    connection.abort();
+    assert!(connection.await.is_err_and(|error| error.is_cancelled()));
+    assert!(
+        port.places.of_agent(name).is_none(),
+        "the join has no place"
+    );
+    wait_for_changes(&changes, 0).await;
+    assert!(port.places.of_agent(name).is_some(), "the place stays");
+    drop(others);
 }

@@ -155,7 +155,14 @@ async fn container_a_good_certificate_opens_only_work_renewal_and_join() -> Test
         end: -DAY,
         ..Fields::of_an_expired_agent(agent.identity, 1)?
     };
-    for shown in [&shown, &agent.shown_with(&own, &ended)?] {
+    // A join comes before the check of the identity.
+    let without_a_name = Fields {
+        name: None,
+        ..Fields::of_an_agent(agent.identity, 1)?
+    };
+    let ended = agent.shown_with(&own, &ended)?;
+    let unknown = agent.shown_with(&own, &without_a_name)?;
+    for shown in [&shown, &ended, &unknown] {
         let new = PretendAgent::new()?;
         site.secrets.extend(new.secrets());
         let body = new.body(&site.proof.token, "web-01").to_string();
@@ -167,6 +174,6 @@ async fn container_a_good_certificate_opens_only_work_renewal_and_join() -> Test
         let answer = site.ask(Some(shown), ["POST", JOIN], &unreadable).await?;
         assert_eq!(refusal(&answer), refused(400, "invalid_request"));
     }
-    assert_eq!(entries(&site.infra).await?, expected, "the two joins");
+    assert_eq!(entries(&site.infra).await?, expected, "the joins");
     site.stop().await
 }

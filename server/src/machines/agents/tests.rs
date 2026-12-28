@@ -5,6 +5,7 @@ use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use tokio::net::TcpListener;
 use tokio::time::{Duration, Instant};
+use x509_parser::time::ASN1Time;
 
 use super::super::certificates::AgentKey;
 use super::super::certificates::tests::{authority, request_with};
@@ -47,8 +48,10 @@ async fn a_database_that_is_away_or_silent_gives_not_ready_in_time() {
 #[test]
 fn a_renewal_keeps_the_name_the_key_and_the_begin() {
     let authority = authority();
-    let shown = shown_by(&authority);
+    let mut shown = shown_by(&authority);
     assert!(!shown.has_ended() && !shown.is_renewal_due());
+    // Else a new begin date is the same one, because both certificates are of this second.
+    shown.begin = ASN1Time::from_timestamp(0).unwrap();
     let renewed = read(
         &renew(&authority, Uuid::now_v7(), &shown)
             .unwrap()

@@ -60,13 +60,17 @@ async fn shake_hands<S: AsyncRead + AsyncWrite + Unpin>(
     authority: &CertificateDer<'static>,
     own: Option<Own>,
 ) -> TlsStream<S> {
+    shake_hands_with(stream, settings(authority, own)).await
+}
+
+fn settings(authority: &CertificateDer<'static>, own: Option<Own>) -> Arc<ClientConfig> {
     let mut roots = RootCertStore::empty();
     roots.add(authority.clone()).unwrap();
     let builder = ClientConfig::builder_with_provider(Arc::new(default_provider()))
         .with_protocol_versions(&[&TLS13])
         .unwrap()
         .with_root_certificates(roots);
-    let config = match own {
+    Arc::new(match own {
         Some((certificate, key)) => {
             // Without the check of the library that the key fits, because a thief of a certificate has another one.
             let key = any_ecdsa_type(&key).unwrap();
@@ -74,9 +78,15 @@ async fn shake_hands<S: AsyncRead + AsyncWrite + Unpin>(
             builder.with_client_cert_resolver(Arc::new(shown))
         }
         None => builder.with_no_client_auth(),
-    };
+    })
+}
+
+async fn shake_hands_with<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    settings: Arc<ClientConfig>,
+) -> TlsStream<S> {
     let name = ServerName::try_from(infra_protocol::SERVER_NAME).unwrap();
-    let connector = TlsConnector::from(Arc::new(config));
+    let connector = TlsConnector::from(settings);
     connector.connect(name, stream).await.unwrap()
 }
 

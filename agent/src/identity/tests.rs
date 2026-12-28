@@ -245,15 +245,20 @@ fn a_replace_never_takes_the_file_away() {
     let identity = saved(&path);
     let (folder, _) = Folder::open_joined(&path).unwrap();
     let file = path.join(FILE);
-    let is_over = AtomicBool::new(false);
+    let [has_looked, is_over] = [(); 2].map(|()| AtomicBool::new(false));
     let (replaced, gone) = std::thread::scope(|scope| {
         let looks = scope.spawn(|| {
             let mut gone = 0;
             while !is_over.load(Ordering::Relaxed) {
                 gone += usize::from(std::fs::symlink_metadata(&file).is_err());
+                has_looked.store(true, Ordering::Relaxed);
             }
             gone
         });
+        // On a busy computer, the thread can start late and then see nothing.
+        while !has_looked.load(Ordering::Relaxed) {
+            std::thread::yield_now();
+        }
         let replaced = (0..100).try_for_each(|_| folder.replace(&identity));
         is_over.store(true, Ordering::Relaxed);
         (replaced, looks.join().unwrap())

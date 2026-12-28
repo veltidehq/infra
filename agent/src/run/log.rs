@@ -14,6 +14,8 @@ use crate::{identity, link};
 /// Each line has the ID of the Machine.
 /// NOTE: only lines of this program, because the ones of `hyper` and `rustls` can have a part of a request.
 pub fn start(machine_id: &str) -> Result<(), SetGlobalDefaultError> {
+    // Without this, a panic writes a line that is not JSON.
+    panic::set_hook(Box::new(note_panic));
     let lines = fmt::layer()
         .json()
         .flatten_event(true)
@@ -23,8 +25,6 @@ pub fn start(machine_id: &str) -> Result<(), SetGlobalDefaultError> {
     set_global_default(registry().with(lines.with_filter(own)))?;
     // It never ends, because the program has only this one task and this one Machine.
     std::mem::forget(info_span!("agent", machine_id).entered());
-    // Without this, a panic writes a line that is not JSON.
-    panic::set_hook(Box::new(note_panic));
     Ok(())
 }
 

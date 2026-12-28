@@ -38,6 +38,10 @@ async fn container_a_joined_agent_only_connects_out() -> TestResult {
     agent.assert_keeps(&second, Duration::from_secs(3))?;
     let lines = agent.log_lines(&identity)?;
     assert!((1..=2).contains(&lines), "{lines} lines in the log");
+    // Else the first connection ended without the answer, which also gives a second one.
+    let log = agent.log()?;
+    assert!(log.contains("the Agent is connected to Infra"), "{log}");
+    assert!(!log.contains("is not connected"), "{log}");
     let is_same = Identity::read(&machine)? == identity;
     assert!(is_same, "the identity changed");
     agent.stop()?;

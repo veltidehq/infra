@@ -1,9 +1,11 @@
 //! Tests of the waits, and of each step with a pretend Server. `server/tests/agent_service/` has the real program.
 
+use infra_protocol::HOLD;
 use rcgen::KeyPair;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use serde_json::json;
+use tokio::time::Instant;
 
 use super::log::tests::{Lines, MARK, keep_each_line};
 use super::*;
@@ -128,6 +130,10 @@ async fn a_renewal_that_nobody_can_save_still_counts_in_the_memory() {
     assert_eq!(agent.step(&mut log).await, Duration::ZERO);
     assert!(saved(&place) == old, "the file changed");
     assert_eq!(lines.count("it cannot save it"), 1);
+    // Without its cause, nobody sees what to repair before the next start reads the old certificate.
+    let new_file = place.folder().join("identity.json.new");
+    let cause = format!("The Agent cannot write {}: ", new_file.display());
+    assert_eq!(lines.count(&cause), 1);
     assert_eq!(agent.step(&mut log).await, PAUSE);
     let heard = server.heard.await.unwrap();
     for (number, heard) in heard.iter().enumerate() {
@@ -161,9 +167,52 @@ async fn a_certificate_that_ends_directly_after_its_renewal_is_a_failure() {
     assert_eq!((waits[0], waits[1], waits[3]), (zero, zero, zero));
     assert!(waits[2] >= HALF_A_SECOND, "{waits:?}");
     assert!(waits[4] >= 2 * HALF_A_SECOND, "{waits:?}");
+    assert_eq!(agent.failures, 2, "the next wait is not longer");
     // Else the last line about the connection still says that it works, while each renewal fails.
     assert_eq!(lines.count("not connected"), 1);
     lines.assert_has_no_secret(&agent);
+}
+
+/// Else an Agent whose certificate ended asks two times in each second for ever.
+#[tokio::test]
+async fn the_waits_also_grow_when_each_renewal_fails() {
+    let (place, authority, key) = (Place::new(), Authority::new(), new_key());
+    let of_another_key = authority.agent_certificate(&new_key());
+    let failed = || [expired(), renewal(&of_another_key)];
+    let answers = failed().into_iter().chain(failed()).collect();
+    let server = ServerOfAgents::start(&authority, answers);
+    let mut agent = agent(&place, &authority, &key, &server.address);
+    let mut waits = Vec::new();
+    for _ in 0..4 {
+        waits.push(agent.step(&mut Log::default()).await);
+    }
+    assert_eq!((waits[0], waits[2]), (Duration::ZERO, Duration::ZERO));
+    assert!(waits[1] >= HALF_A_SECOND, "{waits:?}");
+    assert!(waits[3] >= 2 * HALF_A_SECOND, "{waits:?}");
+    assert_eq!(agent.failures, 2, "the next wait is not longer");
+}
+
+/// The Server holds a request for 60 s. With a shorter limit, no answer without work ever comes to the Agent.
+#[tokio::test]
+async fn each_certificate_waits_longer_than_the_server_holds_a_request() {
+    let (authority, key) = (Authority::new(), new_key());
+    let new = authority.agent_certificate(&key);
+    for before in [vec![], vec![expired(), renewal(&new)]] {
+        let place = Place::new();
+        let count = before.len();
+        let answers = before.into_iter().chain([Answer::SilenceInNoTime]);
+        let server = ServerOfAgents::start(&authority, answers.collect());
+        let mut agent = agent(&place, &authority, &key, &server.address);
+        let mut log = Log::default();
+        for _ in 0..count {
+            agent.step(&mut log).await;
+        }
+        let start = Instant::now();
+        agent.step(&mut log).await;
+        let time = start.elapsed();
+        tokio::time::resume();
+        assert!(time > HOLD + Duration::from_secs(20), "{count}: {time:?}");
+    }
 }
 
 /// As after 90 more days. Only a certificate that ends directly after its renewal is a failure.
@@ -217,6 +266,14 @@ async fn the_log_has_one_line_for_each_change() {
         let texts = ["is connected", "is not connected", "no new certificate"];
         assert_eq!(texts.map(|text| lines.count(text)), expected, "{number}");
     }
+    // Without its cause, a line says the same about a refused answer and about a Server that is away.
+    for (cause, count) in [
+        ("Infra cannot use its database now.", 1),
+        ("Infra does not know the identity of this Agent.", 2),
+        ("an answer that this Agent does not know (200).", 2),
+    ] {
+        assert_eq!(lines.count(cause), count, "{cause}");
+    }
     lines.assert_has_no_secret(&agent);
 }
 
@@ -224,10 +281,12 @@ async fn the_log_has_one_line_for_each_change() {
 #[tokio::test]
 async fn an_operation_is_refused() {
     let (place, authority, key) = (Place::new(), Authority::new(), new_key());
-    let reboot = json!({"operation": "reboot", "is_renewal_due": false});
+    let reboot = json!({"operation": "reboot", "is_renewal_due": true});
     let answer = Answer::Text(http(200, &reboot.to_string()));
     let server = ServerOfAgents::start(&authority, vec![answer]);
     let mut agent = agent(&place, &authority, &key, &server.address);
     let wait = agent.step(&mut Log::default()).await;
     assert!(wait >= HALF_A_SECOND && agent.failures == 1);
+    // The Agent does nothing with a refused answer, also not with the rest of it.
+    assert_eq!(agent.next, Next::Work);
 }

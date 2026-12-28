@@ -68,12 +68,14 @@ impl io::Write for Lines {
     }
 }
 
+/// NOTE: not in a process of its own. Until it runs, such a process also has the locks of the folders of all other tests.
 #[test]
 fn a_panic_gives_its_place_and_not_its_text() {
     let lines = Lines::default();
     let _follows = lines.follow();
     let before = panic::take_hook();
-    panic::set_hook(Box::new(note_panic));
+    // This program has a log already, so only the hook is new.
+    assert!(start("the ID of a Machine").is_err());
     let ended = panic::catch_unwind(|| panic!("{MARK}"));
     panic::set_hook(before);
     assert!(ended.is_err());
