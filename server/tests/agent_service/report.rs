@@ -216,8 +216,8 @@ async fn container_an_agent_reports_what_its_machine_has() -> TestResult {
         assert_eq!(updates, upgrades, "{id}: the offered updates");
 
         let facts = infra.database.text(FACTS).await?;
-        for secret in [MARK, "file:/repo", "http", "1800", "Example <"] {
-            assert!(!facts.contains(secret), "{id}: the report has {secret}");
+        for text in [MARK, "file:/repo", "http", "1800", "Example <"] {
+            assert!(!facts.contains(text), "{id}: the report has {text}");
         }
         let said = machine.say(&["cat", "/agent.log"])?;
         assert!(!said.contains(MARK), "{id}: the log");
