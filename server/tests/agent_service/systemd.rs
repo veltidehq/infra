@@ -101,7 +101,7 @@ async fn container_the_package_and_the_join_control_the_service() -> TestResult 
             ],
         ),
         (
-            4,
+            5,
             ROCKY_LINUX,
             "db-01",
             "rpm",
@@ -169,6 +169,16 @@ async fn container_the_package_and_the_join_control_the_service() -> TestResult 
         assert!(said.contains(START_COMMAND), "{ending}: {said}");
         assert!(said.contains(CAUSE), "{ending}: {said}");
         assert_eq!(calls(&machine)?, START[..1], "{ending}: a failed enable");
+
+        // The same for a `systemctl` that cannot start at all.
+        machine.say(&["rm", IDENTITY])?;
+        machine.say(&["chmod", "644", SYSTEMCTL])?;
+        let (code, said) = machine.join("root", &infra.agent_port, &proof)?;
+        assert_eq!(code, Some(1), "{ending}: {said}");
+        for part in [&joined, START_COMMAND, SYSTEMCTL] {
+            assert!(said.contains(part), "{ending}: {said}");
+        }
+        machine.say(&["chmod", "755", SYSTEMCTL])?;
         machine.write(FAILS, NO_START)?;
 
         // It also keeps no package on the Machine that is half installed or that nobody can remove.

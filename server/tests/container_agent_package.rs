@@ -56,7 +56,7 @@ async fn container_a_package_joins_a_machine() -> TestResult {
         "infra-agent.postinst\ninfra-agent.prerm",
     ];
     let rpm_scripts = [
-        "rpm --query --scripts --triggers --filetriggers infra-agent | grep -o -E '^(post|pre|trigger|verify)[a-z]*'",
+        "rpm --query --scripts --triggers --filetriggers infra-agent | grep -o -E '^(post|pre|(trans)?(file)?trigger|verify)[a-z]*'",
         "postinstall\npreuninstall",
     ];
     for (number, image, name, ending, install, version, files, scripts) in [
