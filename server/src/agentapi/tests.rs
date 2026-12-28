@@ -2,15 +2,18 @@
 //! join keeps until it ends.
 
 use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex, split};
-use tokio::net::TcpStream;
+use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
+use super::places::CONNECTIONS;
 use super::*;
-use crate::machines::{assert_no_secret, authority, join_request, log_of};
+use crate::machines::{agent_of, assert_no_secret, authority, join_request, log_of};
+use tokio::sync::Semaphore;
+use tokio::time::timeout;
 
 /// Sends one join over a connection of its own and gives the text of the answer.
 async fn ask(address: &str, authority: &CertificateDer<'static>, body: &str) -> String {
@@ -26,7 +29,11 @@ async fn ask_with(
     body: &str,
 ) -> String {
     let stream = TcpStream::connect(address).await.unwrap();
-    let mut stream = shake_hands(stream, authority).await;
+    let stream = shake_hands(stream, authority, None).await;
+    say(stream, head, body).await
+}
+
+async fn say(mut stream: TlsStream<TcpStream>, head: &str, body: &str) -> String {
     let request = request(head, body);
     stream.write_all(request.as_bytes()).await.unwrap();
     stream.flush().await.unwrap();
@@ -41,17 +48,24 @@ fn request(head: &str, body: &str) -> String {
     format!("{head}\r\nHost: infra\r\nContent-Length: {length}\r\n\r\n{body}")
 }
 
+type Own = (CertificateDer<'static>, PrivateKeyDer<'static>);
+
 async fn shake_hands<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
     authority: &CertificateDer<'static>,
+    own: Option<Own>,
 ) -> TlsStream<S> {
     let mut roots = RootCertStore::empty();
     roots.add(authority.clone()).unwrap();
-    let config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
+    let builder = ClientConfig::builder_with_provider(Arc::new(default_provider()))
         .with_protocol_versions(&[&TLS13])
         .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        .with_root_certificates(roots);
+    let config = match own {
+        Some((certificate, key)) => builder.with_client_auth_cert(vec![certificate], key),
+        None => Ok(builder.with_no_client_auth()),
+    };
+    let config = config.unwrap();
     let name = ServerName::try_from(infra_protocol::SERVER_NAME).unwrap();
     let connector = TlsConnector::from(Arc::new(config));
     connector.connect(name, stream).await.unwrap()
@@ -88,6 +102,40 @@ async fn no_log_and_no_answer_has_a_part_of_a_join() {
             assert_no_secret(&answer, &secrets);
             assert!(answer.starts_with(&format!("HTTP/1.1 {status} ")), "{code}");
             assert!(answer.contains(code), "{answer}");
+        }
+        runs.abort();
+    })
+    .await;
+    assert_no_secret(&log, &secrets);
+}
+
+#[tokio::test]
+async fn no_log_and_no_answer_has_a_part_of_the_request_of_an_agent() {
+    let authority = authority();
+    let certificate = CertificateDer::from_pem_slice(authority.pem().as_bytes()).unwrap();
+    let (own, key) = agent_of(&authority);
+    // A port that no database has, so each request gets as far as the question about the identity.
+    let pool = PgPool::connect_lazy("postgres://infra@127.0.0.1:1/infra").unwrap();
+    let encoded = |bytes: &[u8]| {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    };
+    let marked = "do-not-log-me".to_owned();
+    let secrets = [marked.clone(), encoded(&own), encoded(key.secret_der())];
+    let body = json!({"protocol_version": 1, "later": marked}).to_string();
+    let log = log_of(async {
+        let port = AgentPort::new(pool, authority, TaskTracker::new()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let runs = tokio::spawn(port.serve(listener));
+        for path in [WORK_PATH, RENEWAL_PATH, "/agent/v1/do-not-log-me"] {
+            let stream = TcpStream::connect(&address).await.unwrap();
+            let own = Some((own.clone(), key.clone_key()));
+            let stream = shake_hands(stream, &certificate, own).await;
+            let head = format!("POST {path} HTTP/1.1\r\nAuthorization: {marked}");
+            let answer = say(stream, &head, &body).await;
+            assert!(answer.starts_with("HTTP/1.1 503 "), "{path}: {answer}");
+            assert_no_secret(&answer, &secrets);
         }
         runs.abort();
     })
@@ -160,7 +208,7 @@ async fn a_stop_waits_until_the_answer_of_a_join_is_written() {
     // Less than an answer, so the Server cannot write all of it before the client reads.
     let (client, server) = duplex(64);
     let connection = tokio::spawn(port.answer(server, place));
-    let stream = shake_hands(client, &certificate).await;
+    let stream = shake_hands(client, &certificate, None).await;
     let (mut from_server, mut to_server) = split(stream);
     let head = format!("POST {JOIN_PATH} HTTP/1.1");
     let request = request(&head, &serde_json::to_string(&join_request().0).unwrap());
@@ -182,4 +230,47 @@ async fn a_stop_waits_until_the_answer_of_a_join_is_written() {
     assert!(answer.starts_with(b"HTTP/1.1 503 "), "another answer");
     connection.await.unwrap();
     assert_eq!(changes.len(), 0, "the connection ended");
+}
+
+/// Gives silent connections without an end, and counts them.
+struct SilentClients(
+    Arc<std::sync::atomic::AtomicUsize>,
+    Vec<tokio::io::DuplexStream>,
+);
+
+impl Listener for SilentClients {
+    type Io = tokio::io::DuplexStream;
+    type Addr = ();
+
+    async fn accept(&mut self) -> (Self::Io, ()) {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (client, server) = duplex(64);
+        self.1.push(client);
+        (server, ())
+    }
+
+    fn local_addr(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Else each silent client costs an open socket of the program, and the web interface can get none.
+#[tokio::test(start_paused = true)]
+async fn the_port_takes_no_connection_without_a_place() {
+    let (_silent, pool) = silent_database().await;
+    let port = AgentPort::new(pool, authority(), TaskTracker::new()).unwrap();
+    let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let runs = tokio::spawn(port.serve(SilentClients(taken.clone(), Vec::new())));
+    tokio::time::sleep(CONNECTION_LIMIT / 2).await;
+    assert_eq!(
+        taken.load(std::sync::atomic::Ordering::Relaxed),
+        CONNECTIONS
+    );
+    tokio::time::sleep(CONNECTION_LIMIT).await;
+    assert_eq!(
+        taken.load(std::sync::atomic::Ordering::Relaxed),
+        2 * CONNECTIONS
+    );
+    runs.abort();
 }

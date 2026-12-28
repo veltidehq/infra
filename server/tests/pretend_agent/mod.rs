@@ -133,9 +133,8 @@ pub fn settings(authority: &[u8], shown: Option<&CertifiedKey>) -> TestResult<Ar
 }
 
 /// Sends the end of the handshake, a join and the end of the connection in one piece, and reads no answer.
-pub fn join_and_leave(address: &str, authority: &[u8], body: &str) -> TestResult {
-    let config = Arc::new(trusts_only(authority, &rustls::version::TLS13)?);
-    let mut client = ClientConnection::new(config, ServerName::try_from(SERVER_NAME)?)?;
+pub fn join_and_leave(address: &str, settings: Arc<ClientConfig>, body: &str) -> TestResult {
+    let mut client = ClientConnection::new(settings, ServerName::try_from(SERVER_NAME)?)?;
     let mut stream = std::net::TcpStream::connect(address)?;
     stream.set_read_timeout(Some(ANSWER_LIMIT))?;
     while client.is_handshaking() {

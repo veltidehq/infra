@@ -408,7 +408,7 @@ fn container_compose_publishes_the_interface_here_and_the_agent_port_everywhere(
         })
         .collect();
     published.sort_unstable();
-    // Other Machines must reach the Agent port. It has TLS and answers only a join.
+    // Other Machines must reach the Agent port. It has TLS and answers only Agents.
     let expected = [
         (Some("8080"), Some("127.0.0.1"), Some(8080)),
         (Some("8443"), None, Some(8443)),

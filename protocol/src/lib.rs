@@ -1,17 +1,27 @@
 //! What the Server and the Agent say to each other. This crate has no network, file or database code.
 
 use std::num::NonZeroU32;
+use std::time::Duration;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// The version of the messages here. The answer to a newer Agent has the fields of this version too.
 pub const PROTOCOL_VERSION: NonZeroU32 = NonZeroU32::MIN;
 /// The one address of the Agent port that needs no certificate.
 pub const JOIN_PATH: &str = "/agent/v1/join";
+/// An Agent asks here for work. The Server holds the request for `HOLD` when it has none.
+pub const WORK_PATH: &str = "/agent/v1/work";
+/// The one address that a certificate still opens after its end date.
+pub const RENEWAL_PATH: &str = "/agent/v1/renewal";
 /// The one name in the certificate of each Server. An Agent never checks the address, so the address can change.
 pub const SERVER_NAME: &str = "server.infra.internal";
 /// The longest request to join, in bytes.
 pub const JOIN_LIMIT: usize = 16 * 1024;
+/// The longest request of an Agent that joined, in bytes.
+pub const AGENT_REQUEST_LIMIT: usize = 1024;
+/// How long a request for work waits at the Server. The time limit of the Agent must be longer.
+pub const HOLD: Duration = Duration::from_secs(60);
 const MACHINE_NAME_LIMIT: usize = 64;
 
 /// Everything that the Server can ask an Agent to do. The set is closed: an unknown operation is refused.
@@ -46,6 +56,36 @@ pub struct JoinAnswer {
     pub certificate_authority: String,
 }
 
+/// What an Agent sends for work and for a renewal. NOTE: its certificate says who it is, and no message does.
+#[derive(Deserialize, Serialize)]
+pub struct AgentRequest {
+    pub protocol_version: NonZeroU32,
+}
+
+/// The answer to a request for work.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkAnswer {
+    /// `None` when the Server has no work. NOTE: without its own reader, serde takes a missing field as `None` too.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub operation: Option<Operation>,
+    /// By the clock of the Server, because the one of a Machine can be wrong.
+    pub is_renewal_due: bool,
+}
+
+/// The answer to a renewal: the new certificate in PEM, for the same key.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenewalAnswer {
+    pub certificate: String,
+}
+
+/// Reads a message, which is one JSON object. NOTE: serde also makes a struct from a list of its values.
+pub fn read<T: DeserializeOwned>(message: &[u8]) -> Option<T> {
+    let is_object = message.trim_ascii_start().starts_with(b"{");
+    is_object.then(|| serde_json::from_slice(message).ok())?
+}
+
 /// Whether a Machine can have this name. The Agent and the Server both ask.
 pub fn is_machine_name(name: &str) -> bool {
     let is_sign = |sign: u8| sign.is_ascii_alphanumeric() || b".-_".contains(&sign);
@@ -55,7 +95,10 @@ pub fn is_machine_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::Operation::{self, Reboot, Report, RunScript, Update, UpgradeAgent};
-    use super::{JoinAnswer, JoinRequest, PROTOCOL_VERSION, is_machine_name};
+    use super::{
+        AgentRequest, JoinAnswer, JoinRequest, PROTOCOL_VERSION, RenewalAnswer, WorkAnswer,
+        is_machine_name, read,
+    };
     use serde_json::json;
 
     #[test]
@@ -104,6 +147,59 @@ mod tests {
         assert!(serde_json::from_value::<JoinAnswer>(answer.clone()).is_ok());
         answer["later"] = json!(true);
         assert!(serde_json::from_value::<JoinAnswer>(answer).is_err());
+    }
+
+    #[test]
+    fn an_agent_says_only_its_version() {
+        let request = AgentRequest {
+            protocol_version: PROTOCOL_VERSION,
+        };
+        assert_eq!(json!(request), json!({"protocol_version": 1}));
+        let is_read = |text: &str| read::<AgentRequest>(text.as_bytes()).is_some();
+        assert!(is_read(r#" {"protocol_version": 2, "later": {}}"#));
+        for text in ["", "{}", "[1]", "1", r#"{"protocol_version": 0}"#] {
+            assert!(!is_read(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_agent_refuses_work_in_another_form() {
+        let no_work = WorkAnswer {
+            operation: None,
+            is_renewal_due: false,
+        };
+        let expected = json!({"operation": null, "is_renewal_due": false});
+        assert_eq!(json!(no_work), expected);
+        let work = |text: &str| read::<WorkAnswer>(text.as_bytes());
+        assert!(work(&expected.to_string()).is_some_and(|work| work.operation.is_none()));
+        let reboot = work(r#"{"operation": "reboot", "is_renewal_due": true}"#).unwrap();
+        assert_eq!(
+            (reboot.operation, reboot.is_renewal_due),
+            (Some(Reboot), true)
+        );
+        for text in [
+            r#"{"operation": "shell", "is_renewal_due": false}"#,
+            r#"{"operation": null, "is_renewal_due": false, "later": 1}"#,
+            r#"{"is_renewal_due": false}"#,
+            r#"{"operation": null}"#,
+            r#"{"operation": null, "is_renewal_due": null}"#,
+            r#"{"operation": null, "is_renewal_due": false} {}"#,
+            "[null, false]",
+            "null",
+            "",
+        ] {
+            assert!(work(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_agent_refuses_a_renewal_in_another_form() {
+        let renewal = |text: &str| read::<RenewalAnswer>(text.as_bytes());
+        let good = renewal(r#"{"certificate": "one"}"#).unwrap();
+        assert_eq!(good.certificate, "one");
+        for text in [r#"{"certificate": "one", "later": 1}"#, "{}", r#"["one"]"#] {
+            assert!(renewal(text).is_none(), "{text}");
+        }
     }
 
     #[test]

@@ -6,15 +6,10 @@ use std::path::Path;
 
 use infra_protocol::{JoinRequest, PROTOCOL_VERSION, is_machine_name};
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P384_SHA384};
-use rustls::crypto::aws_lc_rs::default_provider;
-use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use rustls::sign::CertifiedKey;
-use uuid::Uuid;
 
 use crate::identity::{self, Folder, Identity};
-use crate::link::{self, Address, Limits, sha_256};
-use crate::proof::{Fingerprint, Proof};
+use crate::link::{self, Address, Limits};
+use crate::proof::Proof;
 
 const HOST_NAME: &str = "/proc/sys/kernel/hostname";
 const POSSIBLY_ADDED: &str =
@@ -82,7 +77,10 @@ pub async fn join(folder: &Path, address: &Address, input: impl BufRead) -> Resu
         certificate: answer.certificate,
         certificate_authority: answer.certificate_authority,
     };
-    if !is_usable(&identity, &proof.fingerprint) {
+    let is_usable = identity
+        .open()
+        .is_some_and(|own| own.authority == proof.fingerprint);
+    if !is_usable {
         return Err(Error::WrongAnswer);
     }
     new_file.save(&identity).map_err(Error::NotSaved)?;
@@ -99,20 +97,6 @@ fn host_name(file: &Path) -> Option<String> {
 fn certificate_request(key: &KeyPair) -> Option<String> {
     let request = CertificateParams::default().serialize_request(key).ok()?;
     request.pem().ok()
-}
-
-/// The authority is the one of the proof, and the certificate is one for the key of this Machine.
-fn is_usable(identity: &Identity, fingerprint: &Fingerprint) -> bool {
-    let certificate = |pem: &str| CertificateDer::from_pem_slice(pem.as_bytes()).ok();
-    let is_authority = certificate(&identity.certificate_authority)
-        .is_some_and(|authority| sha_256(&authority) == *fingerprint);
-    let own = certificate(&identity.certificate);
-    let key = PrivateKeyDer::from_pem_slice(identity.private_key.as_bytes()).ok();
-    let fits = own.zip(key).is_some_and(|(certificate, key)| {
-        // This compares the public keys.
-        CertifiedKey::from_der(vec![certificate], key, &default_provider()).is_ok()
-    });
-    is_authority && fits && Uuid::parse_str(&identity.machine_id).is_ok()
 }
 
 #[cfg(test)]

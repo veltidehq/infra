@@ -43,6 +43,17 @@ pub fn request_with(algorithm: &'static SignatureAlgorithm) -> String {
     request.unwrap().pem().unwrap()
 }
 
+/// The certificate and the key of an Agent of this authority.
+pub fn agent_of(authority: &OpenAuthority) -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
+    let key = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).unwrap();
+    let request = CertificateParams::default().serialize_request(&key);
+    let request = AgentKey::read(&request.unwrap().pem().unwrap()).unwrap();
+    let pem = authority.sign_agent(&request, Uuid::now_v7(), 1).unwrap();
+    let certificate = CertificateDer::from_pem_slice(pem.as_bytes()).unwrap();
+    let key = PrivateKeyDer::try_from(key.serialize_der()).unwrap();
+    (certificate, key)
+}
+
 #[test]
 fn only_a_signed_request_with_a_key_on_p_384_is_read() {
     let good = request_with(&PKCS_ECDSA_P384_SHA384);

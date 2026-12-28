@@ -1,4 +1,8 @@
-//! The Agent port: its own TLS, the limits of a connection without a valid certificate, and the one request that it answers.
+//! The Agent port: its own TLS, the limits of each connection, and the one decision about each request.
+
+mod client_check;
+mod places;
+mod request;
 
 use std::convert::Infallible;
 use std::fmt;
@@ -6,35 +10,41 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use axum::Json;
-use axum::body::{Body, to_bytes};
-use axum::http::{Method, Request, StatusCode};
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::serve::Listener;
-use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
-use infra_protocol::{JOIN_LIMIT, JOIN_PATH, JoinRequest};
+use infra_protocol::{
+    AGENT_REQUEST_LIMIT, AgentRequest, HOLD, JOIN_LIMIT, JOIN_PATH, JoinRequest, RENEWAL_PATH,
+    WORK_PATH, WorkAnswer,
+};
 use rustls::ServerConfig;
 use rustls::crypto::aws_lc_rs::default_provider;
+use rustls::server::NoServerSessionStorage;
 use rustls::version::TLS13;
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpListener;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep, timeout_at};
 use tokio_rustls::TlsAcceptor;
+use tokio_util::either::Either;
 use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
+use uuid::Uuid;
 
 use crate::history::{Action, Limit, Person, Reason, Refusal, record_refusal};
-use crate::machines::{self, OpenAuthority};
+use crate::machines::{self, ClientCertificate, OpenAuthority};
+use client_check::ClientCheck;
+use places::{Place, Places};
+use request::{path_of, read_body};
 
-/// From the accept to the last byte.
+/// From the accept to the last byte, without a certificate. Each handshake ends in this time too.
 const CONNECTION_LIMIT: Duration = Duration::from_secs(10);
-/// Together. The next one waits in the queue of the system.
-const CONNECTIONS: usize = 100;
+/// The same with a certificate. It is longer than `HOLD`.
+const AGENT_CONNECTION_LIMIT: Duration = Duration::from_secs(80);
 /// Of the head of a request, for each connection.
 const BUFFER: usize = 16 * 1024;
 
@@ -55,18 +65,19 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Set by a join. Its connection keeps it until the answer is written.
+type JoinRuns = Arc<OnceLock<TaskTrackerToken>>;
+
 #[derive(Clone)]
 pub struct AgentPort {
     pool: PgPool,
     authority: Arc<OpenAuthority>,
     acceptor: TlsAcceptor,
     limit: Limit,
+    places: Places,
     /// Has each join that still runs and each answer to one, so that the program can wait for them before it ends.
     changes: TaskTracker,
 }
-
-/// Counts for the limit as long as the connection or its join uses it.
-type Place = Arc<OwnedSemaphorePermit>;
 
 impl AgentPort {
     /// Makes the certificate of the Server, a new one at each start.
@@ -76,86 +87,179 @@ impl AgentPort {
         changes: TaskTracker,
     ) -> Result<Self, Error> {
         let identity = authority.server_identity().map_err(Error::Authority)?;
-        let config = ServerConfig::builder_with_provider(Arc::new(default_provider()))
+        let provider = Arc::new(default_provider());
+        let check = ClientCheck::new(authority.certificate(), provider.clone());
+        let mut config = ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&TLS13])
             .map_err(Error::Tls)?
-            .with_no_client_auth()
+            .with_client_cert_verifier(Arc::new(check.map_err(Error::Tls)?))
             .with_single_cert(identity.chain, identity.key)
             .map_err(Error::Tls)?;
+        // NOTE: a session that continues skips the check of the certificate.
+        config.session_storage = Arc::new(NoServerSessionStorage {});
+        config.send_tls13_tickets = 0;
         Ok(Self {
             pool,
             authority: Arc::new(authority),
             acceptor: TlsAcceptor::from(Arc::new(config)),
             limit: Limit::default(),
+            places: Places::default(),
             changes,
         })
     }
 
     /// Accepts connections until the caller drops this. A connection never delays the end of the program, only a join does.
-    pub async fn serve(self, mut listener: TcpListener) -> Infallible {
-        let places = Arc::new(Semaphore::new(CONNECTIONS));
+    pub async fn serve<L>(self, mut listener: L) -> Infallible
+    where
+        L: Listener<Io: AsyncRead + AsyncWrite + Unpin + Send + 'static>,
+    {
         loop {
             // Nobody closes the places, so this always gives one.
-            let Ok(place) = places.clone().acquire_owned().await else {
+            let Ok(place) = self.places.open.clone().acquire_owned().await else {
                 continue;
             };
             let (stream, _) = Listener::accept(&mut listener).await;
-            let connection = self.clone().answer(stream, Arc::new(place));
-            // Without an answer in time, the connection closes. Who it is, nobody knows, so no log has it.
-            tokio::spawn(timeout(CONNECTION_LIMIT, connection));
+            tokio::spawn(self.clone().answer(stream, Arc::new(place)));
         }
     }
 
+    /// Without an answer in time, the connection closes. Nobody knows who a client without a certificate is, so no log
+    /// has it.
     async fn answer(self, stream: impl AsyncRead + AsyncWrite + Unpin, place: Place) {
-        let Ok(stream) = self.acceptor.accept(stream).await else {
+        let begin = Instant::now();
+        let handshake = timeout_at(begin + CONNECTION_LIMIT, self.acceptor.accept(stream));
+        let Ok(Ok(stream)) = handshake.await else {
             return;
         };
-        // Set by a join. It goes away with this connection, so the program also waits for the answer.
-        let join_runs = OnceLock::new();
-        let service = service_fn(|request| {
-            let answer = self.respond(request, &place, &join_runs);
+        let chain = stream.get_ref().1.peer_certificates();
+        let Some(shown) = chain.and_then(|chain| chain.first()) else {
+            let answers = self.serve_connection(stream, None, place);
+            let _ = timeout_at(begin + CONNECTION_LIMIT, answers).await;
+            return;
+        };
+        let Some(shown) = ClientCertificate::read(shown) else {
+            return;
+        };
+        // Agents that wait for work must not take the places of new Machines.
+        drop(place);
+        let Some(place) = self.places.of_agent(shown.name) else {
+            return;
+        };
+        let answers = self.serve_connection(stream, Some(&shown), place);
+        let _ = timeout_at(begin + AGENT_CONNECTION_LIMIT, answers).await;
+    }
+
+    async fn serve_connection(
+        &self,
+        stream: impl AsyncRead + AsyncWrite + Unpin,
+        shown: Option<&ClientCertificate>,
+        place: Place,
+    ) {
+        let join_runs = JoinRuns::default();
+        let service = service_fn(|request: Request<_>| {
+            let answer = self.respond(request.map(Body::new), shown, &place, &join_runs);
             async { Ok::<_, Infallible>(answer.await) }
         });
         // An error here is a client that left or sent no HTTP.
-        // NOTE: without `half_close`, hyper drops a request that comes together with the end of its connection, so
-        // somebody who tries a proof and leaves at once has no entry in the History.
+        // NOTE: without `half_close`, hyper gives no answer to a client that only ended its own side. With it, the request
+        // of an Agent that left would keep its place for the whole `HOLD`.
         let _ = http1::Builder::new()
-            .half_close(true)
+            .half_close(shown.is_none())
             .keep_alive(false)
             .max_buf_size(BUFFER)
             .serve_connection(TokioIo::new(stream), service)
             .await;
     }
 
-    /// The one place that refuses each request without a valid certificate, before anything reads its body.
-    async fn respond(
+    /// The one place that decides about each request, before anything reads its body.
+    /// NOTE: a join starts here and not at the first `await`, which never comes when the client left with its request.
+    /// Else somebody who tries a proof and leaves at once has no entry in the History.
+    fn respond(
         &self,
-        request: Request<Incoming>,
+        request: Request<Body>,
+        shown: Option<&ClientCertificate>,
         place: &Place,
-        join_runs: &OnceLock<TaskTrackerToken>,
-    ) -> Response {
-        let address = request.uri();
-        let is_join = request.method() == Method::POST
-            && address.path() == JOIN_PATH
-            && address.query().is_none();
-        if !is_join {
-            return certificate_required();
+        join_runs: &JoinRuns,
+    ) -> impl Future<Output = Response> {
+        if path_of(&request) != JOIN_PATH {
+            let answer = self.respond_to_agent(request, shown);
+            return Either::Left(async {
+                answer.await.unwrap_or_else(IntoResponse::into_response)
+            });
         }
-        let body = to_bytes(Body::new(request.into_body()), JOIN_LIMIT).await;
-        let Some(request) = body.ok().and_then(|body| read_join(&body)) else {
-            return machines::Error::InvalidRequest.into_response();
-        };
-        join_runs.get_or_init(|| self.changes.token());
-        // NOTE: a task of its own, because this future goes away at the end of the time of its connection.
-        let join = self.clone().join(request, place.clone());
-        let answer = self.changes.spawn(join).await;
+        let join = self.clone().join(request, place.clone(), join_runs.clone());
+        let join = tokio::spawn(join);
         // Only a panic or the end of the program gives no answer.
-        answer.unwrap_or_else(|_| {
-            machines::Error::Database("the join did not end".to_owned()).into_response()
+        Either::Right(async {
+            join.await.unwrap_or_else(|_| {
+                machines::Error::Database("the join did not end".to_owned()).into_response()
+            })
         })
     }
 
-    async fn join(self, request: JoinRequest, _place: Place) -> Response {
+    async fn respond_to_agent(
+        &self,
+        request: Request<Body>,
+        shown: Option<&ClientCertificate>,
+    ) -> Result<Response, machines::Error> {
+        let Some(shown) = shown else {
+            return Ok(refuse(
+                StatusCode::UNAUTHORIZED,
+                "certificate_required",
+                "This request needs the certificate of an Agent.",
+            ));
+        };
+        let machine = machines::identify(&self.pool, shown).await?;
+        match path_of(&request) {
+            RENEWAL_PATH => self.renew(request, shown, machine).await,
+            _ if shown.has_ended() => Err(machines::Error::CertificateExpired),
+            WORK_PATH => self.hold(request, shown).await,
+            _ => Ok(refuse(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "The Agent port has no such address.",
+            )),
+        }
+    }
+
+    async fn renew(
+        &self,
+        request: Request<Body>,
+        shown: &ClientCertificate,
+        machine: Uuid,
+    ) -> Result<Response, machines::Error> {
+        let _: AgentRequest = read_body(request, AGENT_REQUEST_LIMIT).await?;
+        let answer = machines::renew(&self.authority, machine, shown)?;
+        Ok(Json(answer).into_response())
+    }
+
+    /// No work exists yet, so each request waits for the whole time.
+    async fn hold(
+        &self,
+        request: Request<Body>,
+        shown: &ClientCertificate,
+    ) -> Result<Response, machines::Error> {
+        let _: AgentRequest = read_body(request, AGENT_REQUEST_LIMIT).await?;
+        sleep(HOLD).await;
+        // The identity can have changed since the request came.
+        machines::identify(&self.pool, shown).await?;
+        let answer = WorkAnswer {
+            operation: None,
+            is_renewal_due: shown.is_renewal_due(),
+        };
+        Ok(Json(answer).into_response())
+    }
+
+    async fn join(self, request: Request<Body>, _place: Place, join_runs: JoinRuns) -> Response {
+        let request: JoinRequest = match read_body(request, JOIN_LIMIT).await {
+            Ok(request) => request,
+            Err(error) => return error.into_response(),
+        };
+        // Only from here on, because a stop does not wait for the rest of a body.
+        let _runs = self.changes.token();
+        join_runs.get_or_init(|| self.changes.token());
+        // The connection alone keeps it for the answer.
+        drop(join_runs);
         let joined = machines::join(&self.pool, &self.authority, &request).await;
         let answer = match joined {
             Ok(answer) => return (StatusCode::CREATED, Json(answer)).into_response(),
@@ -175,20 +279,10 @@ impl AgentPort {
     }
 }
 
-/// NOTE: a struct also accepts a list of its values without their names, so only an object gets through.
-fn read_join(body: &[u8]) -> Option<JoinRequest> {
-    let is_object = body.trim_ascii_start().starts_with(b"{");
-    is_object.then(|| serde_json::from_slice(body).ok())?
-}
-
 /// The error shape of the API, so that each answer of the Server has one shape.
-fn certificate_required() -> Response {
-    let body = json!({"error": {
-        "code": "certificate_required",
-        "message": "This request needs the certificate of an Agent.",
-        "details": {},
-    }});
-    (StatusCode::UNAUTHORIZED, Json(body)).into_response()
+fn refuse(status: StatusCode, code: &str, message: &str) -> Response {
+    let body = json!({"error": {"code": code, "message": message, "details": {}}});
+    (status, Json(body)).into_response()
 }
 
 #[cfg(test)]

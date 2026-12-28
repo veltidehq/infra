@@ -40,8 +40,11 @@ services:
     ports:
       # Only this machine, because this port has no TLS. For other computers, use an HTTPS proxy and set INFRA_URL.
       - "127.0.0.1:8080:8080"
-      # Each address, because other Machines must reach it. This port has its own TLS and answers only a join.
+      # Each address, because other Machines must reach it. This port has its own TLS and answers only Agents.
       - "8443:8443"
+    # Each Agent keeps a connection open, and Docker can give a container only 1,024 files.
+    ulimits:
+      nofile: 65536
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

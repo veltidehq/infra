@@ -1,5 +1,7 @@
 //! Tests of the connection with real TLS: who gets the request, and what the Agent says about each answer.
 
+mod of_an_agent;
+
 use infra_protocol::{PROTOCOL_VERSION, SERVER_NAME};
 use rcgen::{ExtendedKeyUsagePurpose, KeyPair, PKCS_ECDSA_P256_SHA256};
 use serde_json::json;
@@ -156,7 +158,7 @@ async fn each_answer_has_its_sentence() {
         (http(201, "no JSON"), "(201)", true),
         (http(200, &good.to_string()), "(200)", true),
         (elsewhere.to_owned(), "(307)", true),
-        (http(201, &"x".repeat(ANSWER_LIMIT + 1)), "no answer", true),
+        (http(201, &"x".repeat(ANSWER_LIMIT + 1)), "(201)", true),
         ("HTTP/1.1 201 X\r\nContent-Le".to_owned(), "no answer", true),
     ] {
         let authority = Authority::new();

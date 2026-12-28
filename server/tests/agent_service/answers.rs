@@ -16,6 +16,8 @@ use crate::running_infra::{Database, guard};
 use crate::signer::{DAY, Fields, HOUR, Signer};
 
 const WORK: &str = "/agent/v1/work";
+const NOT_RENEWED: &str = "the Agent has no new certificate";
+const RENEWED: &str = "the Agent has a new certificate";
 const RENEWAL: &str = "/agent/v1/renewal";
 const AUTHORITY: &str = "SELECT certificate FROM machines.certificate_authorities";
 /// The time of a new connection on a busy computer.
@@ -150,6 +152,9 @@ async fn container_an_agent_renews_when_its_server_says_so() -> TestResult {
     let mut next = server.next().await?;
     let is_same = next.certificate == old_certificate && Identity::read(&machine)? == old;
     assert!(is_same, "the Agent took the certificate of another key");
+    let refused = agent.log()?;
+    assert!(refused.contains(NOT_RENEWED), "no line: {refused}");
+    assert!(!refused.contains(RENEWED), "a wrong line: {refused}");
     gives_a_good_one.store(true, Ordering::Relaxed);
     // An answer that is on its way can still be the other one, so this waits for the first request with the new one.
     for _ in 0..6 {
@@ -160,6 +165,7 @@ async fn container_an_agent_renews_when_its_server_says_so() -> TestResult {
     }
     let is_new = next.path == WORK && next.certificate == renewed.certificate()?;
     assert!(is_new, "the Agent goes on with the old certificate");
+    assert!(agent.log()?.contains(RENEWED), "no line for the renewal");
     let is_saved = Identity::read(&machine)? == renewed;
     assert!(is_saved, "the file has not only a new certificate");
     let mode = machine.say(&["stat", "--format=%a %U %G", IDENTITY])?;

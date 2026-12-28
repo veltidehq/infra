@@ -98,6 +98,7 @@ test('the first Machine appears without a reload, and the command stays until Do
 	await expect(body(page)).not.toBeFocused();
 
 	await letTimePass(page);
+	await addMachine(page).click();
 	expect(await isCommandShown(page, server), 'the command stays until Done').toBe(true);
 	await inDetail(page, 'Done').click();
 	await expect(codeBlock(page).or(createProof(page))).toHaveCount(0);
@@ -122,6 +123,8 @@ test('a person who cannot add a Machine also sees each one that joins', async ({
 	await letTimePass(page);
 	await expectSeen(line(page, '1 new Machine joined'));
 	await expect(addMachine(page).or(createProof(page))).toHaveCount(0);
+	await update(page).click();
+	await expect(rows(page)).toHaveCount(2);
 });
 
 test('a screen reader hears the number when several first Machines appear', async ({
@@ -168,6 +171,7 @@ test('a further Machine is added with Update the list', async ({ page, server })
 	server.machines.all = [machine('web-02'), machine('db-01')];
 	await open(page);
 	const first = await rows(page).first().elementHandle();
+	const fixed = await countFixed(page);
 	await expect(anyLine(page).or(update(page))).toHaveCount(0);
 	// They joined before the person opened the page.
 	await expect(said(page, 'joined')).toHaveCount(0);
@@ -179,6 +183,7 @@ test('a further Machine is added with Update the list', async ({ page, server })
 	await expectSeen(line(page, '1 new Machine joined'));
 	await expect(line(page, '1 new Machine joined')).toHaveAttribute('data-was-there', '');
 	await expectSeen(update(page));
+	expect(await countFixed(page), 'the line is a toast').toBe(fixed);
 	await expect(rows(page)).toContainText(['web-02', 'db-01']);
 	await expect(rows(page)).toHaveCount(2);
 	const above = await line(page, '1 new Machine joined').boundingBox();

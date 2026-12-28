@@ -56,3 +56,10 @@ test('the History has words for each code with which Infra can refuse a person',
 	expect([...codes]).toEqual(expect.arrayContaining(['sign_in_refused', 'forbidden']));
 	for (const code of codes) expect(Object.keys(text.history.refusals)).toContain(code);
 });
+
+test('the History has words for each code with which the Agent port refuses a join', () => {
+	const [, list = ''] = /^ {10}x-agent-port-codes: \[(.*)\]$/m.exec(contract) ?? [];
+	const codes = list.split(', ');
+	expect(codes).toContain('proof_unknown');
+	for (const code of codes) expect(Object.keys(text.history.refusals)).toContain(code);
+});

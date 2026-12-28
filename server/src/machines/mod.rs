@@ -1,6 +1,8 @@
-//! The Machines: the identity of the Server that each Agent trusts, the proofs to join, the join itself and the list.
+//! The Machines: the identity of the Server that each Agent trusts, the proofs to join, the join, the Agents and the list.
 
+mod agents;
 mod certificates;
+mod client_certificate;
 mod identity;
 mod join;
 mod list;
@@ -21,14 +23,16 @@ use crate::history::{self, Reason};
 use crate::secrets;
 use proofs::AgentAddress;
 
+pub use agents::{identify, renew};
 pub use certificates::OpenAuthority;
+pub use client_certificate::{AgentName, ClientCertificate};
 pub use identity::ensure_identity;
 pub use join::join;
 
 /// For the tests of the Agent port, which need a join too.
 #[cfg(test)]
 pub use {
-    certificates::tests::authority,
+    certificates::tests::{agent_of, authority},
     join::tests::{assert_no_secret, join_request, log_of},
 };
 
@@ -45,6 +49,10 @@ pub enum Error {
     ProofEnded,
     ProofWithdrawn,
     ProofUnknown,
+    /// The certificate of an Agent is from this Server, and its identity is not in the database.
+    IdentityUnknown,
+    /// It opens only the renewal.
+    CertificateExpired,
     /// Another master key, or somebody changed the row of the authority.
     MasterKeyDoesNotFit,
     /// Somebody removed the authority while the Server runs.
@@ -69,6 +77,8 @@ impl fmt::Display for Error {
             Self::ProofEnded => formatter.write_str("the proof ended"),
             Self::ProofWithdrawn => formatter.write_str("somebody withdrew the proof"),
             Self::ProofUnknown => formatter.write_str("nobody made this proof"),
+            Self::IdentityUnknown => formatter.write_str("no Machine has this identity"),
+            Self::CertificateExpired => formatter.write_str("the certificate of the Agent ended"),
             Self::MasterKeyDoesNotFit => write!(
                 formatter,
                 "the master key does not fit this database; {} or {} must give the key of the first start",
@@ -140,6 +150,16 @@ impl IntoResponse for Error {
                 "proof_unknown",
                 "Infra does not know this proof to join.",
             ),
+            Self::IdentityUnknown => (
+                StatusCode::FORBIDDEN,
+                "identity_unknown",
+                "Infra does not know the identity of this Agent.",
+            ),
+            Self::CertificateExpired => (
+                StatusCode::UNAUTHORIZED,
+                "certificate_expired",
+                "The certificate of this Agent ended. It opens only the renewal.",
+            ),
             // No catch-all here, so that a new error cannot answer as a database that is away.
             error @ (Self::MasterKeyDoesNotFit
             | Self::NoIdentity
@@ -190,38 +210,4 @@ pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::body::to_bytes;
-
-    #[tokio::test]
-    async fn each_error_has_its_status_and_code() {
-        for (error, status, code) in [
-            (Error::InvalidRequest, 400, "invalid_request"),
-            (Error::EndNotPermitted, 400, "end_not_permitted"),
-            (Error::NoProof, 404, "not_found"),
-            (Error::ProofEnded, 403, "proof_ended"),
-            (Error::ProofWithdrawn, 403, "proof_withdrawn"),
-            (Error::ProofUnknown, 403, "proof_unknown"),
-            (Error::LostAuthority, 503, "not_ready"),
-            (Error::MasterKeyDoesNotFit, 503, "not_ready"),
-            (Error::NoIdentity, 503, "not_ready"),
-            (Error::Database("a cause".to_owned()), 503, "not_ready"),
-            (Error::Random, 503, "not_ready"),
-            (Error::Certificate, 503, "not_ready"),
-            (
-                Error::Encryption(secrets::Error::Encryption),
-                503,
-                "not_ready",
-            ),
-            (Error::History(history::Error::NotWritten), 503, "not_ready"),
-        ] {
-            let name = error.to_string();
-            let answer = error.into_response();
-            assert_eq!(answer.status().as_u16(), status, "{name}");
-            let body = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
-            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-            assert_eq!(body["error"]["code"], code, "{name}");
-        }
-    }
-}
+mod tests;

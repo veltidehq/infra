@@ -1,0 +1,15 @@
+# The Agent of Infra. `infra-agent join` starts it, and the package only restarts it after an upgrade.
+[Unit]
+Description=Agent of Infra
+Documentation=https://github.com/veltidehq/infra
+# Without the network, the Agent tries again by itself, so the start of the Machine does not wait for it.
+After=network.target
+ConditionPathExists=/var/lib/infra-agent/identity.json
+
+[Service]
+ExecStart=/usr/bin/infra-agent run
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

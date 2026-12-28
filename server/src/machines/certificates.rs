@@ -9,7 +9,7 @@ use infra_protocol::SERVER_NAME;
 use rcgen::{
     CertificateParams, CertificateSigningRequestParams, DistinguishedName, DnType,
     ExtendedKeyUsagePurpose, Issuer, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P384_SHA384, PublicKey,
-    PublicKeyData, SanType, SerialNumber,
+    PublicKeyData, SanType, SerialNumber, SubjectPublicKeyInfo,
 };
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, CertificateSigningRequestDer, PrivateKeyDer};
@@ -17,8 +17,10 @@ use uuid::Uuid;
 use x509_parser::certification_request::X509CertificationRequest;
 use x509_parser::oid_registry::{OID_KEY_TYPE_EC_PUBLIC_KEY, OID_NIST_EC_P384};
 use x509_parser::prelude::FromDer;
+use x509_parser::time::ASN1Time;
 
 use super::Error;
+use super::client_certificate::{AgentName, ClientCertificate};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 /// A clock of a Machine that is behind by less than this does not refuse a new certificate.
@@ -51,6 +53,11 @@ impl OpenAuthority {
         })
     }
 
+    /// Who signs the certificate of each Agent.
+    pub fn certificate(&self) -> &CertificateDer<'static> {
+        &self.certificate
+    }
+
     pub fn pem(&self) -> String {
         pem(&self.certificate)
     }
@@ -76,14 +83,35 @@ impl OpenAuthority {
         identity: Uuid,
         generation: i32,
     ) -> Result<String, Error> {
-        let mut params = params(&identity.to_string(), KeyUse::Agent)?;
-        let name = format!("urn:infra:agent:{identity}:{generation}");
-        let name = name.try_into().map_err(|_| Error::Certificate)?;
-        params.subject_alt_names = vec![SanType::URI(name)];
-        let now = SystemTime::now();
-        params.not_before = (now - BEGIN_BEFORE).into();
-        params.not_after = (now + LIFETIME).into();
-        Ok(pem(&self.sign(&params, &key.0)?))
+        let name = AgentName {
+            identity,
+            generation,
+        };
+        let begin = ASN1Time::new((SystemTime::now() - BEGIN_BEFORE).into());
+        self.sign_until_90_days(&key.0, name, begin)
+    }
+
+    /// The same certificate with a new end date and a new serial number.
+    /// NOTE: the begin date stays, or a Server clock that was ahead would give each Agent one in the future.
+    pub fn renew(&self, shown: &ClientCertificate) -> Result<String, Error> {
+        let name = shown.name.ok_or(Error::IdentityUnknown)?;
+        let key = SubjectPublicKeyInfo::from_der(&shown.public_key);
+        let key = key.map_err(|_| Error::Certificate)?;
+        self.sign_until_90_days(&key, name, shown.begin)
+    }
+
+    fn sign_until_90_days(
+        &self,
+        key: &impl PublicKeyData,
+        name: AgentName,
+        begin: ASN1Time,
+    ) -> Result<String, Error> {
+        let mut params = params(&name.identity.to_string(), KeyUse::Agent)?;
+        let uri = name.uri().try_into().map_err(|_| Error::Certificate)?;
+        params.subject_alt_names = vec![SanType::URI(uri)];
+        params.not_before = begin.to_datetime();
+        params.not_after = (SystemTime::now() + LIFETIME).into();
+        Ok(pem(&self.sign(&params, key)?))
     }
 
     fn sign(

@@ -8,6 +8,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rcgen::CertificateSigningRequestParams;
 use rustls::pki_types::CertificateSigningRequestDer;
+use rustls::pki_types::pem::PemObject;
 use serde_json::Value;
 
 use super::*;
@@ -251,6 +252,7 @@ fn only_a_name_that_infra_can_use_is_the_name_of_the_machine() {
     let file = place.folder().join("hostname");
     for (text, expected) in [
         ("web-01\n", Some("web-01")),
+        ("Web-01.example\n", Some("Web-01.example")),
         ("w\u{e9}b\n", None),
         ("web 01\n", None),
         ("(none)\n", None),

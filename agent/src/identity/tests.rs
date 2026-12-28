@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::*;
+use crate::pretend_server::{Authority, new_key};
 
 /// The place for the folder of one test, which goes away with the test.
 pub struct Place(PathBuf);
@@ -65,6 +66,9 @@ fn the_file_has_the_address_and_only_root_reads_it() {
     assert!(size > 8 * 1024, "only {size} bytes");
     assert_eq!((mode(&path), mode(&path.join(NEW_FILE))), (0o700, 0o600));
     new_file.save(&identity()).unwrap();
+    // The lock comes before the look for an identity, or a second command can replace this one.
+    let second = Folder::open(&path);
+    assert!(matches!(second.err(), Some(Error::OtherJoin(_))));
     drop(folder);
 
     assert_eq!(files(&path), [FILE]);
@@ -93,11 +97,11 @@ fn a_second_join_at_the_same_time_stops() {
     let place = Place::new();
     let first = Folder::open(&place.folder()).unwrap();
     let second = Folder::open(&place.folder());
-    assert!(matches!(second.err(), Some(Error::OtherJoin)));
+    assert!(matches!(second.err(), Some(Error::OtherJoin(_))));
     // As while the first one waits for its answer. A second one would remove its new file, and the identity is lost.
     let new_file = first.new_file().unwrap();
     let second = Folder::open(&place.folder());
-    assert!(matches!(second.err(), Some(Error::OtherJoin)));
+    assert!(matches!(second.err(), Some(Error::OtherJoin(_))));
     // Also when the first one failed, the next one can go on.
     drop(new_file);
     drop(first);
@@ -152,6 +156,82 @@ fn a_place_that_is_not_there_is_named() {
     let error = Folder::open(&path).err().unwrap();
     assert!(matches!(error, Error::NotWritable(..)));
     assert!(error.to_string().contains(path.to_str().unwrap()));
+}
+
+/// An identity whose parts fit together, saved in the folder.
+fn saved(path: &Path) -> Identity {
+    let address = Address::read("infra.example:8443").unwrap();
+    let identity = Authority::new().identity(&new_key(), &address);
+    let folder = Folder::open(path).unwrap();
+    folder.new_file().unwrap().save(&identity).unwrap();
+    identity
+}
+
+#[test]
+fn only_a_whole_identity_of_this_format_is_read() {
+    let place = Place::new();
+    let path = place.folder();
+    let identity = saved(&path);
+    let (folder, read) = Folder::open_joined(&path).unwrap();
+    assert!(read.private_key == identity.private_key, "another key");
+    let second = Folder::open_joined(&path).err().unwrap();
+    assert!(matches!(second, Error::OtherJoin(_)));
+    assert!(second.to_string().contains(path.to_str().unwrap()));
+    drop(folder);
+
+    let good = serde_json::to_value(&identity).unwrap();
+    let values: Vec<_> = good.as_object().unwrap().values().cloned().collect();
+    let with = |field: &str, value: Value| {
+        let mut changed = good.clone();
+        changed[field] = value;
+        changed.to_string()
+    };
+    for (name, text) in [
+        ("nothing", String::new()),
+        ("a list", json!(values).to_string()),
+        ("another format", with("format_version", json!(2))),
+        ("an unknown field", with("later", json!(1))),
+        ("no address", with("address", json!("infra.example"))),
+        ("no ID", with("machine_id", json!("../1"))),
+        ("no authority", with("certificate_authority", json!("two"))),
+        (
+            "another key",
+            with("private_key", json!(new_key().serialize_pem())),
+        ),
+    ] {
+        std::fs::write(path.join(FILE), &text).unwrap();
+        let error = Folder::open_joined(&path).err().unwrap();
+        assert!(matches!(error, Error::NoIdentity(_)), "{name}");
+        let is_same = std::fs::read_to_string(path.join(FILE)).unwrap() == text;
+        assert!(is_same, "{name}: the file changed");
+    }
+}
+
+#[test]
+fn a_replace_that_fails_keeps_the_old_identity() {
+    let place = Place::new();
+    let path = place.folder();
+    let old = saved(&path);
+    let (folder, _) = Folder::open_joined(&path).unwrap();
+    let read = || std::fs::read(path.join(FILE)).unwrap();
+    let before = read();
+    let new = Identity {
+        machine_id: Uuid::now_v7().to_string(),
+        ..old
+    };
+    // Nobody can remove this as a file, also not root.
+    std::fs::create_dir(path.join(NEW_FILE)).unwrap();
+    let error = folder.replace(&new).err().unwrap();
+    assert!(matches!(error, Error::NotWritable(..)));
+    assert!(read() == before, "the file changed");
+    std::fs::remove_dir(path.join(NEW_FILE)).unwrap();
+
+    folder.replace(&new).unwrap();
+    assert_eq!(files(&path), [FILE]);
+    assert_eq!(mode(&path.join(FILE)), 0o600);
+    drop(folder);
+    let (_, read) = Folder::open_joined(&path).unwrap();
+    assert_eq!(read.machine_id, new.machine_id);
 }
 
 /// For example, the identity is on a disk that is not there now. A join must not replace it.

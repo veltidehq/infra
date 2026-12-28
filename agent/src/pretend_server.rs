@@ -1,4 +1,4 @@
-//! A pretend Server with real TLS for the tests: its certificates, its key and its one answer are free to choose.
+//! A pretend Server with real TLS for the tests: its certificates, its key and its answers are free to choose.
 
 use std::io::ErrorKind;
 use std::sync::Arc;
@@ -12,14 +12,16 @@ use rcgen::{
 use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::crypto::aws_lc_rs::sign::any_ecdsa_type;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::server::WebPkiClientVerifier;
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
-use rustls::{ServerConfig, SupportedProtocolVersion};
+use rustls::{RootCertStore, ServerConfig, SupportedProtocolVersion};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 
+use crate::identity::{FORMAT_VERSION, Identity};
 use crate::link::{Address, sha_256};
 use crate::proof::Fingerprint;
 
@@ -57,11 +59,39 @@ impl Authority {
         names: &[&str],
         key_use: ExtendedKeyUsagePurpose,
     ) -> CertificateDer<'static> {
+        self.certificate_for(key, names, key_use).into()
+    }
+
+    fn certificate_for(
+        &self,
+        key: &KeyPair,
+        names: &[&str],
+        key_use: ExtendedKeyUsagePurpose,
+    ) -> rcgen::Certificate {
         let names: Vec<_> = names.iter().map(|&name| name.to_owned()).collect();
         let mut params = CertificateParams::new(names).unwrap();
         params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         params.extended_key_usages = vec![key_use];
-        params.signed_by(key, &self.issuer).unwrap().into()
+        params.signed_by(key, &self.issuer).unwrap()
+    }
+
+    /// A new certificate of an Agent in PEM.
+    pub fn agent_certificate(&self, key: &KeyPair) -> String {
+        let certificate =
+            self.certificate_for(key, &["agent.example"], ExtendedKeyUsagePurpose::ClientAuth);
+        certificate.pem()
+    }
+
+    /// What an Agent has after its join.
+    pub fn identity(&self, key: &KeyPair, address: &Address) -> Identity {
+        Identity {
+            format_version: FORMAT_VERSION,
+            address: address.to_string(),
+            machine_id: uuid::Uuid::now_v7().to_string(),
+            private_key: key.serialize_pem(),
+            certificate: self.agent_certificate(key),
+            certificate_authority: self.certificate.pem(),
+        }
     }
 
     /// The good answer to a join, as the Server gives it.
@@ -122,59 +152,123 @@ pub struct PretendServer {
     pub port: std::net::TcpListener,
 }
 
+/// One connection of a client.
+#[derive(Default)]
+pub struct Heard {
+    /// The bytes that came after the handshake.
+    pub said: Vec<u8>,
+    /// The certificate that the client showed, in DER.
+    pub certificate: Option<Vec<u8>>,
+}
+
+/// NOTE: does not check that the key belongs to the certificate, because a thief of certificates has another key.
+fn acceptor(shown: Shown, clients_of: Option<&Authority>) -> TlsAcceptor {
+    let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(shown.key.serialize_der()));
+    let shown_key = CertifiedKey::new(shown.chain, any_ecdsa_type(&key).unwrap());
+    let provider = Arc::new(default_provider());
+    let builder = ServerConfig::builder_with_provider(provider.clone())
+        .with_protocol_versions(&[shown.version])
+        .unwrap();
+    let builder = match clients_of {
+        Some(authority) => {
+            let mut roots = RootCertStore::empty();
+            roots.add(authority.certificate.der().clone()).unwrap();
+            let check = WebPkiClientVerifier::builder_with_provider(roots.into(), provider);
+            builder.with_client_cert_verifier(check.build().unwrap())
+        }
+        None => builder.with_no_client_auth(),
+    };
+    let config = builder.with_cert_resolver(Arc::new(SingleCertAndKey::from(shown_key)));
+    TlsAcceptor::from(Arc::new(config))
+}
+
+/// Reads one request and gives `answer`.
+async fn serve(
+    acceptor: &TlsAcceptor,
+    stream: TcpStream,
+    answer: impl FnOnce(Value) -> Answer,
+) -> Heard {
+    // NOTE: else the system holds a short answer for 40 ms, and a clock that jumps ends the join before it comes.
+    stream.set_nodelay(true).unwrap();
+    let mut heard = Heard::default();
+    let Ok(mut stream) = acceptor.accept(stream).await else {
+        return heard;
+    };
+    let chain = stream.get_ref().1.peer_certificates();
+    heard.certificate = chain.map(|chain| chain[0].to_vec());
+    while stream
+        .read_buf(&mut heard.said)
+        .await
+        .is_ok_and(|read| read > 0)
+    {
+        let Some(request) = whole_request(&heard.said) else {
+            continue;
+        };
+        match answer(request) {
+            // The Agent can stop before it read all of an answer that is too long.
+            Answer::Text(text) => drop(stream.write_all(text.as_bytes()).await),
+            Answer::End => {}
+            Answer::Silence => std::future::pending().await,
+            Answer::Slow(begin) => {
+                stream.write_all(begin.as_bytes()).await.unwrap();
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                stream.write_all(b"x").await.unwrap();
+                std::future::pending().await
+            }
+        }
+        let _ = stream.shutdown().await;
+        break;
+    }
+    heard
+}
+
+fn listen() -> (std::net::TcpListener, TcpListener, Address) {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    port.set_nonblocking(true).unwrap();
+    let listener = TcpListener::from_std(port.try_clone().unwrap()).unwrap();
+    let address = Address::read(&listener.local_addr().unwrap().to_string()).unwrap();
+    (port, listener, address)
+}
+
 impl PretendServer {
-    /// Reads one request and gives `answer`.
-    /// NOTE: does not check that the key belongs to the certificate, because a thief of certificates has another key.
+    /// Gives `answer` to one request.
     pub async fn start(
         shown: Shown,
         answer: impl FnOnce(Value) -> Answer + Send + 'static,
     ) -> Self {
-        let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(shown.key.serialize_der()));
-        let shown_key = CertifiedKey::new(shown.chain, any_ecdsa_type(&key).unwrap());
-        let config = ServerConfig::builder_with_provider(Arc::new(default_provider()))
-            .with_protocol_versions(&[shown.version])
-            .unwrap()
-            .with_no_client_auth()
-            .with_cert_resolver(Arc::new(SingleCertAndKey::from(shown_key)));
-        let acceptor = TlsAcceptor::from(Arc::new(config));
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        port.set_nonblocking(true).unwrap();
-        let listener = TcpListener::from_std(port.try_clone().unwrap()).unwrap();
-        let address = Address::read(&listener.local_addr().unwrap().to_string()).unwrap();
+        let acceptor = acceptor(shown, None);
+        let (port, listener, address) = listen();
         let received = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
-            // NOTE: else the system holds a short answer for 40 ms, and a clock that jumps ends the join before it comes.
-            stream.set_nodelay(true).unwrap();
-            let mut said = Vec::new();
-            let Ok(mut stream) = acceptor.accept(stream).await else {
-                return said;
-            };
-            while stream.read_buf(&mut said).await.is_ok_and(|read| read > 0) {
-                let Some(request) = whole_request(&said) else {
-                    continue;
-                };
-                match answer(request) {
-                    // The Agent can stop before it read all of an answer that is too long.
-                    Answer::Text(text) => drop(stream.write_all(text.as_bytes()).await),
-                    Answer::End => {}
-                    Answer::Silence => std::future::pending().await,
-                    Answer::Slow(begin) => {
-                        stream.write_all(begin.as_bytes()).await.unwrap();
-                        tokio::time::sleep(Duration::from_secs(20)).await;
-                        stream.write_all(b"x").await.unwrap();
-                        std::future::pending().await
-                    }
-                }
-                let _ = stream.shutdown().await;
-                break;
-            }
-            said
+            serve(&acceptor, stream, answer).await.said
         });
         Self {
             address,
             received,
             port,
         }
+    }
+}
+
+/// A Server that wants the certificate of an Agent and gives each of its answers one time.
+pub struct ServerOfAgents {
+    pub address: Address,
+    pub heard: JoinHandle<Vec<Heard>>,
+}
+
+impl ServerOfAgents {
+    pub fn start(authority: &Authority, answers: Vec<Answer>) -> Self {
+        let acceptor = acceptor(Shown::by(authority), Some(authority));
+        let (_, listener, address) = listen();
+        let heard = tokio::spawn(async move {
+            let mut heard = Vec::new();
+            for answer in answers {
+                let (stream, _) = listener.accept().await.unwrap();
+                heard.push(serve(&acceptor, stream, |_| answer).await);
+            }
+            heard
+        });
+        Self { address, heard }
     }
 }
 

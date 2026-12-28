@@ -1,4 +1,4 @@
-//! The identity of this Machine: one file that only root can read, written in one step, by one `join` at a time.
+//! The identity of this Machine: one file that only root can read, written in one step, by one Agent at a time.
 
 use std::fmt;
 use std::fs::{DirBuilder, File, OpenOptions, Permissions, TryLockError};
@@ -6,7 +6,16 @@ use std::io::{self, ErrorKind, Seek, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use rustls::crypto::aws_lc_rs::default_provider;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::sign::CertifiedKey;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::link::{Address, sha_256};
+use crate::proof::Fingerprint;
+use crate::service::{START_COMMAND, STOP_COMMAND};
 
 pub const FORMAT_VERSION: u32 = 1;
 const FILE: &str = "identity.json";
@@ -15,7 +24,8 @@ const NEW_FILE: &str = "identity.json.new";
 const RESERVED: usize = 16 * 1024;
 
 /// NOTE: no `Debug`, so that no message can have the private key.
-#[derive(Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Identity {
     pub format_version: u32,
     pub address: String,
@@ -26,11 +36,47 @@ pub struct Identity {
     pub certificate_authority: String,
 }
 
+/// The parts of an identity that a connection needs.
+pub struct OwnIdentity {
+    pub address: Address,
+    pub certificate: CertificateDer<'static>,
+    pub private_key: PrivateKeyDer<'static>,
+    pub authority: Fingerprint,
+}
+
+impl Identity {
+    /// `None` when a part is not readable, or when the certificate is not for the key.
+    pub fn open(&self) -> Option<OwnIdentity> {
+        let certificate = |pem: &str| CertificateDer::from_pem_slice(pem.as_bytes()).ok();
+        let own = certificate(&self.certificate)?;
+        let key = || PrivateKeyDer::from_pem_slice(self.private_key.as_bytes()).ok();
+        // This compares the public keys.
+        CertifiedKey::from_der(vec![own.clone()], key()?, &default_provider()).ok()?;
+        Uuid::parse_str(&self.machine_id).ok()?;
+        Some(OwnIdentity {
+            address: Address::read(&self.address)?,
+            certificate: own,
+            private_key: key()?,
+            authority: sha_256(&certificate(&self.certificate_authority)?),
+        })
+    }
+
+    /// NOTE: `None` without a cause, because the error of the library can have a part of the text.
+    fn read(text: &[u8]) -> Option<Self> {
+        let identity: Self = infra_protocol::read(text)?;
+        let is_good = identity.format_version == FORMAT_VERSION && identity.open().is_some();
+        is_good.then_some(identity)
+    }
+}
+
 #[derive(Debug)]
 pub enum Error {
     /// The file that exists.
     JoinedBefore(PathBuf),
-    OtherJoin,
+    /// Another `join`, or an Agent that runs. With the folder that it uses.
+    OtherJoin(PathBuf),
+    NotReadable(PathBuf, io::Error),
+    NoIdentity(PathBuf),
     NotWritable(PathBuf, io::Error),
 }
 
@@ -39,12 +85,24 @@ impl fmt::Display for Error {
         match self {
             Self::JoinedBefore(file) => write!(
                 formatter,
-                "This Machine joined Infra before. Its identity is {}.",
+                "This Machine joined Infra before. Its identity is {}. This command starts the Agent: {START_COMMAND}",
                 file.display()
             ),
-            Self::OtherJoin => {
-                formatter.write_str("Another infra-agent join runs on this Machine now.")
-            }
+            Self::OtherJoin(folder) => write!(
+                formatter,
+                "Another infra-agent runs on this Machine now and uses {}. This command stops the Agent: {STOP_COMMAND}",
+                folder.display()
+            ),
+            Self::NotReadable(file, cause) => write!(
+                formatter,
+                "The Agent cannot read {}: {cause}. It needs root and a Machine that joined Infra.",
+                file.display()
+            ),
+            Self::NoIdentity(file) => write!(
+                formatter,
+                "The Agent cannot use {}. It is no identity that this version knows.",
+                file.display()
+            ),
             Self::NotWritable(path, cause) => write!(
                 formatter,
                 "The Agent cannot write {}: {cause}. Only root can write there.",
@@ -56,7 +114,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The folder of the Agent, which no other `join` can open until this goes away.
+/// The folder of the Agent, which no other `join` or `run` can open until this goes away.
 pub struct Folder {
     path: PathBuf,
     /// The folder itself has the lock, so no lock file stays behind.
@@ -73,11 +131,7 @@ impl Folder {
             }
             _ => {}
         }
-        let lock = File::open(path).map_err(not_writable)?;
-        lock.try_lock().map_err(|error| match error {
-            TryLockError::WouldBlock => Error::OtherJoin,
-            TryLockError::Error(error) => not_writable(error),
-        })?;
+        let lock = lock(path, not_writable)?;
         let file = path.join(FILE);
         // Not `exists`, which follows a link and says nothing about a failure.
         match std::fs::symlink_metadata(&file) {
@@ -89,6 +143,26 @@ impl Folder {
             .map_err(not_writable)?;
         let path = path.to_owned();
         Ok(Self { path, lock })
+    }
+
+    /// For an Agent that joined. It changes nothing.
+    pub fn open_joined(path: &Path) -> Result<(Self, Identity), Error> {
+        let file = path.join(FILE);
+        let not_readable = |cause| Error::NotReadable(file.clone(), cause);
+        let lock = lock(path, not_readable)?;
+        let text = std::fs::read(&file).map_err(not_readable)?;
+        let identity = Identity::read(&text).ok_or(Error::NoIdentity(file))?;
+        let path = path.to_owned();
+        Ok((Self { path, lock }, identity))
+    }
+
+    /// Replaces the identity in one step. NOTE: when this fails, the file has the old identity or the new one.
+    pub fn replace(&self, identity: &Identity) -> Result<(), Error> {
+        let file = self.path.join(FILE);
+        let written = self.new_file()?.put(identity, &file);
+        written
+            .and_then(|()| self.lock.sync_all())
+            .map_err(|error| Error::NotWritable(file, error))
     }
 
     /// Makes the file and takes its room before the Agent connects, so that a folder that nobody can write, or a full
@@ -115,7 +189,16 @@ impl Folder {
     }
 }
 
-/// The file before it has its name. Without `save`, it goes away.
+fn lock(folder: &Path, failed: impl Fn(io::Error) -> Error) -> Result<File, Error> {
+    let lock = File::open(folder).map_err(&failed)?;
+    lock.try_lock().map_err(|error| match error {
+        TryLockError::WouldBlock => Error::OtherJoin(folder.to_owned()),
+        TryLockError::Error(error) => failed(error),
+    })?;
+    Ok(lock)
+}
+
+/// The file before it has its name. Without `save` or `replace`, it goes away.
 pub struct NewFile<'a> {
     folder: &'a Folder,
     path: PathBuf,
@@ -124,23 +207,25 @@ pub struct NewFile<'a> {
 
 impl NewFile<'_> {
     /// After a power failure, the file is there with all of its content, or it is not there.
-    pub fn save(mut self, identity: &Identity) -> Result<(), Error> {
+    pub fn save(self, identity: &Identity) -> Result<(), Error> {
         let file = self.folder.path.join(FILE);
-        let written = serde_json::to_vec_pretty(identity)
-            .map_err(io::Error::from)
-            .and_then(|text| {
-                self.file.rewind()?;
-                self.file.write_all(&text)?;
-                self.file.set_len(text.len() as u64)
-            })
-            .and_then(|()| self.file.sync_all())
-            .and_then(|()| std::fs::rename(&self.path, &file))
-            .and_then(|()| {
-                let synced = self.folder.lock.sync_all();
-                // A failed join leaves no identity, or the next one says that this Machine joined before.
-                synced.inspect_err(|_| drop(std::fs::remove_file(&file)))
-            });
+        let folder = self.folder;
+        let written = self.put(identity, &file).and_then(|()| {
+            let synced = folder.lock.sync_all();
+            // A failed join leaves no identity, or the next one says that this Machine joined before.
+            synced.inspect_err(|_| drop(std::fs::remove_file(&file)))
+        });
         written.map_err(|error| Error::NotWritable(file, error))
+    }
+
+    /// Writes the identity and gives the file its name. The folder is not on the disk yet.
+    fn put(mut self, identity: &Identity, file: &Path) -> io::Result<()> {
+        let text = serde_json::to_vec_pretty(identity)?;
+        self.file.rewind()?;
+        self.file.write_all(&text)?;
+        self.file.set_len(text.len() as u64)?;
+        self.file.sync_all()?;
+        std::fs::rename(&self.path, file)
     }
 }
 

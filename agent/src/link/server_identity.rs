@@ -3,11 +3,12 @@
 use std::sync::Arc;
 
 use infra_protocol::SERVER_NAME;
+use rustls::client::Resumption;
 use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::crypto::{CryptoProvider, verify_tls13_signature};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::version::TLS13;
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, Error, RootCertStore, SignatureScheme,
@@ -17,17 +18,27 @@ use super::sha_256;
 use crate::proof::Fingerprint;
 
 /// The settings for a connection to the Server whose authority has this fingerprint. Only TLS 1.3.
-pub fn tls(fingerprint: Fingerprint) -> Result<ClientConfig, Error> {
+/// `own` is the certificate and the key of an Agent that joined.
+pub fn tls(
+    fingerprint: Fingerprint,
+    own: Option<(CertificateDer<'static>, PrivateKeyDer<'static>)>,
+) -> Result<ClientConfig, Error> {
     let provider = Arc::new(default_provider());
     let check = ServerCheck {
         fingerprint,
         provider: provider.clone(),
     };
-    Ok(ClientConfig::builder_with_provider(provider)
+    let builder = ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&TLS13])?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(check))
-        .with_no_client_auth())
+        .with_custom_certificate_verifier(Arc::new(check));
+    let mut config = match own {
+        Some((certificate, key)) => builder.with_client_auth_cert(vec![certificate], key)?,
+        None => builder.with_no_client_auth(),
+    };
+    // A session that continues has no new check of the two certificates.
+    config.resumption = Resumption::disabled();
+    Ok(config)
 }
 
 #[derive(Debug)]

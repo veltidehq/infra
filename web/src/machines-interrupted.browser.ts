@@ -58,6 +58,9 @@ test('a hidden page does not ask, and shows the Machine when it is visible again
 	await setVisibility(page, 'visible');
 	await expect.poll(() => server.machines.asked).toBe(asked + 1);
 	await expect(rows(page)).toHaveCount(1);
+	server.machines.all.push(machine('web-02'));
+	await letTimePass(page);
+	await expectSeen(list(page).getByText('1 new Machine joined'));
 });
 
 test('a session that ended leads to the sign-in page at the next question', async ({

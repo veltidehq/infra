@@ -5,7 +5,7 @@ arch: ${ARCH}
 platform: linux
 section: admin
 maintainer: Veltide
-description: The Agent of Infra, which joins this Machine to an Infra Server.
+description: The Agent of Infra, which connects this Machine to an Infra Server.
 license: Apache-2.0
 contents:
   - src: ${PROGRAM}
@@ -15,3 +15,12 @@ contents:
       mode: 0755
       owner: root
       group: root
+  - src: deploy/agent/infra-agent.service
+    dst: /usr/lib/systemd/system/infra-agent.service
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+scripts:
+  postinstall: deploy/agent/postinstall.sh
+  preremove: deploy/agent/preremove.sh

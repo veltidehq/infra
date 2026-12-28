@@ -7,10 +7,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::{sleep, timeout};
 
-use super::{assert_joined, authority, delay, join_refusal, wait_for_delayed_write};
+use super::{assert_joined, authority, delay, join, join_refusal, wait_for_delayed_write};
 use crate::history::entries;
 use crate::joining::new_proof;
-use crate::pretend_agent::{JOIN, Joined, PretendAgent, ask, connect, join_and_leave};
+use crate::pretend_agent::{
+    JOIN, Joined, PretendAgent, ask, connect, join_and_leave, settings, shown,
+};
 use crate::running_infra::{Infra, assert_no_secret, guard};
 use crate::{TestResult, refused, secrets, signed_in_browser};
 
@@ -41,10 +43,14 @@ async fn wait_for_lock(infra: &Infra) -> TestResult {
     Ok(())
 }
 
-async fn wait_for_refusal(infra: &Infra) -> TestResult {
+async fn wait_for_refusals(infra: &Infra, number: usize) -> TestResult {
     let begin = Instant::now();
-    while entries(infra).await?.last().map(String::as_str) != Some(REFUSED) {
-        assert!(begin.elapsed() < WAIT_LIMIT, "the refusal has no entry");
+    let is_refused = |entry: &&String| *entry == REFUSED;
+    while entries(infra).await?.iter().filter(is_refused).count() != number {
+        assert!(
+            begin.elapsed() < WAIT_LIMIT,
+            "refusal {number} has no entry"
+        );
         sleep(Duration::from_millis(50)).await;
     }
     Ok(())
@@ -207,7 +213,7 @@ async fn container_an_agent_that_leaves_does_not_hide_its_refusal() -> TestResul
     // Time for the Server to see the end of the connection, while the join still waits.
     sleep(Duration::from_millis(500)).await;
     withdrawal.commit().await?;
-    wait_for_refusal(&infra).await?;
+    wait_for_refusals(&infra, 1).await?;
     assert_joined(&infra, 0, "after the Agent left").await?;
     let mut secrets = secrets(&[&password], &[&browser]);
     secrets.extend(proof.secrets());
@@ -215,22 +221,29 @@ async fn container_an_agent_that_leaves_does_not_hide_its_refusal() -> TestResul
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }
 
-/// The end of the connection comes with the request, so the Server reads both at the same time.
+/// The end of the connection comes with the request, so the Server reads both at the same time. A client that shows the
+/// certificate of an Agent must not stay hidden either.
 #[tokio::test]
 async fn container_an_agent_that_leaves_with_its_request_does_not_hide_its_refusal() -> TestResult {
     let infra = Infra::start("agent_leaves_at_once").await?;
     let password = infra.set_password()?;
     let mut browser = signed_in_browser(&infra, &password).await?;
     let proof = new_proof(&mut browser, &infra.database, "7 days").await?;
+    let (joined_agent, joined) = join(&infra, &proof.token, "web-01").await?;
     let withdrawn = sqlx::query(WITHDRAW).bind(proof.id);
     withdrawn.execute(&infra.database.pool).await?;
     let agent = PretendAgent::new()?;
-    let body = agent.body(&proof.token, "web-01").to_string();
-    join_and_leave(&infra.agent_port, &authority(&infra).await?, &body)?;
-    wait_for_refusal(&infra).await?;
+    let body = agent.body(&proof.token, "web-02").to_string();
+    let own = shown(&[&joined.certificate], &joined_agent.key)?;
+    for (number, own) in [(1, None), (2, Some(&own))] {
+        let settings = settings(&joined.authority, own)?;
+        join_and_leave(&infra.agent_port, settings, &body)?;
+        wait_for_refusals(&infra, number).await?;
+    }
     let mut secrets = secrets(&[&password], &[&browser]);
     secrets.extend(proof.secrets());
     secrets.extend(agent.secrets());
+    secrets.extend(joined_agent.secrets());
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }
 

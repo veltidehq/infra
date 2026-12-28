@@ -51,20 +51,20 @@ reason for each check.
 ## Layout
 
 - `api/openapi.yaml`: the API contract. Change it first, then run `npm run generate` in `web/`.
-- `protocol/`: the five operations, and the messages, limits and names of a join; later also the Plan and its comparison. No network, file or
+- `protocol/`: the five operations, the messages, limits and names of a join, of a request for work and of a renewal, and `read`, which reads each message; later also the Plan and its comparison. No network, file or
   database code. `modules.json` lists the crates that it may use.
 - `server/`: the Rust server. `src/<module>/`, `migrations/<number>_<module>_<what>.sql`, and `tests/` for
   tests of the whole program. `src/main/` has the settings and the database lock, which are a part of `main.rs`. `access` has the local account, sessions and permissions. `httpapi` has the routes and the access list.
 - `server/src/secrets/`: the master key and the only encryption. It has no table. A new kind of secret needs its own `Purpose`.
-- `server/src/machines/`: the certificate authority of the Server, which `main.rs` opens before the listeners, the certificates that it signs, the proofs to join, the join and the list.
-- `server/src/agentapi/`: the Agent port with its own TLS. One function there refuses each request without a valid certificate that is no join.
+- `server/src/machines/`: the certificate authority of the Server, which `main.rs` opens before the listeners, the certificates that it signs, the proofs to join, the join and the list. `agents.rs` has the check of an identity and the renewal, `client_certificate.rs` what a certificate says and when it ends.
+- `server/src/agentapi/`: the Agent port with its own TLS. One function there, `respond`, decides about each request. `client_check.rs` checks the client certificate in the handshake and permits one that ended, `places.rs` has the limits.
 - `server/src/history/`: the entries of the History, the limit of refusals and the list. `history::record` is the only function that writes an entry.
-- `agent/`: the program on each Machine, which runs as root. Now it has only the command `join`: `link/` is the connection and the check of the
-  Server, `identity.rs` the file with the key. `pretend_server.rs` is a Server with real TLS for its unit tests.
+- `agent/`: the program on each Machine, which runs as root. `join.rs` and `run.rs` are its two commands: `link/` is the connection and the check of the
+  Server, `identity.rs` the file with the key, `service.rs` the start of the systemd service. `pretend_server.rs` is a Server with real TLS for its unit tests.
 - `web/`: the SvelteKit interface. The server sends the static files of `web/build/`.
   `src/app.css` has the design tokens, `src/lib/text.ts` all UI text, `src/lib/shell/` the layout and the sign-in page, `src/lib/api/` the client and `src/lib/ui/` the shadcn components.
 - `okteto.yaml` and `deploy/dev/`: the dev loop and the deployment for the end-to-end tests, never for an install.
-- `deploy/`: the Dockerfile, the Compose file and `agent/nfpm.yaml` for the packages of the Agent. `README.md` says how to start Infra and lists the settings.
+- `deploy/`: the Dockerfile, the Compose file, and in `agent/` the packages of the Agent with its service and their two scripts. `README.md` says how to start Infra and lists the settings.
 - Planned: `talos-reader/`, and charts in `deploy/`.
 
 ## Agent safety

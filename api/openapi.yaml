@@ -422,6 +422,8 @@ components:
         refusal:
           type: [string, "null"]
           description: The error code of the refusal, or `unknown` when it had none. `null` when the change was done.
+          # The codes that no operation here has: a join at the Agent port that Infra refused. Tests compare them with the Server and the words.
+          x-agent-port-codes: [proof_ended, proof_withdrawn, proof_unknown]
         is_limit_reached:
           type: boolean
           description: Whether more refusals with this code can follow without an entry, until 10 minutes after the first one.

@@ -54,6 +54,8 @@ async fn assert_proves_the_server(infra: &Infra) -> TestResult<Vec<u8>> {
 async fn container_the_agent_port_proves_the_server_with_tls_1_3() -> TestResult {
     let mut infra = Infra::start("proves_itself").await?;
     let first = assert_proves_the_server(&infra).await?;
+    let listens = format!("\"agent_listen\":\"{}\"", infra.agent_port);
+    assert!(infra.log()?.contains(&listens), "another address");
     let own = authority(&infra).await?;
     connect_with(&infra.agent_port, &own, &TLS13).await?;
     let older = connect_with(&infra.agent_port, &own, &TLS12).await;
@@ -138,7 +140,7 @@ async fn container_a_silent_agent_connection_ends_in_time() -> TestResult {
         let stream = TcpStream::connect(port).await?;
         sleep(CONNECTION_LIMIT / 2).await;
         let stream = shake_hands(stream, &authority, &TLS13).await?;
-        assert_ends_in_time("a late handshake", stream, begin, "").await
+        assert_ends_in_time("a late handshake", stream, begin, &half_a_body).await
     };
     let (without_tls, late_tls, silent, head, body, slow) = tokio::join!(
         without_tls,

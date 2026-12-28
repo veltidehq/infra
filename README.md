@@ -8,7 +8,7 @@ The machine counterpart to Armoury. Armoury shows which shipped software is vuln
 
 Container images and application packages belong to Dependencies.
 
-Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Infra then shows its name and nothing more: it finds no vulnerability and updates nothing yet.
+Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Its Agent then stays connected. Infra shows its name and nothing more: it finds no vulnerability and updates nothing yet.
 
 ## Start Infra
 
@@ -83,12 +83,13 @@ A new Machine needs a proof to join, with an end date of at most 365 days from n
 The proof goes through the standard input, because `sudo` writes the arguments of a command to the system log and each user of the Machine can see them. Your shell possibly keeps the command in its history: remove it there, or withdraw the proof when all Machines joined.
 
 - **The Agent checks the Server first.** The proof has the fingerprint of the certificate authority of Infra. The Agent sends nothing to another Server: "This is not the Server that made the proof."
-- **The private key stays on the Machine.** The Agent saves it with its certificate in `/var/lib/infra-agent/identity.json`, which only root can read. The certificate ends after 90 days, and this version cannot renew it.
+- **The private key stays on the Machine.** The Agent saves it with its certificate in `/var/lib/infra-agent/identity.json`, which only root can read. The certificate ends after 90 days, and the Agent renews it by itself: see [The Agent on a Machine](#the-agent-on-a-machine).
 - **The name of a Machine** is its host name: 1 to 64 letters, digits, `.`, `-` or `_`.
 - **Each join makes a new Machine,** also with the same name, address or key. Infra never changes or replaces an existing one, and this version cannot remove one.
-- **To join again,** delete `/var/lib/infra-agent/identity.json` on the Machine and run a new command. The old row stays in the list. Delete this file also before you make an image of a Machine, or each copy has the same private key. The removal of the package does not delete it.
+- **To join again,** stop the Agent first with `sudo systemctl stop infra-agent`. Then delete `/var/lib/infra-agent/identity.json` on the Machine and run a new command. The old row stays in the list. The removal of the package does not delete this file.
+- **Before you make an image of a Machine,** stop the Agent and delete the same file, or each copy has the same private key and is the same Machine for Infra. Each copy then needs its own join.
 - **"Infra possibly added this Machine"** means that the answer was lost after the request. Look at the page Machines before you try again.
-- Nothing of the Agent runs after the join in this version.
+- **After the join, the Agent runs.** The command starts the service `infra-agent`, now and at each start of the Machine. When this fails, the Machine joined all the same, and the message has the command that starts the service.
 
 About the proofs, which are also in Settings, Joining:
 
@@ -98,12 +99,25 @@ About the proofs, which are also in Settings, Joining:
 - To create or withdraw a proof, you need a sign-in from the last 15 minutes. The page asks for the password again.
 - The list shows an ended proof for 30 days. Its row stays in the database.
 
+### The Agent on a Machine
+
+The Agent is the systemd service `infra-agent`. It connects to Infra and asks for work, again and again. In this version Infra has no work, so the Agent changes nothing on the Machine. It opens no port, and it uses no HTTP proxy.
+
+- **Look at it:** `systemctl status infra-agent`, and its log with `journalctl -u infra-agent`. The log has a line when the connection works, and one when it fails or fails for another reason. It has no line for each try. The first line can come after a minute, because Infra holds the first request so long.
+- **Stop and start it:** `sudo systemctl stop infra-agent` and `sudo systemctl enable --now infra-agent`. The service starts only when the Machine joined.
+- **After an upgrade** of the package, a service that runs starts again with the new program. An upgrade from a version without the service does not start it: run `sudo systemctl enable --now infra-agent` one time.
+- **After a removal and a new installation,** the Machine still has its identity, so it needs no new join. Run the same command. The removal stops and disables the service.
+- **When Infra is away,** the Machine works normally, and the Agent tries again. It waits longer after each failure, up to 5 minutes. So after a long stop of Infra, an Agent can need 5 minutes to come back. `sudo systemctl restart infra-agent` tries at once.
+- **The certificate** ends after 90 days. When less than 30 days remain by the clock of Infra, the Agent gets a new one for the same key. An Agent that was off for longer renews it at its next start: a certificate that ended opens only the renewal. So who has a copy of `identity.json` is this Machine for Infra without an end, and this version cannot lock an identity out. Keep the file out of backups that other people can read.
+- **Without systemd,** for example in a container, `join` starts nothing. Run `infra-agent run` as root. Only one Agent can run on a Machine. As the first process of a container it does not see a stop signal, so start such a container with `--init`.
+
 ### The Agent port
 
-Agents connect to a port of their own, 8443. It has its own TLS 1.3 with the certificate authority of Infra, so do not put a proxy before it that ends TLS. It answers only a join. Each other request gets 401.
+Agents connect to a port of their own, 8443. It has its own TLS 1.3 with the certificate authority of Infra, so do not put a proxy before it that ends TLS. A proxy that only passes TCP on must permit 90 seconds without data, because Infra holds a request for 60 seconds. The port answers three requests: a join, which needs a proof, and the request for work and the renewal of an Agent, which need its certificate. Each other request gets 401 without a certificate and 404 with a good one. Infra compares the identity in a certificate with its database at each request.
 
 - **`INFRA_AGENT_ADDRESS`** is the host and the port in the command. Without it, the command has the host of `INFRA_URL` with the port 8443. After a start with the defaults, this is `127.0.0.1:8443`, which only the host of Infra itself can use: set it for other Machines, for example `INFRA_AGENT_ADDRESS=infra.example:8443`. Agents do not compare the address with the certificate, so it can change later.
-- **Who can delay a join:** the port takes 100 connections at a time and gives each one 10 seconds. So a person who can reach the port can fill it with silent connections, and a join then waits for a free place. After 10 seconds without one, the command stops with "The Agent cannot connect to Infra". It sent nothing then, so you can run it again. Nobody can stop the web interface in this way. Permit the port 8443 in the firewall only for the networks of your Machines. With Docker, a published port goes past the rules of `ufw`: put the rule in the chain `DOCKER-USER`, or in a firewall before the host. A rule for the number of connections from one address helps too.
+- **Who can delay a join or an Agent:** the port takes 100 connections without a certificate at a time and gives each one 10 seconds. A new connection of an Agent is one of them until its handshake ends. So a person who can reach the port can fill it with silent connections, and a join or an Agent then waits for a free place. An Agent tries again by itself. After 10 seconds without one, the command `join` stops with "The Agent cannot connect to Infra". It sent nothing then, so you can run it again. Nobody can stop the web interface in this way. Permit the port 8443 in the firewall only for the networks of your Machines. With Docker, a published port goes past the rules of `ufw`: put the rule in the chain `DOCKER-USER`, or in a firewall before the host. A rule for the number of connections from one address helps too.
+- **Open connections:** Infra holds the request of each Agent for 60 seconds, so each Agent keeps one connection open. One Agent can have at most 10. Each connection needs an open file: the Compose file permits 65,536. Without a container, set the limit of open files (`ulimit -n`) to at least 10 for each of your Machines, and 1,000 more for the rest of Infra.
 
 ### The History
 
@@ -120,6 +134,7 @@ What the History does not show:
 - **A change that Infra can read and does not do:** a new proof to join with an end date that is not permitted, or the withdrawal of a proof that does not exist.
 - **Which proof to join an entry is for:** an entry says only that a person created or withdrew one, and when.
 - **Which Machine joined:** the entry says "Machine joined" and "Agent of a Machine". The database has the Machine of the entry, and a later version shows it.
+- **The renewal of a certificate:** it gives no new right and changes no row. The log of the Server has a line with the ID of the Machine.
 - **Requests to the Agent port that are no join,** and joins that Infra cannot read. Of the joins that Infra refuses, only one with a proof that ended, was withdrawn or is unknown has an entry.
 - **A request to an address that Infra does not have, or with a method that the address does not permit:** it can change nothing, so its refusal has no entry.
 - **A refusal that the database cannot save:** the log then has a warning with the action and the code.
