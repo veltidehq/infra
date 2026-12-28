@@ -9,34 +9,45 @@ use crate::machine_container::{
 use crate::running_infra::Infra;
 
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
-/// With this file, each call fails.
+/// With this file, the service does not start and does not stop.
 const FAILS: &str = "/systemctl.fails";
 /// At the start of the service, the Agent needs the file, and the lock that `join` had.
 const PRETEND_SYSTEMCTL: &str = "#!/bin/sh
 echo \"$*\" >> /systemctl.calls
-case \"$1\" in enable)
+case \"$1\" in restart)
     test -s /var/lib/infra-agent/identity.json && echo 'the identity is there' >> /systemctl.calls
     flock --nonblock /var/lib/infra-agent true && echo 'the lock is free' >> /systemctl.calls
 esac
-test ! -e /systemctl.fails
+case \"$1\" in enable | daemon-reload) exit 0 ;; esac
+test ! -e /systemctl.fails && exit 0
+echo 'a pretend cause' >&2
+exit 1
 ";
+/// What a person must read when the service does not start.
+const CAUSE: &str = "a pretend cause";
 const RELOAD: &str = "daemon-reload";
 const RESTART: &str = "try-restart infra-agent.service";
 const DISABLE: &str = "disable --now infra-agent.service";
-const START: [&str; 3] = [
-    "enable --now infra-agent.service",
+/// A restart and not only a start, because an Agent with an older identity can still run.
+const START: [&str; 4] = [
+    "enable infra-agent.service",
+    "restart infra-agent.service",
     "the identity is there",
     "the lock is free",
 ];
 const START_COMMAND: &str = "sudo systemctl enable --now infra-agent";
-/// What the service must say. Story 1.8 decides about a sandbox.
-const LINES: [&str; 6] = [
-    "ExecStart=/usr/bin/infra-agent run",
-    "ConditionPathExists=/var/lib/infra-agent/identity.json",
-    "Restart=always",
-    "RestartSec=30",
-    "After=network.target",
-    "WantedBy=multi-user.target",
+/// What the service must say, with its section, because systemd ignores a line in another one. Story 1.8 decides about a
+/// sandbox.
+const LINES: [[&str; 2]; 6] = [
+    ["[Unit]", "After=network.target"],
+    [
+        "[Unit]",
+        "ConditionPathExists=/var/lib/infra-agent/identity.json",
+    ],
+    ["[Service]", "ExecStart=/usr/bin/infra-agent run"],
+    ["[Service]", "Restart=always"],
+    ["[Service]", "RestartSec=30"],
+    ["[Install]", "WantedBy=multi-user.target"],
 ];
 
 /// A Machine that looks as if systemd runs on it.
@@ -46,6 +57,18 @@ fn machine_with_systemd(image: &str, name: &str) -> TestResult<Machine> {
     machine.write(SYSTEMCTL, PRETEND_SYSTEMCTL)?;
     machine.say(&["chmod", "755", SYSTEMCTL])?;
     Ok(machine)
+}
+
+/// Each line of the service with its section.
+fn with_sections(service: &str) -> Vec<[&str; 2]> {
+    let mut section = "";
+    let lines = service.lines().map(|line| {
+        if line.starts_with('[') {
+            section = line;
+        }
+        [section, line]
+    });
+    lines.collect()
 }
 
 /// Each call since the last question.
@@ -90,8 +113,8 @@ async fn container_the_package_and_the_join_control_the_service() -> TestResult 
         assert_eq!(calls(&machine)?, [RELOAD, RESTART], "{ending}: install");
         let service = machine.say(&["cat", SERVICE])?;
         for line in LINES {
-            let has_line = service.lines().any(|one| one == line);
-            assert!(has_line, "{ending}: no {line} in:\n{service}");
+            let has_line = with_sections(&service).contains(&line);
+            assert!(has_line, "{ending}: no {line:?} in:\n{service}");
         }
         assert!(!service.contains("network-online"), "{service}");
 
@@ -131,10 +154,25 @@ async fn container_the_package_and_the_join_control_the_service() -> TestResult 
         assert_eq!(code, Some(1), "{ending}: {said}");
         assert!(said.contains(&joined), "{ending}: {said}");
         assert!(said.contains(START_COMMAND), "{ending}: {said}");
+        assert!(said.contains(CAUSE), "{ending}: {said}");
         assert_eq!(calls(&machine)?, START, "{ending}: a failed start");
         let is_new = Identity::read(&machine)? != identity;
         assert!(is_new, "{ending}: the identity of the second join");
         assert_eq!(infra.database.number(COUNTED).await?, number + 1);
+
+        // It also keeps no package on the Machine that is half installed or that nobody can remove.
+        machine.say(upgrade)?;
+        assert_eq!(calls(&machine)?, [RELOAD, RESTART], "{ending}: upgrade");
+        machine.say(remove)?;
+        assert!(calls(&machine)?.contains(&DISABLE.to_owned()), "{ending}");
+        let (code, _) = machine.attempt("root", &["test", "-e", PROGRAM])?;
+        assert_eq!(code, Some(1), "{ending}: the package stays");
+
+        // `systemctl` can be there without systemd, for example in an image. Then nobody calls it.
+        machine.say(&["rm", "-r", "/run/systemd/system"])?;
+        machine.install(ending, install)?;
+        machine.say(remove)?;
+        assert_eq!(calls(&machine)?, [""; 0], "{ending}: without systemd");
     }
     infra.stop_without_a_secret_in_the_log(&[proof]).await
 }

@@ -95,7 +95,8 @@ async fn container_an_expired_agent_renews_and_goes_on() -> TestResult {
     let is_same = Identity::read(&machine)? == renewed;
     assert!(is_same, "a second renewal");
     agent.stop()?;
-    infra.stop_without_a_secret_in_the_log(&[proof]).await
+    let secrets = [renewed.secrets()?, vec![proof]].concat();
+    infra.stop_without_a_secret_in_the_log(&secrets).await
 }
 
 #[tokio::test(flavor = "multi_thread")]

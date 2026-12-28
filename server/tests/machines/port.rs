@@ -10,10 +10,12 @@ use tokio::time::{sleep, timeout};
 use x509_parser::extensions::GeneralName;
 use x509_parser::parse_x509_certificate;
 
-use super::{ask_to_join, assert_joined, authority, join};
+use super::{ask_to_join, assert_joined, authority, delay, join};
 use crate::joining::new_proof;
-use crate::pretend_agent::{JOIN, SERVER_NAME, chain, connect, connect_with, shake_hands};
-use crate::running_infra::Infra;
+use crate::pretend_agent::{
+    JOIN, Joined, PretendAgent, SERVER_NAME, chain, connect, connect_with, shake_hands,
+};
+use crate::running_infra::{Answer, Infra};
 use crate::{TestResult, secrets, signed_in_browser};
 
 /// From the accept to the last byte of one connection.
@@ -184,6 +186,30 @@ async fn container_the_agent_port_ends_a_connection_after_its_answer_and_refuses
     }
     let key = [infra.master_key.clone()];
     infra.stop_without_a_secret_in_the_log(&key).await
+}
+
+/// Some clients end their own side after the request and then read. Else such a join succeeds, and nobody has its answer.
+#[tokio::test]
+async fn container_a_client_that_ended_only_its_own_side_gets_its_answer() -> TestResult {
+    let infra = Infra::start("ended_its_side").await?;
+    let password = infra.set_password()?;
+    let mut browser = signed_in_browser(&infra, &password).await?;
+    let proof = new_proof(&mut browser, &infra.database, "7 days").await?;
+    let agent = PretendAgent::new()?;
+    let body = agent.body(&proof.token, "web-01").to_string();
+    let length = body.len();
+    // So the Server sees the end of the other side before it has the answer.
+    delay(&infra, "INSERT ON machines.machines", 1.0).await?;
+    let mut stream = connect(&infra.agent_port, &authority(&infra).await?).await?;
+    let head = format!("POST {JOIN} HTTP/1.1\r\nHost: infra\r\nContent-Length: {length}\r\n\r\n");
+    stream.write_all((head + &body).as_bytes()).await?;
+    stream.shutdown().await?;
+    let said = String::from_utf8(read_until_end(&mut stream).await?)?;
+    Joined::read(&Answer::read(&said)?)?;
+    let mut secrets = secrets(&[&password], &[&browser]);
+    secrets.extend(proof.secrets());
+    secrets.extend(agent.secrets());
+    infra.stop_without_a_secret_in_the_log(&secrets).await
 }
 
 async fn silent_clients(infra: &Infra) -> TestResult<Vec<TcpStream>> {

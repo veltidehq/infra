@@ -70,6 +70,11 @@ async fn container_a_stop_waits_for_a_join_and_not_for_a_connection() -> TestRes
     half.write_all(format!("POST {JOIN} HTTP/1.1\r\n").as_bytes())
         .await?;
     half.flush().await?;
+    // The join of this one began, and its body never ends.
+    let mut without_body = connect(&infra.agent_port, &own).await?;
+    let head = format!("POST {JOIN} HTTP/1.1\r\nHost: infra\r\nContent-Length: 900\r\n\r\n{{");
+    without_body.write_all(head.as_bytes()).await?;
+    without_body.flush().await?;
 
     delay(&infra, "INSERT ON machines.machines", 1.0).await?;
     let agent = PretendAgent::new()?;
@@ -89,7 +94,7 @@ async fn container_a_stop_waits_for_a_join_and_not_for_a_connection() -> TestRes
     assert!(log.contains("Infra stopped"), "no clean stop");
     assert!(!log.contains("a request did not end in time"));
     assert_joined(&infra, 1, "after the stop").await?;
-    drop((without_tls, silent, half));
+    drop((without_tls, silent, half, without_body));
 
     let mut secrets = secrets(&[&password], &[&browser]);
     secrets.extend(proof.secrets());

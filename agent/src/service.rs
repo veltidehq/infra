@@ -6,8 +6,8 @@ use std::process::{Command, Stdio};
 /// systemd makes this folder at its start, as `sd_booted` checks it.
 const SYSTEMD_RUNS: &str = "/run/systemd/system";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
-const START: [&str; 3] = ["enable", "--now", "infra-agent.service"];
-/// The same for a person.
+const SERVICE: &str = "infra-agent.service";
+/// For a person. The Agent does not run then.
 pub const START_COMMAND: &str = "sudo systemctl enable --now infra-agent";
 pub const STOP_COMMAND: &str = "sudo systemctl stop infra-agent";
 
@@ -18,15 +18,24 @@ pub enum Started {
     Failed(String),
 }
 
-/// Starts the service now and at each start of the Machine.
+/// Starts the service now and at each start of the Machine. NOTE: `enable --now` keeps an Agent that still runs with an
+/// older identity, and its lock does not stop this join when somebody deleted the whole folder.
 pub fn start() -> Started {
     if !Path::new(SYSTEMD_RUNS).is_dir() {
         return Started::NoSystemd;
     }
-    let mut systemctl = Command::new(SYSTEMCTL);
-    match systemctl.args(START).stdin(Stdio::null()).output() {
-        Ok(output) if output.status.success() => Started::Yes,
-        Ok(output) => Started::Failed(String::from_utf8_lossy(&output.stderr).trim().to_owned()),
-        Err(error) => Started::Failed(format!("{SYSTEMCTL}: {error}")),
+    for verb in ["enable", "restart"] {
+        let mut systemctl = Command::new(SYSTEMCTL);
+        let cause = match systemctl
+            .args([verb, SERVICE])
+            .stdin(Stdio::null())
+            .output()
+        {
+            Ok(output) if output.status.success() => continue,
+            Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            Err(error) => format!("{SYSTEMCTL}: {error}"),
+        };
+        return Started::Failed(cause);
     }
+    Started::Yes
 }

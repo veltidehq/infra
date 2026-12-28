@@ -9,6 +9,8 @@ mod work;
 
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use rcgen::KeyPair;
 use rustls::sign::CertifiedKey;
 use serde_json::{Value, json};
@@ -91,7 +93,7 @@ impl Site {
     async fn join(&mut self, name: &str) -> TestResult<Agent> {
         let (agent, joined) = machines::join(&self.infra, &self.proof.token, name).await?;
         self.secrets.extend(agent.secrets());
-        self.secrets.extend(forms_in_a_log(&joined.certificate));
+        self.keep_secret(&joined.certificate);
         let PretendAgent { key, .. } = agent;
         let identity = sqlx::query_scalar(IDENTITY).bind(joined.machine_id);
         Ok(Agent {
@@ -100,6 +102,15 @@ impl Site {
             key,
             certificate: joined.certificate,
         })
+    }
+
+    /// The log must not have this certificate, also not a whole line of its PEM text.
+    fn keep_secret(&mut self, certificate: &[u8]) {
+        let text = STANDARD.encode(certificate);
+        let (lines, _) = text.as_bytes().as_chunks::<64>();
+        let lines = lines.iter().map(|line| String::from_utf8_lossy(line));
+        self.secrets.extend(lines.map(Into::into));
+        self.secrets.extend(forms_in_a_log(certificate));
     }
 
     async fn connect(&self, shown: Option<&CertifiedKey>) -> TestResult<Connection> {

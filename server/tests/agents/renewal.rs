@@ -91,6 +91,7 @@ async fn container_a_renewal_changes_only_the_end_date() -> TestResult {
         let shown = agent.shown()?;
         let answer = site.ask(Some(&shown), ["POST", RENEWAL], body).await?;
         let certificate = renewed(&answer)?;
+        site.keep_secret(&certificate);
         let (begin, _, serial) = dates(&certificate)?;
         assert_eq!(begin, dates(&agent.certificate)?.0, "the begin date");
         assert!(!serials.contains(&serial), "a serial number again");
