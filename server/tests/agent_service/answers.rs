@@ -67,7 +67,6 @@ async fn container_an_agent_refuses_an_unknown_operation_or_field() -> TestResul
     let mut server = ScriptedServer::start(&infra.agent_port, &signer, authority, answer).await?;
     let agent = Running::start(&machine)?;
     let mut times = Vec::new();
-    let mut lines = Vec::new();
     for number in 0..again + 2 {
         let asked = server.next().await?;
         assert_eq!(asked.path, WORK, "request {number}");
@@ -75,7 +74,6 @@ async fn container_an_agent_refuses_an_unknown_operation_or_field() -> TestResul
         let is_own = asked.certificate == identity.certificate()?;
         assert!(is_own, "request {number} with another certificate");
         times.push(asked.at);
-        lines.push(agent.log_lines(&identity)?);
     }
     let waits: Vec<_> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
     let one = Duration::from_secs(1);
@@ -96,13 +94,16 @@ async fn container_an_agent_refuses_an_unknown_operation_or_field() -> TestResul
     // The good answer ended the row, so the next failure is the first one again.
     let wait = waits[again];
     assert!(wait < one + SLACK, "the row went on: {waits:?}");
-    assert_eq!(lines[1], lines[2], "a line for each good answer");
-    let (before, after) = (lines[good - 1], lines[good + bad]);
-    assert!(after > before, "no line for the refused answers");
+    // NOTE: only now, because a command in a container can need more time than the Agent until its next answer.
+    agent.log_lines(&identity)?;
     let log = agent.log()?;
     assert!(!log.contains(marked), "the log has the text of an answer");
     let cause = "an answer that this Agent does not know (200)";
     assert!(log.contains(cause), "no cause: {log}");
+    // One line for each change: good answers, refused ones, the good one between them, and one more refused.
+    let changes = log.lines().map(|line| line.contains("is connected"));
+    let changes: Vec<_> = changes.take(4).collect();
+    assert_eq!(changes, [true, false, true, false], "{log}");
     let is_same = Identity::read(&machine)? == identity;
     assert!(is_same, "the identity changed");
     agent.stop()?;

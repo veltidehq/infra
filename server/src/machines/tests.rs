@@ -3,6 +3,18 @@
 use super::*;
 use axum::body::to_bytes;
 
+/// Does not compile with a new error until somebody adds it here. Then it also needs its row in `each_error`.
+fn has_a_row(error: &Error) {
+    match error {
+        Error::InvalidRequest | Error::EndNotPermitted | Error::NoProof => {}
+        Error::ProofEnded | Error::ProofWithdrawn | Error::ProofUnknown => {}
+        Error::IdentityUnknown | Error::CertificateExpired => {}
+        Error::LostAuthority | Error::MasterKeyDoesNotFit | Error::NoIdentity => {}
+        Error::Database(_) | Error::Random | Error::Certificate => {}
+        Error::Encryption(_) | Error::History(_) => {}
+    }
+}
+
 fn each_error() -> Vec<(Error, u16, &'static str)> {
     let encryption = Error::Encryption(secrets::Error::Encryption);
     vec![
@@ -28,6 +40,7 @@ fn each_error() -> Vec<(Error, u16, &'static str)> {
 #[tokio::test]
 async fn each_error_has_its_status_and_code() {
     for (error, status, code) in each_error() {
+        has_a_row(&error);
         let name = error.to_string();
         let answer = error.into_response();
         assert_eq!(answer.status().as_u16(), status, "{name}");

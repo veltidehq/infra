@@ -5,7 +5,7 @@ use std::time::Instant;
 use serde_json::json;
 use x509_parser::parse_x509_certificate;
 
-use super::{AT_ONCE, RENEWAL, Site, WORK, assert_held, assert_no_work, body, renewed, said};
+use super::{AT_ONCE, HOLD, RENEWAL, Site, WORK, assert_held, assert_no_work, body, renewed, said};
 use crate::history::entries;
 use crate::machines::assert_set_by_the_server;
 use crate::pretend_agent::{JOIN, Joined, shown};
@@ -154,6 +154,9 @@ async fn container_a_renewal_is_due_in_the_last_30_days() -> TestResult {
         let shown = agent.shown_with(&own, &fields)?;
         waiting.push((site.begin_work(&shown).await?, is_due));
     }
+    // Else an Agent whose renewal fails asks again too soon.
+    let streams = waiting.iter_mut().map(|(stream, _)| stream);
+    assert_held(streams, HOLD - AT_ONCE).await?;
     for (stream, is_due) in waiting {
         assert_no_work(&Answer::read(&said(stream).await?)?, is_due)?;
     }

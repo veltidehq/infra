@@ -229,7 +229,11 @@ fn a_replace_that_fails_keeps_the_old_identity() {
     assert!(read() == before, "the file changed");
     std::fs::remove_dir(path.join(NEW_FILE)).unwrap();
 
+    let number = || std::fs::metadata(path.join(FILE)).unwrap().ino();
+    let old_file = number();
     folder.replace(&new).unwrap();
+    // A write into the old file can stop in the middle, and leaves a part of an identity.
+    assert_ne!(number(), old_file, "not one step");
     assert_eq!(files(&path), [FILE]);
     assert_eq!(mode(&path.join(FILE)), 0o600);
     drop(folder);

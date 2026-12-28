@@ -207,11 +207,16 @@ async fn each_certificate_waits_longer_than_the_server_holds_a_request() {
         for _ in 0..count {
             agent.step(&mut log).await;
         }
+        let lines = Lines::default();
+        let _follows = lines.follow();
         let start = Instant::now();
         agent.step(&mut log).await;
         let time = start.elapsed();
         tokio::time::resume();
         assert!(time > HOLD + Duration::from_secs(20), "{count}: {time:?}");
+        // No answer is a failure too, with its line and a growing wait.
+        let state = (agent.failures, lines.count("Infra gave no answer"));
+        assert_eq!(state, (1, 1), "{count}");
     }
 }
 
@@ -240,22 +245,23 @@ async fn the_log_has_one_line_for_each_change() {
     let of_another_key = authority.agent_certificate(&new_key());
     let away = || refusal(503, "not_ready");
     let unknown = || refusal(403, "identity_unknown");
-    // Each answer, and how many lines then say: connected, not connected, no new certificate.
+    // Each answer, how many lines then say: connected, not connected, no new certificate, and the failures in a row.
     let steps = [
-        (work(false), [1, 0, 0]),
-        (work(false), [1, 0, 0]),
-        (away(), [1, 1, 0]),
-        (away(), [1, 1, 0]),
-        (unknown(), [1, 2, 0]),
-        (work(false), [2, 2, 0]),
-        (unknown(), [2, 3, 0]),
-        (work(true), [3, 3, 0]),
-        (renewal(&of_another_key), [3, 3, 1]),
-        (work(true), [3, 3, 1]),
-        (renewal(&new), [3, 3, 1]),
-        (work(true), [3, 3, 1]),
-        (renewal(&of_another_key), [3, 3, 2]),
+        (work(false), [1, 0, 0], 0),
+        (work(false), [1, 0, 0], 0),
+        (away(), [1, 1, 0], 1),
+        (away(), [1, 1, 0], 2),
+        (unknown(), [1, 2, 0], 3),
+        (work(false), [2, 2, 0], 0),
+        (unknown(), [2, 3, 0], 1),
+        (work(true), [3, 3, 0], 0),
+        (renewal(&of_another_key), [3, 3, 1], 1),
+        (work(true), [3, 3, 1], 0),
+        (renewal(&new), [3, 3, 1], 0),
+        (work(true), [3, 3, 1], 0),
+        (renewal(&of_another_key), [3, 3, 2], 1),
     ];
+    let steps = steps.map(|(answer, lines, failures)| (answer, (lines, failures)));
     let (answers, expected): (Vec<_>, Vec<_>) = steps.into_iter().unzip();
     let server = ServerOfAgents::start(&authority, answers);
     let mut agent = agent(&place, &authority, &key, &server.address);
@@ -264,7 +270,8 @@ async fn the_log_has_one_line_for_each_change() {
     for (number, expected) in expected.into_iter().enumerate() {
         agent.step(&mut log).await;
         let texts = ["is connected", "is not connected", "no new certificate"];
-        assert_eq!(texts.map(|text| lines.count(text)), expected, "{number}");
+        let state = (texts.map(|text| lines.count(text)), agent.failures);
+        assert_eq!(state, expected, "{number}");
     }
     // Without its cause, a line says the same about a refused answer and about a Server that is away.
     for (cause, count) in [

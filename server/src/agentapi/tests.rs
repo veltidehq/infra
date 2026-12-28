@@ -37,8 +37,11 @@ async fn ask_with(
     say(stream, head, body).await
 }
 
-async fn say(mut stream: TlsStream<TcpStream>, head: &str, body: &str) -> String {
-    let request = request(head, body);
+async fn say(stream: TlsStream<TcpStream>, head: &str, body: &str) -> String {
+    send(stream, &request(head, body)).await
+}
+
+async fn send(mut stream: TlsStream<TcpStream>, request: &str) -> String {
     // A Server that refuses the certificate can end the connection before this.
     let _ = stream.write_all(request.as_bytes()).await;
     let _ = stream.flush().await;
@@ -126,6 +129,29 @@ async fn no_log_and_no_answer_has_a_part_of_a_join() {
     })
     .await;
     assert_no_secret(&log, &secrets);
+}
+
+/// Such a request does not name its length, so only a count of its bytes can stop it.
+#[tokio::test]
+async fn a_request_in_chunks_has_the_same_limit() {
+    let authority = authority();
+    let certificate = CertificateDer::from_pem_slice(authority.pem().as_bytes()).unwrap();
+    let pool = PgPool::connect_lazy("postgres://infra@127.0.0.1:1/infra").unwrap();
+    let port = AgentPort::new(pool, authority, TaskTracker::new()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let runs = tokio::spawn(port.serve(listener));
+    let good = serde_json::to_string(&join_request().0).unwrap();
+    for (size, status) in [(JOIN_LIMIT, 503), (JOIN_LIMIT + 1, 400)] {
+        let head = format!("POST {JOIN_PATH} HTTP/1.1\r\nHost: infra");
+        let body = format!("{size:x}\r\n{good:size$}\r\n0\r\n\r\n");
+        let request = format!("{head}\r\nTransfer-Encoding: chunked\r\n\r\n{body}");
+        let stream = TcpStream::connect(address).await.unwrap();
+        let answer = send(shake_hands(stream, &certificate, None).await, &request).await;
+        let expected = format!("HTTP/1.1 {status} ");
+        assert!(answer.starts_with(&expected), "{size} bytes: {answer}");
+    }
+    runs.abort();
 }
 
 /// Ends when the program would wait for so many tasks.

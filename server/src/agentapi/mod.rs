@@ -160,9 +160,8 @@ impl AgentPort {
             let answer = self.respond(request.map(Body::new), shown, &place, &join_runs);
             async { Ok::<_, Infallible>(answer.await) }
         });
+        // NOTE: `half_close` answers a client that ended only its own side, but keeps the place of an Agent that left.
         // An error here is a client that left or sent no HTTP.
-        // NOTE: without `half_close`, hyper gives no answer to a client that only ended its own side. With it, the request
-        // of an Agent that left would keep its place for the whole `HOLD`.
         let _ = http1::Builder::new()
             .half_close(shown.is_none())
             .keep_alive(false)
@@ -172,8 +171,6 @@ impl AgentPort {
     }
 
     /// The one place that decides about each request, before anything reads its body.
-    /// NOTE: a join starts here and not at the first `await`, which never comes when the client left with its request.
-    /// Else somebody who tries a proof and leaves at once has no entry in the History.
     fn respond(
         &self,
         request: Request<Body>,
@@ -188,6 +185,8 @@ impl AgentPort {
             });
         }
         let join = self.clone().join(request, place.clone(), join_runs.clone());
+        // NOTE: it starts here and not at the first `await`, which never comes when the client left with its request.
+        // Else somebody who tries a proof and leaves at once has no entry in the History.
         let join = tokio::spawn(join);
         // Only a panic or the end of the program gives no answer.
         Either::Right(async {
