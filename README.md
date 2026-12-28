@@ -87,7 +87,7 @@ The proof goes through the standard input, because `sudo` writes the arguments o
 - **The name of a Machine** is its host name: 1 to 64 letters, digits, `.`, `-` or `_`.
 - **Each join makes a new Machine,** also with the same name, address or key. Infra never changes or replaces an existing one, and this version cannot remove one.
 - **To join again,** stop the Agent first with `sudo systemctl stop infra-agent`. Then delete `/var/lib/infra-agent/identity.json` on the Machine and run a new command. The old row stays in the list. The removal of the package does not delete this file.
-- **Before you make an image of a Machine,** stop the Agent and delete the same file, and `identity.json.new` beside it if it is there, or each copy has the same private key and is the same Machine for Infra. Each copy then needs its own join.
+- **Before you make an image of a Machine,** stop the Agent and delete the whole folder `/var/lib/infra-agent`, because an editor can leave a copy of the file there. Else each copy has the same private key and is the same Machine for Infra. Each copy then needs its own join.
 - **"Infra possibly added this Machine"** means that the answer was lost after the request. Look at the page Machines before you try again.
 - **After the join, the Agent runs.** The command starts the service `infra-agent`, now and at each start of the Machine. When this fails, the Machine joined all the same, and the message has the command that starts the service.
 

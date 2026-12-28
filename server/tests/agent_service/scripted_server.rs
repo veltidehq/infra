@@ -21,6 +21,8 @@ use crate::signer::{DAY, Fields, HOUR, Signer};
 
 /// More than the longest wait that a test here reaches.
 const REQUEST_LIMIT: Duration = Duration::from_secs(40);
+/// For a change that needs a few requests of the Agent.
+const CHANGE_LIMIT: Duration = Duration::from_secs(20);
 /// An Agent that uses one connection for one request ends it directly after the answer.
 const END_LIMIT: Duration = Duration::from_secs(5);
 
@@ -133,5 +135,23 @@ impl ScriptedServer {
         let asked = timeout(REQUEST_LIMIT, self.0.recv()).await;
         let asked = asked.map_err(|_| "the Agent does not ask again")?;
         Ok(asked.ok_or("the Server ended")??)
+    }
+
+    /// The first request that fits. `missing` says what is wrong when none comes.
+    /// NOTE: a time and not a number, because the Agent goes on asking while a slow command in a container runs.
+    pub async fn next_that(
+        &mut self,
+        fits: impl Fn(&Asked) -> bool,
+        missing: &str,
+    ) -> TestResult<Asked> {
+        let found = timeout(CHANGE_LIMIT, async {
+            loop {
+                let asked = self.next().await?;
+                if fits(&asked) {
+                    return Ok(asked);
+                }
+            }
+        });
+        found.await.map_err(|_| missing)?
     }
 }

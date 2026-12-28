@@ -152,22 +152,19 @@ async fn container_an_agent_renews_when_its_server_says_so() -> TestResult {
     assert_eq!(second.body, json!({"protocol_version": 1}));
     // This request comes after the certificate of another key, which changes nothing, in the file and in the memory.
     let old_certificate = old.certificate()?;
-    let mut next = server.next().await?;
-    let is_same = next.certificate == old_certificate && Identity::read(&machine)? == old;
+    let third = server.next().await?;
+    let is_same = third.certificate == old_certificate && Identity::read(&machine)? == old;
     assert!(is_same, "the Agent took the certificate of another key");
     let refused = agent.log()?;
     assert!(refused.contains(NOT_RENEWED), "no line: {refused}");
     assert!(!refused.contains(RENEWED), "a wrong line: {refused}");
     gives_a_good_one.store(true, Ordering::Relaxed);
     // An answer that is on its way can still be the other one, so this waits for the first request with the new one.
-    for _ in 0..6 {
-        if next.certificate != old_certificate {
-            break;
-        }
-        next = server.next().await?;
-    }
+    let is_other = |asked: &Asked| asked.certificate != old_certificate;
+    let missing = "the Agent goes on with the old certificate";
+    let next = server.next_that(is_other, missing).await?;
     let is_new = next.path == WORK && next.certificate == renewed.certificate()?;
-    assert!(is_new, "the Agent goes on with the old certificate");
+    assert!(is_new, "another certificate, or no request for work");
     assert!(agent.log()?.contains(RENEWED), "no line for the renewal");
     let is_saved = Identity::read(&machine)? == renewed;
     assert!(is_saved, "the file has not only a new certificate");
@@ -177,12 +174,13 @@ async fn container_an_agent_renews_when_its_server_says_so() -> TestResult {
 
     // From now on, the Server calls each certificate expired, also one that it signed a moment before.
     says_expired.store(true, Ordering::Relaxed);
-    let mut expired = Vec::new();
+    // The requests before the first renewal can have a good answer, with 1 s after each one.
+    let is_renewal = |asked: &Asked| asked.path == RENEWAL;
+    let missing = "no renewal after certificate_expired";
+    let mut expired = vec![server.next_that(is_renewal, missing).await?];
     while expired.len() < 12 {
         expired.push(server.next().await?);
     }
-    let has_renewal = expired.iter().any(|asked| asked.path == RENEWAL);
-    assert!(has_renewal, "no renewal after certificate_expired");
     let time = expired[11].at - expired[0].at;
     // 12 requests are at most 6 renewals. Without waits, all of them come in much less than a second.
     let is_slow = time > Duration::from_secs(4);
