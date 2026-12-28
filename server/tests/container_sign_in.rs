@@ -1,6 +1,7 @@
-//! Sign-in, the History and joining with the real program and PostgreSQL.
+//! Sign-in, the History, joining and the Agent port with the real program and PostgreSQL.
 //! It runs in CI, and on a workstation with a PostgreSQL server in `INFRA_TEST_DATABASE_URL`.
 
+mod agents;
 mod attempts;
 mod closed;
 mod contract;
@@ -9,6 +10,7 @@ mod joining;
 mod machines;
 mod pretend_agent;
 mod running_infra;
+mod signer;
 mod tables;
 
 use std::error::Error;

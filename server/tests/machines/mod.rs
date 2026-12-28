@@ -19,6 +19,8 @@ use crate::pretend_agent::{JOIN, Joined, PretendAgent, ask};
 use crate::running_infra::{Answer, Infra};
 use crate::{TestResult, refusal};
 
+pub use certificate::assert_set_by_the_server;
+
 const MACHINES: &str = "/api/v1/machines";
 pub const MACHINE_JOINED: &str = "machine_joined agent done";
 const AUTHORITY: &str = "SELECT certificate FROM machines.certificate_authorities";
@@ -27,7 +29,7 @@ const SLEEPING: &str = "SELECT count(*) FROM pg_stat_activity
     WHERE datname = current_database() AND wait_event = 'PgSleep'";
 
 /// The certificate of the authority, which each Agent of a test trusts.
-async fn authority(infra: &Infra) -> TestResult<Vec<u8>> {
+pub async fn authority(infra: &Infra) -> TestResult<Vec<u8>> {
     let certificate = sqlx::query_scalar(AUTHORITY).fetch_one(&infra.database.pool);
     Ok(certificate.await?)
 }

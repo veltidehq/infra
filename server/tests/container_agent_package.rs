@@ -2,6 +2,7 @@
 
 #[expect(dead_code, reason = "the guard reads only a part of the contract")]
 mod contract;
+#[expect(dead_code, reason = "the other test program uses the rest")]
 mod machine_container;
 mod other_server;
 #[expect(dead_code, reason = "the other test program uses the rest")]
@@ -20,41 +21,22 @@ use std::process::Command;
 use aws_lc_rs::digest;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use machine_container::{FOLDER, IDENTITY, Machine, NAME_OF_INFRA, ROOT, docker};
+use machine_container::{
+    FOLDER, IDENTITY, Machine, NAME_OF_INFRA, ROCKY_LINUX, ROOT, UBUNTU, docker, new_proof,
+};
 use other_server::{Identity, OtherServer};
 use pretend_agent::{JOIN, Joined, PretendAgent, ask, chain, connect};
 use rcgen::KeyPair;
-use running_infra::{Browser, Infra};
+use running_infra::Infra;
 use rustls::pki_types::CertificateDer;
-use serde_json::json;
 use uuid::Uuid;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
-const UBUNTU: &str = "docker.io/library/ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09";
-const ROCKY_LINUX: &str = "docker.io/rockylinux/rockylinux:9.9@sha256:bb5755f96bec05ff26165e779ec843d7167544be9e50770508f307019a6d05c4";
 const AUTHORITY: &str = "SELECT certificate FROM machines.certificate_authorities";
 const COUNTED: &str = "SELECT coalesce(sum(machine_count), 0)::bigint FROM machines.join_proofs";
 const MACHINE: &str = "SELECT id FROM machines.machines WHERE name = $1";
 const NOT_THE_SERVER: &str = "This is not the Server that made the proof.";
-
-/// Signs in and creates a proof, as the page does. Gives the browser and the proof.
-async fn new_proof(infra: &Infra) -> TestResult<(Browser, String)> {
-    let password = infra.set_password()?;
-    let mut browser = infra.browser();
-    let signed_in = browser.sign_in(&password).await?;
-    assert_eq!(signed_in.status, 201, "{signed_in:?}");
-    let end = "SELECT to_char(now() AT TIME ZONE 'UTC' + interval '1 day', \
-        'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')";
-    let end = json!({"expires_at": infra.database.text(end).await?}).to_string();
-    let answer = browser
-        .send_json("POST", "/api/v1/join-proofs", &end)
-        .await?;
-    // NOTE: no message shows this answer, because its body has the proof.
-    assert_eq!(answer.status, 201, "Create");
-    let proof = answer.json()?["token"].as_str().map(str::to_owned);
-    Ok((browser, proof.ok_or("no proof")?))
-}
 
 #[tokio::test]
 async fn container_a_package_joins_a_machine() -> TestResult {
@@ -69,9 +51,14 @@ async fn container_a_package_joins_a_machine() -> TestResult {
     let deb_files = "dpkg-query --listfiles infra-agent";
     let rpm_files = "rpm --query --list infra-agent";
     // `dpkg` keeps each script of a package beside its list of files and their hashes.
-    let deb_scripts = "find /var/lib/dpkg/info -name 'infra-agent.*' \
-        ! -name '*.list' ! -name '*.md5sums'";
-    let rpm_scripts = "rpm --query --scripts --triggers --filetriggers infra-agent";
+    let deb_scripts = [
+        "cd /var/lib/dpkg/info && ls infra-agent.* | grep -v -e '[.]list$' -e '[.]md5sums$'",
+        "infra-agent.postinst\ninfra-agent.prerm",
+    ];
+    let rpm_scripts = [
+        "rpm --query --scripts --triggers --filetriggers infra-agent | grep -o -E '^(post|pre|trigger|verify)[a-z]*'",
+        "postinstall\npreuninstall",
+    ];
     for (number, image, name, ending, install, version, files, scripts) in [
         (
             1,
@@ -103,7 +90,7 @@ async fn container_a_package_joins_a_machine() -> TestResult {
             format!("infra-agent {version}"),
             "{ending}"
         );
-        machine.assert_has_only_a_static_program(files, scripts)?;
+        machine.assert_has_only_a_static_program_and_its_service(files, scripts)?;
         assert!(!machine.has_identity()?, "the package has an identity");
 
         // None of these joins uses the proof. The first one comes before the Agent makes its folder.
@@ -122,7 +109,11 @@ async fn container_a_package_joins_a_machine() -> TestResult {
         assert_eq!(infra.database.number(COUNTED).await?, number - 1);
 
         let (code, said) = machine.join("root", address, &proof)?;
-        let expected = format!("This Machine joined Infra as {name}.");
+        // A container has no systemd, so nothing starts the Agent.
+        let expected = format!(
+            "This Machine joined Infra as {name}.\n\
+             This Machine has no systemd. Start the Agent with: infra-agent run"
+        );
         assert_eq!((code, said.trim()), (Some(0), expected.as_str()));
         assert_eq!(infra.database.number(COUNTED).await?, number);
         let modes = ["stat", "--format=%a %U %G", FOLDER, IDENTITY];

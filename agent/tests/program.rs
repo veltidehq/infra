@@ -66,3 +66,21 @@ fn a_wrong_join_shows_the_usage_and_not_the_words() -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// NOTE: never `run` alone, because it then looks for the identity of this computer.
+#[test]
+fn a_wrong_run_shows_the_usage_and_not_the_words() -> std::io::Result<()> {
+    for arguments in [
+        &["run", "do-not-repeat-me.example:8443"][..],
+        &["run", "--proof", "do-not-repeat-me"],
+        &["run", ""],
+        &["Run"],
+        &["--run"],
+    ] {
+        let said = wrong_use(arguments)?;
+        let has_usage = said.lines().any(|line| line.trim() == "infra-agent run");
+        assert!(has_usage, "{arguments:?}: {said}");
+        assert!(!said.contains("do-not-repeat-me"), "{said}");
+    }
+    Ok(())
+}

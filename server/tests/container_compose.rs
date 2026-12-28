@@ -418,6 +418,18 @@ fn container_compose_publishes_the_interface_here_and_the_agent_port_everywhere(
     Ok(())
 }
 
+/// Each Agent keeps a connection open, and Docker can give a container only 1,024 files.
+#[test]
+fn container_compose_gives_the_server_files_for_many_agents() -> TestResult {
+    let config = docker_compose(&[COMPOSE_FILE], &["config", "--format", "json"])?;
+    let config: serde_json::Value = serde_json::from_str(&config)?;
+    let limit = &config["services"]["server"]["ulimits"]["nofile"];
+    // One number is for both limits.
+    let soft = limit.as_u64().or_else(|| limit["soft"].as_u64());
+    assert_eq!(soft, Some(65536), "{limit}");
+    Ok(())
+}
+
 /// Behind a proxy, Infra refuses each sign-in when the address of the operator does not arrive.
 #[test]
 fn container_compose_passes_the_address_of_infra_on() -> TestResult {

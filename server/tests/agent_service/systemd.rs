@@ -1,0 +1,140 @@
+//! The service in the packages, and each call of `systemctl` by `join`, an installation, an upgrade and a removal.
+//! NOTE: a program of the test notes the calls. Only the virtual machines of Story 1.9 have the real systemd.
+
+use super::{COUNTED, Identity};
+use crate::TestResult;
+use crate::machine_container::{
+    IDENTITY, Machine, PROGRAM, ROCKY_LINUX, SERVICE, UBUNTU, new_proof,
+};
+use crate::running_infra::Infra;
+
+const SYSTEMCTL: &str = "/usr/bin/systemctl";
+/// With this file, each call fails.
+const FAILS: &str = "/systemctl.fails";
+/// At the start of the service, the Agent needs the file, and the lock that `join` had.
+const PRETEND_SYSTEMCTL: &str = "#!/bin/sh
+echo \"$*\" >> /systemctl.calls
+case \"$1\" in enable)
+    test -s /var/lib/infra-agent/identity.json && echo 'the identity is there' >> /systemctl.calls
+    flock --nonblock /var/lib/infra-agent true && echo 'the lock is free' >> /systemctl.calls
+esac
+test ! -e /systemctl.fails
+";
+const RELOAD: &str = "daemon-reload";
+const RESTART: &str = "try-restart infra-agent.service";
+const DISABLE: &str = "disable --now infra-agent.service";
+const START: [&str; 3] = [
+    "enable --now infra-agent.service",
+    "the identity is there",
+    "the lock is free",
+];
+const START_COMMAND: &str = "sudo systemctl enable --now infra-agent";
+/// What the service must say. Story 1.8 decides about a sandbox.
+const LINES: [&str; 6] = [
+    "ExecStart=/usr/bin/infra-agent run",
+    "ConditionPathExists=/var/lib/infra-agent/identity.json",
+    "Restart=always",
+    "RestartSec=30",
+    "After=network.target",
+    "WantedBy=multi-user.target",
+];
+
+/// A Machine that looks as if systemd runs on it.
+fn machine_with_systemd(image: &str, name: &str) -> TestResult<Machine> {
+    let machine = Machine::without_package(image, name)?;
+    machine.say(&["mkdir", "-p", "/run/systemd/system"])?;
+    machine.write(SYSTEMCTL, PRETEND_SYSTEMCTL)?;
+    machine.say(&["chmod", "755", SYSTEMCTL])?;
+    Ok(machine)
+}
+
+/// Each call since the last question.
+fn calls(machine: &Machine) -> TestResult<Vec<String>> {
+    let calls = machine.say(&["sh", "-c", "touch /systemctl.calls; cat /systemctl.calls"])?;
+    machine.write("/systemctl.calls", "")?;
+    Ok(calls.lines().map(str::to_owned).collect())
+}
+
+/// With more than one thread, because the commands in a container block one.
+#[tokio::test(flavor = "multi_thread")]
+async fn container_the_package_and_the_join_control_the_service() -> TestResult {
+    let infra = Infra::start("service").await?;
+    let (_, proof) = new_proof(&infra).await?;
+    for (number, image, name, ending, [install, upgrade, remove]) in [
+        (
+            1,
+            UBUNTU,
+            "web-01",
+            "deb",
+            [
+                &["dpkg", "--install"][..],
+                &["dpkg", "--install", "/package.deb"],
+                &["dpkg", "--remove", "infra-agent"],
+            ],
+        ),
+        (
+            3,
+            ROCKY_LINUX,
+            "db-01",
+            "rpm",
+            [
+                &["rpm", "--install"][..],
+                &["rpm", "--upgrade", "--force", "/package.rpm"],
+                &["rpm", "--erase", "infra-agent"],
+            ],
+        ),
+    ] {
+        let machine = machine_with_systemd(image, name)?;
+        machine.install(ending, install)?;
+        // `try-restart` does nothing for a service that does not run, so the installation starts nothing.
+        assert_eq!(calls(&machine)?, [RELOAD, RESTART], "{ending}: install");
+        let service = machine.say(&["cat", SERVICE])?;
+        for line in LINES {
+            let has_line = service.lines().any(|one| one == line);
+            assert!(has_line, "{ending}: no {line} in:\n{service}");
+        }
+        assert!(!service.contains("network-online"), "{service}");
+
+        let joined = format!("This Machine joined Infra as {name}.");
+        let (code, said) = machine.join("root", &infra.agent_port, &proof)?;
+        assert_eq!((code, said.trim()), (Some(0), joined.as_str()));
+        assert_eq!(calls(&machine)?, START, "{ending}: join");
+        let identity = Identity::read(&machine)?;
+
+        machine.say(upgrade)?;
+        assert_eq!(calls(&machine)?, [RELOAD, RESTART], "{ending}: upgrade");
+        machine.say(remove)?;
+        let mut stopped = calls(&machine)?;
+        // A removal can also tell systemd that the file is gone.
+        stopped.retain(|call| call != RELOAD);
+        assert_eq!(stopped, [DISABLE], "{ending}: removal");
+        for gone in [PROGRAM, SERVICE] {
+            let (code, _) = machine.attempt("root", &["test", "-e", gone])?;
+            assert_eq!(code, Some(1), "{ending}: {gone} stays");
+        }
+        let is_same = Identity::read(&machine)? == identity;
+        assert!(is_same, "{ending}: the removal changed the identity");
+
+        // After a new installation, the message has the command that starts the service, and the join changes nothing.
+        machine.install(ending, install)?;
+        calls(&machine)?;
+        let (code, said) = machine.join("root", &infra.agent_port, &proof)?;
+        assert_eq!(code, Some(1), "{ending}: {said}");
+        assert!(said.contains(START_COMMAND), "{ending}: {said}");
+        assert_eq!(calls(&machine)?, [""; 0], "{ending}: a second join");
+        assert_eq!(infra.database.number(COUNTED).await?, number);
+
+        // A service that does not start: the Machine joined, and the person gets the command.
+        machine.say(&["rm", IDENTITY])?;
+        machine.write(FAILS, "")?;
+        let (code, said) = machine.join("root", &infra.agent_port, &proof)?;
+        assert_eq!(code, Some(1), "{ending}: {said}");
+        assert!(said.contains(&joined), "{ending}: {said}");
+        assert!(said.contains(START_COMMAND), "{ending}: {said}");
+        assert_eq!(calls(&machine)?, START, "{ending}: a failed start");
+        let is_new = Identity::read(&machine)? != identity;
+        assert!(is_new, "{ending}: the identity of the second join");
+        assert_eq!(infra.database.number(COUNTED).await?, number + 1);
+    }
+    infra.stop_without_a_secret_in_the_log(&[proof]).await
+}

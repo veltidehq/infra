@@ -1,4 +1,4 @@
-//! A pretend Agent: its key, its certificate request, and the one request that it sends over TLS to the Agent port.
+//! A pretend Agent: its key, its certificate request, and each request that it sends over TLS to the Agent port.
 
 use std::io::{ErrorKind, Write};
 use std::net::Shutdown;
@@ -6,8 +6,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P384_SHA384};
+use rustls::crypto::aws_lc_rs::sign::any_ecdsa_type;
 use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, SupportedProtocolVersion};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -24,7 +26,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 pub const JOIN: &str = "/agent/v1/join";
 /// The one name in the certificate of each Server, at each address.
 pub const SERVER_NAME: &str = "server.infra.internal";
-/// The Server gives each connection 10 s, and each join 2 s.
+/// The Server gives a connection without a certificate 10 s, and each join 2 s.
 const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 
 /// What a Machine makes for one join.
@@ -99,6 +101,14 @@ impl Joined {
     }
 }
 
+/// The certificates that a client shows, its own one first, with the key that it has.
+/// NOTE: nothing here checks that the two belong together, because a thief of a certificate has another key.
+pub fn shown(chain: &[&[u8]], key: &KeyPair) -> TestResult<CertifiedKey> {
+    let chain = chain.iter().map(|one| CertificateDer::from(one.to_vec()));
+    let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(key.serialize_der()));
+    Ok(CertifiedKey::new(chain.collect(), any_ecdsa_type(&key)?))
+}
+
 fn trusts_only(
     authority: &[u8],
     version: &'static SupportedProtocolVersion,
@@ -111,6 +121,15 @@ fn trusts_only(
         .with_root_certificates(roots)
         .with_no_client_auth();
     Ok(config)
+}
+
+/// The settings of a client that shows this certificate. Two connections with the same ones can continue one session.
+pub fn settings(authority: &[u8], shown: Option<&CertifiedKey>) -> TestResult<Arc<ClientConfig>> {
+    let mut config = trusts_only(authority, &rustls::version::TLS13)?;
+    if let Some(shown) = shown {
+        config.client_auth_cert_resolver = Arc::new(SingleCertAndKey::from(shown.clone()));
+    }
+    Ok(Arc::new(config))
 }
 
 /// Sends the end of the handshake, a join and the end of the connection in one piece, and reads no answer.
@@ -158,7 +177,16 @@ pub async fn shake_hands(
     authority: &[u8],
     version: &'static SupportedProtocolVersion,
 ) -> TestResult<TlsStream<TcpStream>> {
-    let connector = TlsConnector::from(Arc::new(trusts_only(authority, version)?));
+    let settings = Arc::new(trusts_only(authority, version)?);
+    shake_hands_with(stream, settings).await
+}
+
+/// NOTE: with TLS 1.3 this succeeds before the Server checks the certificate of the client. The next read says more.
+pub async fn shake_hands_with(
+    stream: TcpStream,
+    settings: Arc<ClientConfig>,
+) -> TestResult<TlsStream<TcpStream>> {
+    let connector = TlsConnector::from(settings);
     let connecting = connector.connect(ServerName::try_from(SERVER_NAME)?, stream);
     Ok(timeout(ANSWER_LIMIT, connecting).await??)
 }

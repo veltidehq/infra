@@ -1,0 +1,185 @@
+//! What the Agent does with each answer: it asks again, waits longer, refuses the answer or renews its certificate.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use rcgen::{KeyPair, PKCS_ECDSA_P384_SHA384};
+use serde_json::json;
+
+use super::process::Running;
+use super::scripted_server::{Answer, Asked, ScriptedServer};
+use super::{Identity, joined_machine, pem};
+use crate::TestResult;
+use crate::machine_container::{FOLDER, IDENTITY};
+use crate::running_infra::{Database, guard};
+use crate::signer::{DAY, Fields, HOUR, Signer};
+
+const WORK: &str = "/agent/v1/work";
+const RENEWAL: &str = "/agent/v1/renewal";
+const AUTHORITY: &str = "SELECT certificate FROM machines.certificate_authorities";
+/// The time of a new connection on a busy computer.
+const SLACK: Duration = Duration::from_millis(1500);
+
+fn work(is_renewal_due: bool) -> Answer {
+    let body = json!({"operation": null, "is_renewal_due": is_renewal_due});
+    (200, body.to_string())
+}
+
+async fn authority(database: &Database) -> TestResult<Vec<u8>> {
+    let certificate = sqlx::query_scalar(AUTHORITY).fetch_one(&database.pool);
+    Ok(certificate.await?)
+}
+
+/// With more than one thread in each test here, because the commands in a container block one.
+#[tokio::test(flavor = "multi_thread")]
+async fn container_an_agent_refuses_an_unknown_operation_or_field() -> TestResult {
+    let (mut infra, _, machine) = joined_machine("bad_answers").await?;
+    let identity = Identity::read(&machine)?;
+    let signer = Signer::of(&infra).await?;
+    let authority = authority(&infra.database).await?;
+    infra.stop_program()?;
+
+    let marked = "do-not-log-me";
+    let refused = [
+        json!({"operation": marked, "is_renewal_due": false}),
+        // Story 1.8 is the first one with an operation, so this Agent knows the word and can do nothing.
+        json!({"operation": "report", "is_renewal_due": false}),
+        json!({"operation": null, "is_renewal_due": false, marked: 1}),
+        json!([null, false]),
+        json!({"is_renewal_due": false}),
+    ];
+    let good = 3;
+    let bad = refused.len();
+    // After one good answer, one more that the Agent refuses.
+    let again = good + bad + 1;
+    let mut number = 0;
+    let answer = move |_: &Asked| {
+        let place = if number == again { good } else { number };
+        number += 1;
+        match refused.get(place.wrapping_sub(good)) {
+            Some(refused) => (200, refused.to_string()),
+            None => work(false),
+        }
+    };
+    let mut server = ScriptedServer::start(&infra.agent_port, &signer, authority, answer).await?;
+    let agent = Running::start(&machine)?;
+    let mut times = Vec::new();
+    let mut lines = Vec::new();
+    for number in 0..again + 2 {
+        let asked = server.next().await?;
+        assert_eq!(asked.path, WORK, "request {number}");
+        assert_eq!(asked.body, json!({"protocol_version": 1}), "{number}");
+        let is_own = asked.certificate == identity.certificate()?;
+        assert!(is_own, "request {number} with another certificate");
+        times.push(asked.at);
+        lines.push(agent.log_lines(&identity)?);
+    }
+    let waits: Vec<_> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let one = Duration::from_secs(1);
+    // After a good answer without work, the Agent waits 1 s.
+    for number in [0, 1, 2, good + bad] {
+        let wait = waits[number];
+        let is_short = wait + Duration::from_millis(50) >= one && wait < one + SLACK;
+        assert!(is_short, "after good answer {number}: {waits:?}");
+    }
+    // After each refused one, a random time between half of the longest wait and all of it, and the longest one doubles.
+    let mut longest = one;
+    for wait in &waits[good..good + bad] {
+        let is_long_enough = *wait + Duration::from_millis(50) >= longest / 2;
+        assert!(is_long_enough, "not a row of failures: {waits:?}");
+        assert!(*wait < longest + SLACK, "it waits too long: {waits:?}");
+        longest *= 2;
+    }
+    // The good answer ended the row, so the next failure is the first one again.
+    let wait = waits[again];
+    assert!(wait < one + SLACK, "the row went on: {waits:?}");
+    assert_eq!(lines[1], lines[2], "a line for each good answer");
+    let (before, after) = (lines[good - 1], lines[good + bad]);
+    assert!(after > before, "no line for the refused answers");
+    let log = agent.log()?;
+    assert!(!log.contains(marked), "the log has the text of an answer");
+    let is_same = Identity::read(&machine)? == identity;
+    assert!(is_same, "the identity changed");
+    agent.stop()?;
+    guard::check(&infra.database.pool).await?;
+    infra.database.remove().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn container_an_agent_renews_when_its_server_says_so() -> TestResult {
+    let (mut infra, _, machine) = joined_machine("told_to_renew").await?;
+    let old = Identity::read(&machine)?;
+    let signer = Signer::of(&infra).await?;
+    let authority = authority(&infra.database).await?;
+    let id = old.id(&infra).await?;
+    infra.stop_program()?;
+
+    let new_fields = Fields {
+        end: 90 * DAY - HOUR,
+        ..Fields::of_an_agent(id, 1)?
+    };
+    let new = signer.sign(&new_fields, &old.key()?)?;
+    let of_another_key = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)?;
+    let of_another_key = signer.sign(&new_fields, &of_another_key)?;
+    let [is_good, is_expired] = [(); 2].map(|()| Arc::new(AtomicBool::new(false)));
+    let (gives_a_good_one, says_expired) = (is_good.clone(), is_expired.clone());
+    let renewed = old.with(&new);
+    let answer = move |asked: &Asked| {
+        if asked.path == RENEWAL {
+            let is_good = is_good.load(Ordering::Relaxed);
+            let certificate = if is_good { &new } else { &of_another_key };
+            (200, json!({"certificate": pem(certificate)}).to_string())
+        } else if is_expired.load(Ordering::Relaxed) {
+            let error =
+                json!({"code": "certificate_expired", "message": "It ended.", "details": {}});
+            (401, json!({"error": error}).to_string())
+        } else {
+            work(asked.certificate != new)
+        }
+    };
+    let mut server = ScriptedServer::start(&infra.agent_port, &signer, authority, answer).await?;
+    let agent = Running::start(&machine)?;
+
+    let first = server.next().await?;
+    let second = server.next().await?;
+    assert_eq!((&*first.path, &*second.path), (WORK, RENEWAL));
+    assert_eq!(second.body, json!({"protocol_version": 1}));
+    // This request comes after the certificate of another key, which changes nothing, in the file and in the memory.
+    let old_certificate = old.certificate()?;
+    let mut next = server.next().await?;
+    let is_same = next.certificate == old_certificate && Identity::read(&machine)? == old;
+    assert!(is_same, "the Agent took the certificate of another key");
+    gives_a_good_one.store(true, Ordering::Relaxed);
+    // An answer that is on its way can still be the other one, so this waits for the first request with the new one.
+    for _ in 0..6 {
+        if next.certificate != old_certificate {
+            break;
+        }
+        next = server.next().await?;
+    }
+    let is_new = next.path == WORK && next.certificate == renewed.certificate()?;
+    assert!(is_new, "the Agent goes on with the old certificate");
+    let is_saved = Identity::read(&machine)? == renewed;
+    assert!(is_saved, "the file has not only a new certificate");
+    let mode = machine.say(&["stat", "--format=%a %U %G", IDENTITY])?;
+    assert_eq!(mode, "600 root root");
+    assert_eq!(machine.say(&["ls", "-A", FOLDER])?, "identity.json");
+
+    // From now on, the Server calls each certificate expired, also one that it signed a moment before.
+    says_expired.store(true, Ordering::Relaxed);
+    let mut expired = Vec::new();
+    while expired.len() < 12 {
+        expired.push(server.next().await?);
+    }
+    let has_renewal = expired.iter().any(|asked| asked.path == RENEWAL);
+    assert!(has_renewal, "no renewal after certificate_expired");
+    let time = expired[11].at - expired[0].at;
+    // 12 requests are at most 6 renewals. Without waits, all of them come in much less than a second.
+    let is_slow = time > Duration::from_secs(4);
+    assert!(is_slow, "12 requests in {time:?}");
+    agent.log_lines(&renewed)?;
+    agent.stop()?;
+    guard::check(&infra.database.pool).await?;
+    infra.database.remove().await
+}
