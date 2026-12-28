@@ -3,6 +3,7 @@
 mod client_check;
 mod places;
 mod request;
+mod work;
 
 use std::convert::Infallible;
 use std::fmt;
@@ -17,23 +18,18 @@ use axum::serve::Listener;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
-use infra_protocol::{
-    AGENT_REQUEST_LIMIT, AgentRequest, HOLD, JOIN_LIMIT, JOIN_PATH, JoinRequest, RENEWAL_PATH,
-    WORK_PATH, WorkAnswer,
-};
+use infra_protocol::{JOIN_LIMIT, JOIN_PATH, JoinRequest};
 use rustls::ServerConfig;
 use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::server::NoServerSessionStorage;
 use rustls::version::TLS13;
-use serde_json::json;
 use sqlx::PgPool;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::time::{Instant, sleep, timeout_at};
+use tokio::time::{Instant, timeout_at};
 use tokio_rustls::TlsAcceptor;
 use tokio_util::either::Either;
 use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
-use uuid::Uuid;
 
 use crate::history::{Action, Limit, Person, Reason, Refusal, record_refusal};
 use crate::machines::{self, ClientCertificate, OpenAuthority};
@@ -43,7 +39,7 @@ use request::{path_of, read_body};
 
 /// From the accept to the last byte, without a certificate. Each handshake ends in this time too.
 const CONNECTION_LIMIT: Duration = Duration::from_secs(10);
-/// The same with a certificate. It is longer than `HOLD`.
+/// The same with a certificate. It is longer than `HOLD`, and also the time for a whole report.
 const AGENT_CONNECTION_LIMIT: Duration = Duration::from_secs(80);
 /// Of the head of a request, for each connection.
 const BUFFER: usize = 16 * 1024;
@@ -180,9 +176,7 @@ impl AgentPort {
     ) -> impl Future<Output = Response> {
         if path_of(&request) != JOIN_PATH {
             let answer = self.respond_to_agent(request, shown);
-            return Either::Left(async {
-                answer.await.unwrap_or_else(IntoResponse::into_response)
-            });
+            return Either::Left(async { answer.await.into_response() });
         }
         let join = self.clone().join(request, place.clone(), join_runs.clone());
         // NOTE: it starts here and not at the first `await`, which never comes when the client left with its request.
@@ -194,59 +188,6 @@ impl AgentPort {
                 machines::Error::Database("the join did not end".to_owned()).into_response()
             })
         })
-    }
-
-    async fn respond_to_agent(
-        &self,
-        request: Request<Body>,
-        shown: Option<&ClientCertificate>,
-    ) -> Result<Response, machines::Error> {
-        let Some(shown) = shown else {
-            return Ok(refuse(
-                StatusCode::UNAUTHORIZED,
-                "certificate_required",
-                "This request needs the certificate of an Agent.",
-            ));
-        };
-        let machine = machines::identify(&self.pool, shown).await?;
-        match path_of(&request) {
-            RENEWAL_PATH => self.renew(request, shown, machine).await,
-            _ if shown.has_ended() => Err(machines::Error::CertificateExpired),
-            WORK_PATH => self.hold(request, shown).await,
-            _ => Ok(refuse(
-                StatusCode::NOT_FOUND,
-                "not_found",
-                "The Agent port has no such address.",
-            )),
-        }
-    }
-
-    async fn renew(
-        &self,
-        request: Request<Body>,
-        shown: &ClientCertificate,
-        machine: Uuid,
-    ) -> Result<Response, machines::Error> {
-        let _: AgentRequest = read_body(request, AGENT_REQUEST_LIMIT).await?;
-        let answer = machines::renew(&self.authority, machine, shown)?;
-        Ok(Json(answer).into_response())
-    }
-
-    /// No work exists yet, so each request waits for the whole time.
-    async fn hold(
-        &self,
-        request: Request<Body>,
-        shown: &ClientCertificate,
-    ) -> Result<Response, machines::Error> {
-        let _: AgentRequest = read_body(request, AGENT_REQUEST_LIMIT).await?;
-        sleep(HOLD).await;
-        // The identity can have changed since the request came.
-        machines::identify(&self.pool, shown).await?;
-        let answer = WorkAnswer {
-            operation: None,
-            is_renewal_due: shown.is_renewal_due(),
-        };
-        Ok(Json(answer).into_response())
     }
 
     async fn join(self, request: Request<Body>, _place: Place, join_runs: JoinRuns) -> Response {
@@ -276,12 +217,6 @@ impl AgentPort {
         }
         answer
     }
-}
-
-/// The error shape of the API, so that each answer of the Server has one shape.
-fn refuse(status: StatusCode, code: &str, message: &str) -> Response {
-    let body = json!({"error": {"code": code, "message": message, "details": {}}});
-    (status, Json(body)).into_response()
 }
 
 #[cfg(test)]

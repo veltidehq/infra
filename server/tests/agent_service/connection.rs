@@ -37,7 +37,8 @@ async fn container_a_joined_agent_only_connects_out() -> TestResult {
     let second = agent.wait_for_connection(port, Some(&first), NEXT_REQUEST)?;
     agent.assert_keeps(&second, Duration::from_secs(3))?;
     let lines = agent.log_lines(&identity)?;
-    assert!((1..=2).contains(&lines), "{lines} lines in the log");
+    // One for the connection and one for the first report.
+    assert_eq!(lines, 2, "{}", agent.log()?);
     // Else the first connection ended without the answer, which also gives a second one.
     let log = agent.log()?;
     assert!(log.contains("the Agent is connected to Infra"), "{log}");

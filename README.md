@@ -8,7 +8,7 @@ The machine counterpart to Armoury. Armoury shows which shipped software is vuln
 
 Container images and application packages belong to Dependencies.
 
-Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Its Agent then stays connected. Infra shows its name and nothing more: it finds no vulnerability and updates nothing yet.
+Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Its Agent then stays connected and reports each hour. Infra shows the system, the kernel, the services and the packages of each Machine: it finds no vulnerability and updates nothing yet.
 
 ## Start Infra
 
@@ -101,9 +101,9 @@ About the proofs, which are also in Settings, Joining:
 
 ### The Agent on a Machine
 
-The Agent is the systemd service `infra-agent`. It connects to Infra and asks for work, again and again. In this version Infra has no work, so the Agent changes nothing on the Machine. It opens no port, and it uses no HTTP proxy.
+The Agent is the systemd service `infra-agent`. It connects to Infra and asks for work, again and again. In this version the only work is [a report](#what-a-report-has), so the Agent changes nothing on the Machine outside its folder `/var/lib/infra-agent`. It opens no port, and it uses no HTTP proxy.
 
-- **Look at it:** `systemctl status infra-agent`, and its log with `journalctl -u infra-agent`. The log has a line when the connection works, and one when it fails or fails for another reason. It has no line for each try. The first line can come after a minute, because Infra holds the first request so long.
+- **Look at it:** `systemctl status infra-agent`, and its log with `journalctl -u infra-agent`. The log has a line when the connection works, one when Infra has the first report, and one when one of them fails or fails for another reason. It has no line for each try or each report.
 - **Stop and start it:** `sudo systemctl stop infra-agent` and `sudo systemctl enable --now infra-agent`. The service starts only when the Machine joined.
 - **After an upgrade** of the package, a service that runs starts again with the new program. An upgrade from a version without the service does not start it: run `sudo systemctl enable --now infra-agent` one time.
 - **After a removal and a new installation,** the Machine still has its identity, so it needs no new join. Run the same command. The removal stops and disables the service. No removal deletes the private key, also not `dpkg --purge`: to remove the Agent for good, delete the folder `/var/lib/infra-agent` after it.
@@ -112,9 +112,31 @@ The Agent is the systemd service `infra-agent`. It connects to Infra and asks fo
 - **The certificate** ends after 90 days. When less than 30 days remain by the clock of Infra, the Agent gets a new one for the same key. An Agent that was off for longer renews it at its next start: a certificate that ended opens only the renewal. So who has a copy of `identity.json` is this Machine for Infra without an end, and this version cannot lock an identity out. Keep the file out of backups that other people can read.
 - **Without systemd,** for example in a container, `join` starts nothing. Run `infra-agent run` as root. Only one Agent can run on a Machine. As the first process of a container it does not see a stop signal, so start such a container with `--init`.
 
+### What a report has
+
+Infra asks an Agent for a report directly after the join, and again when the last one is 55 minutes old. The page of the Machine shows the last good report with its time. A report that Infra refuses changes nothing: the log of the Server has a line with the ID of the Machine and the code of the refusal, and the Agent tries again with growing waits.
+
+| Part | What it has |
+| --- | --- |
+| System | The ID, version and name in `os-release`, and the architecture |
+| Kernel | The one that runs, the one that the next start uses, and the boot ID |
+| Services | The name and the state of each service that systemd has loaded, also of one that does not run |
+| Packages | Name, version, architecture, source package, a hold, and the names (`Origin`) of the repositories that offer it |
+| Offered updates | The version that `apt` offers, also for a held package. Ubuntu gives some updates to a part of all machines first |
+| Snaps | Name and version |
+| Virtual machines | How many run |
+| Kubernetes | If the Machine is a node of Amazon EKS, Azure AKS or Google GKE |
+
+- **What never leaves the Machine:** command lines, environment variables, the content of files, logs, and the addresses of your package repositories, which can have a password. The Agent finds a virtual machine only by the name of its program.
+- **What the Agent runs:** `dpkg-query`, `apt-cache`, `systemctl show` and `snap list`, each for at most 60 seconds, without input and without your environment. They only read.
+- **How old the offered updates can be:** the Agent never runs `apt-get update`. So an offered version is as old as the package lists of the Machine, which Ubuntu and Debian normally renew each day. On a Machine where nobody ran it, the page says that Infra does not know the offered versions.
+- **A part that the Agent cannot read** has its reason on the page, and the other parts are there. For example, a container has no systemd, and the kernel for the next start is unknown when somebody chose another entry of the boot menu. In this version, the packages of systems without `dpkg` are unknown.
+- **Packages that Infra will not assess:** snaps, packages from other repositories than the ones of Ubuntu or Debian, and packages whose repository nobody knows. Debian Backports counts as another repository, because the security team of Debian does not cover it. When no repository has the installed version any more, the other versions of its source package decide. So a package from a repository that you removed can count as one of Ubuntu or Debian. The page counts them with the reason. An origin is what a repository says about itself, and Infra trusts it as the Machine does.
+- **The service has no sandbox.** The Agent is root and can start each unit through systemd, so the sandbox options of systemd are no border for it, and later versions need the rest of the system for updates.
+
 ### The Agent port
 
-Agents connect to a port of their own, 8443. It has its own TLS 1.3 with the certificate authority of Infra, so do not put a proxy before it that ends TLS. A proxy that only passes TCP on must permit 90 seconds without data, because Infra holds a request for 60 seconds. The port answers three requests: a join, which needs a proof, and the request for work and the renewal of an Agent, which need its certificate. Each other request gets 401 without a certificate and 404 with a good one. Infra compares the identity in a certificate with its database at each request.
+Agents connect to a port of their own, 8443. It has its own TLS 1.3 with the certificate authority of Infra, so do not put a proxy before it that ends TLS. A proxy that only passes TCP on must permit 90 seconds without data, because Infra holds a request for 60 seconds. The port answers four requests: a join, which needs a proof, and the request for work, the report and the renewal of an Agent, which need its certificate. A report has at most 4 MiB. Each other request gets 401 without a certificate and 404 with a good one. Infra compares the identity in a certificate with its database at each request.
 
 - **`INFRA_AGENT_ADDRESS`** is the host and the port in the command. Without it, the command has the host of `INFRA_URL` with the port 8443. After a start with the defaults, this is `127.0.0.1:8443`, which only the host of Infra itself can use: set it for other Machines, for example `INFRA_AGENT_ADDRESS=infra.example:8443`. Agents do not compare the address with the certificate, so it can change later for new joins. An Agent that joined keeps the address of its join, so use a DNS name that can move with Infra. To give an Agent another address, stop it, change `address` in `/var/lib/infra-agent/identity.json` on its Machine, and start it again.
 - **Who can delay a join or an Agent:** the port takes 100 connections without a certificate at a time and gives each one 10 seconds. A new connection of an Agent is one of them until its handshake ends. So a person who can reach the port can fill it with silent connections, and a join or an Agent then waits for a free place. An Agent tries again by itself. After 10 seconds without one, the command `join` stops with "The Agent cannot connect to Infra". It sent nothing then, so you can run it again. Nobody can stop the web interface in this way. Permit the port 8443 in the firewall only for the networks of your Machines. With Docker, a published port goes past the rules of `ufw`: put the rule in the chain `DOCKER-USER`, or in a firewall before the host. A rule for the number of connections from one address helps too.
@@ -136,6 +158,7 @@ What the History does not show:
 - **Which proof to join an entry is for:** an entry says only that a person created or withdrew one, and when.
 - **Which Machine joined:** the entry says "Machine joined" and "Agent of a Machine". The database has the Machine of the entry, and a later version shows it.
 - **The renewal of a certificate:** it gives no new right and changes no row. The log of the Server has a line with the ID of the Machine.
+- **Reports:** no person makes them, so no report has an entry, also when Infra refuses it.
 - **Requests to the Agent port that are no join,** and joins that Infra cannot read. Of the joins that Infra refuses, only one with a proof that ended, was withdrawn or is unknown has an entry.
 - **A request to an address that Infra does not have, or with a method that the address does not permit:** it can change nothing, so its refusal has no entry.
 - **A refusal that the database cannot save:** the log then has a warning with the action and the code.

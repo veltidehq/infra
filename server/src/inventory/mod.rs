@@ -1,0 +1,109 @@
+//! The Inventory of each Machine: when a report is due, the last good report, and the answer for the page of the Machine.
+
+mod answer;
+mod assessed;
+mod reports;
+
+use std::fmt;
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::json;
+use sqlx::PgPool;
+use tokio::time::timeout;
+
+use crate::history::Reason;
+use crate::machines;
+
+pub use reports::{is_report_due, save};
+
+// The web interface waits 5 s for an answer. The check of the session and the one of the Machine need time before this.
+const ANSWER_LIMIT: Duration = Duration::from_secs(2);
+
+#[derive(Debug)]
+pub enum Error {
+    NoMachine,
+    /// The question about the Machine failed.
+    Machines(machines::Error),
+    /// The cause for the log, without data of a report.
+    Database(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoMachine => formatter.write_str("no Machine has this ID"),
+            Self::Machines(error) => error.fmt(formatter),
+            Self::Database(cause) => write!(formatter, "the database failed: {cause}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Keeps the SQLSTATE and not the text of an error, because that text can have a part of a report.
+impl From<sqlx::Error> for Error {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(match error {
+            sqlx::Error::Database(error) => {
+                format!("SQLSTATE {}", error.code().unwrap_or_default())
+            }
+            sqlx::Error::ColumnDecode { .. } => "a saved report is not readable".to_owned(),
+            _ => "the connection failed".to_owned(),
+        })
+    }
+}
+
+impl From<machines::Error> for Error {
+    fn from(error: machines::Error) -> Self {
+        Self::Machines(error)
+    }
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let (status, code, message) = match self {
+            Self::NoMachine => (
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Infra has no Machine with this ID.",
+            ),
+            Self::Machines(error) => return error.into_response(),
+            Self::Database(_) => {
+                tracing::warn!(cause = %self, "a request about an Inventory failed");
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "not_ready",
+                    "The database does not answer.",
+                )
+            }
+        };
+        let body = json!({"error": {"code": code, "message": message, "details": {}}});
+        let mut response = (status, Json(body)).into_response();
+        response.extensions_mut().insert(Reason {
+            code,
+            is_counted_attempt: false,
+        });
+        response
+    }
+}
+
+async fn in_time<T>(
+    limit: Duration,
+    answer: impl Future<Output = Result<T, sqlx::Error>>,
+) -> Result<T, Error> {
+    let answer = timeout(limit, answer).await;
+    Ok(answer.map_err(|_| Error::Database("no answer in time".to_owned()))??)
+}
+
+/// The operations of this module below `/api/v1`. `httpapi` closes each one that its list does not open.
+pub fn api_routes() -> Router<PgPool> {
+    Router::new().route("/machines/{id}/inventory", get(answer::inventory))
+}
+
+/// Each value of each answer for a schema of the contract, for the test that compares the two.
+#[cfg(test)]
+pub use answer::answer_examples;

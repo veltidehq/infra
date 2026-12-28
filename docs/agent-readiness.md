@@ -85,7 +85,7 @@ make it, so each `edit` rule needs the gate too.
 | R9 | P2 | No known vulnerable, unlicensed or unsigned dependency; `aws-lc-rs` is the only TLS crypto provider | gate `rust` (cargo-deny), `web` (npm signatures) |
 | R10 | P2 | Workflows are read-only, hide no failure and give no secret to a fork; `ci-gate` needs every job. Only `e2e` may use `veltide-arc`, and only for a push to `develop` | gate `workflows` (prints R11); the runner group on GitHub |
 | R11 | P4 | `protocol` has no network, file, process, environment or database code, and only the crates in `modules.json` | gate `structure` |
-| R12 | P4 | Only the Agent's `executor` and `packages`, and the Server's `vulndata`, may start a program | gate `structure` |
+| R12 | P4 | Only the Agent's `executor` and `packages`, and the Server's `vulndata`, may start a program. For a `report`, `agent/src/program.rs` starts each program, for `packages` and `facts`: one that only reads, with its full path and no environment. The start of the Agent's own service in `service.rs` is the one other place | gate `structure` |
 | R13 | P4 | A test that installs, restarts, reboots or runs a script has a name that starts with `container_` or `machine_`, and stops unless its runner says that the machine is a throwaway | gate `structure`; the test itself |
 | R14 | P5 | Tests pass; none is skipped, ignored or focused | gate `rust`, `web` (Vitest and Playwright), `structure` (prints R9) |
 | R15 | P5 | The CI jobs `agent` and `containers` cannot be empty once there is Rust code | the jobs themselves |

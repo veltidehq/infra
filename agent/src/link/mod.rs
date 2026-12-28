@@ -9,7 +9,7 @@ use std::time::Duration;
 use aws_lc_rs::digest;
 use infra_protocol::{
     AgentRequest, HOLD, JOIN_PATH, JoinAnswer, JoinRequest, PROTOCOL_VERSION, RENEWAL_PATH,
-    RenewalAnswer, WORK_PATH, WorkAnswer, read,
+    REPORT_PATH, RenewalAnswer, Report, ReportAnswer, WORK_PATH, WorkAnswer, read,
 };
 use reqwest::header::CONTENT_TYPE;
 use reqwest::redirect::Policy;
@@ -26,6 +26,10 @@ use error::is_refused_certificate;
 
 /// Longer than each answer of the Server.
 const ANSWER_LIMIT: usize = 64 * 1024;
+/// A request for work and one for a renewal say nothing more.
+const VERSION: AgentRequest = AgentRequest {
+    protocol_version: PROTOCOL_VERSION,
+};
 
 pub fn sha_256(bytes: &[u8]) -> Fingerprint {
     let mut hash = [0; 32];
@@ -128,18 +132,23 @@ impl Link {
     }
 
     pub async fn ask_for_work(&self) -> Result<WorkAnswer, Error> {
-        self.ask(WORK_PATH).await
+        self.ask(WORK_PATH, &VERSION).await
     }
 
     pub async fn renew(&self) -> Result<RenewalAnswer, Error> {
-        self.ask(RENEWAL_PATH).await
+        self.ask(RENEWAL_PATH, &VERSION).await
     }
 
-    async fn ask<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
-        let request = AgentRequest {
-            protocol_version: PROTOCOL_VERSION,
-        };
-        send(&self.client, &self.address, path, &request, StatusCode::OK).await
+    pub async fn report(&self, report: &Report) -> Result<ReportAnswer, Error> {
+        self.ask(REPORT_PATH, report).await
+    }
+
+    async fn ask<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        request: &impl Serialize,
+    ) -> Result<T, Error> {
+        send(&self.client, &self.address, path, request, StatusCode::OK).await
     }
 }
 

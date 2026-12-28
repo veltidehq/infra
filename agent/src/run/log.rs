@@ -9,6 +9,7 @@ use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{fmt, registry};
 
+use super::ReportError;
 use crate::{identity, link};
 
 /// Each line has the ID of the Machine.
@@ -40,6 +41,7 @@ pub struct Log {
     /// `None` before the first answer, and an empty cause while the connection works.
     connection: Option<String>,
     renewal: Option<String>,
+    report: Option<String>,
 }
 
 impl Log {
@@ -61,6 +63,24 @@ impl Log {
         let cause = error.to_string();
         if is_other(&mut self.renewal, cause.clone()) {
             warn!(cause, "the Agent has no new certificate and tries again");
+        }
+    }
+
+    /// NOTE: one line for the first report, and not one for each hour.
+    pub fn reported(&mut self) {
+        if is_other(&mut self.report, String::new()) {
+            info!("Infra has a report of this Machine");
+        }
+    }
+
+    /// A state of its own too, because a refused report does not end the connection.
+    pub fn not_reported(&mut self, error: &ReportError) {
+        let cause = error.to_string();
+        if is_other(&mut self.report, cause.clone()) {
+            warn!(
+                cause,
+                "Infra has no new report of this Machine and the Agent tries again"
+            );
         }
     }
 

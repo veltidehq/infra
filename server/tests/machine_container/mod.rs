@@ -17,6 +17,8 @@ pub const IDENTITY: &str = "/var/lib/infra-agent/identity.json";
 pub const PROGRAM: &str = "/usr/bin/infra-agent";
 pub const SERVICE: &str = "/usr/lib/systemd/system/infra-agent.service";
 pub const UBUNTU: &str = "docker.io/library/ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09";
+/// Debian 13.
+pub const DEBIAN: &str = "docker.io/library/debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c";
 pub const ROCKY_LINUX: &str = "docker.io/rockylinux/rockylinux:9.9@sha256:bb5755f96bec05ff26165e779ec843d7167544be9e50770508f307019a6d05c4";
 /// Each Machine finds this computer with this name.
 pub const NAME_OF_INFRA: &str = "infra.test";

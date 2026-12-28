@@ -1,8 +1,9 @@
-//! `infra-agent run` on a Machine that joined: its connections, its answers, its start and its service.
+//! `infra-agent run` on a Machine that joined: its connections, its answers, its report, its start and its service.
 
 mod answers;
 mod connection;
 mod process;
+mod report;
 mod scripted_server;
 mod start;
 mod systemd;
@@ -17,7 +18,7 @@ use uuid::Uuid;
 
 use crate::TestResult;
 use crate::machine_container::{IDENTITY, Machine, UBUNTU, new_proof};
-use crate::running_infra::{Infra, forms_in_a_log};
+use crate::running_infra::{Browser, Infra, forms_in_a_log};
 
 const COUNTED: &str = "SELECT coalesce(sum(machine_count), 0)::bigint FROM machines.join_proofs";
 const IDENTITY_ID: &str = "SELECT id FROM machines.identities WHERE machine_id = $1";
@@ -89,10 +90,22 @@ fn pem(certificate: &[u8]) -> String {
 
 /// A Server and a Machine that joined it. Nothing of the Agent runs.
 async fn joined_machine(test: &str) -> TestResult<(Infra, String, Machine)> {
+    let (infra, _, proof, machine) =
+        joined_machine_with(test, UBUNTU, "deb", &["dpkg", "--install"]).await?;
+    Ok((infra, proof, machine))
+}
+
+/// The same with another image, and with the browser that made the proof.
+async fn joined_machine_with(
+    test: &str,
+    image: &str,
+    ending: &str,
+    install: &[&str],
+) -> TestResult<(Infra, Browser, String, Machine)> {
     let infra = Infra::start(test).await?;
-    let (_, proof) = new_proof(&infra).await?;
-    let machine = Machine::start(UBUNTU, "web-01", "deb", &["dpkg", "--install"])?;
+    let (browser, proof) = new_proof(&infra).await?;
+    let machine = Machine::start(image, "web-01", ending, install)?;
     let (code, said) = machine.join("root", &infra.agent_port, &proof)?;
     assert_eq!(code, Some(0), "{said}");
-    Ok((infra, proof, machine))
+    Ok((infra, browser, proof, machine))
 }

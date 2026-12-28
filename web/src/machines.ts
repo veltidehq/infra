@@ -1,4 +1,4 @@
-// Pretend Machines and the answer of their list, for the browser tests.
+// Pretend Machines, the answer of their list and the Inventory of each one, for the browser tests.
 import type { Page, Route } from '@playwright/test';
 import type { components } from '#lib/api/generated/schema.js';
 import type { Answer } from './built-interface';
@@ -8,10 +8,49 @@ import { done, refusals } from './server-answers';
 type Session = components['schemas']['Session'];
 
 export type Machine = components['schemas']['Machine'];
+export type Report = NonNullable<components['schemas']['Inventory']['report']>;
+type Package = components['schemas']['Package'];
 
 /** A Machine that joined at `joined_at`, which is in UTC with microseconds, as the real server gives it. */
 export function machine(name: string, joined_at = '2026-03-09T14:30:00.123456Z'): Machine {
 	return { id: crypto.randomUUID(), name, joined_at };
+}
+
+export function installed(name: string, change: Partial<Package> = {}): Package {
+	return {
+		name,
+		version: '1.0-1',
+		architecture: 'amd64',
+		source: name,
+		origins: ['Ubuntu'],
+		is_held: false,
+		offered_version: null,
+		not_assessed: null,
+		...change
+	};
+}
+
+/** The report of a small Machine with Ubuntu. */
+export function report(change: Partial<Report> = {}): Report {
+	return {
+		reported_at: '2026-03-10T09:10:00.123456Z',
+		agent_version: '0.1.0',
+		system: { id: 'ubuntu', version: '24.04', name: 'Ubuntu 24.04.3 LTS', architecture: 'x86_64' },
+		boot_id: '337a9d79-6201-46d3-a4f3-c66113d57a95',
+		running_kernel: '6.8.0-88-generic',
+		next_kernel: '6.8.0-90-generic',
+		virtual_machines: 0,
+		managed_node: null,
+		services: [
+			{ name: 'cron.service', state: 'active', sub_state: 'running' },
+			{ name: 'backup.service', state: 'failed', sub_state: 'failed' }
+		],
+		packages: [installed('bash')],
+		snaps: [],
+		gaps: [],
+		not_assessed: [],
+		...change
+	};
 }
 
 /** An answer that the contract does not permit, so it is not from this version of Infra. */
@@ -44,6 +83,13 @@ export class Machines {
 	/** Takes the place of the answer of the list, also of a refusal. */
 	answer: Answer | undefined;
 
+	/** The last report of a Machine, by its ID. A Machine without one here did not report yet. */
+	readonly reports = new Map<string, Report>();
+	/** The ID of each question for an Inventory, also without success. */
+	readonly inventoriesAsked: string[] = [];
+	/** Takes the place of the answer of each Inventory. */
+	inventoryAnswer: Answer | undefined;
+
 	/** The answer of a server that has a list for everybody. */
 	readonly list: Answer = (route) =>
 		route.fulfill({
@@ -55,6 +101,20 @@ export class Machines {
 	handle(route: Route, session: Session | undefined): Promise<void> {
 		this.asked += 1;
 		return (this.answer ?? this.#refusalOf(session) ?? this.list)(route);
+	}
+
+	/** The Inventory of one Machine. */
+	handleOne(route: Route, session: Session | undefined): Promise<void> {
+		const { pathname } = new URL(route.request().url());
+		const id = decodeURIComponent(pathname.split('/').at(-2) ?? '');
+		this.inventoriesAsked.push(id);
+		const isKnown = this.all.some((machine) => machine.id === id);
+		const refusal = this.#refusalOf(session) ?? (isKnown ? undefined : refuse(refusals.noMachine));
+		const json = { report: this.reports.get(id) ?? null };
+		const status = done['GET /api/v1/machines/{id}/inventory'];
+		const answer: Answer = (route) =>
+			route.fulfill({ status, json, headers: { 'cache-control': 'no-store' } });
+		return (this.inventoryAnswer ?? refusal ?? answer)(route);
 	}
 
 	/** Why the real server does not give the list to this session. */

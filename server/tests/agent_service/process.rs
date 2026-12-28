@@ -147,11 +147,21 @@ impl<'a> Running<'a> {
         Ok(())
     }
 
-    /// Waits until the Server holds a request of this Agent.
+    /// Waits until the Server holds a request of this Agent. The connection of a report ends before that.
     pub fn wait_for_held_request(&self, port: u16) -> TestResult<Socket> {
-        let connection = self.wait_for_connection(port, None, START_LIMIT)?;
-        self.assert_keeps(&connection, Duration::from_secs(3))?;
-        Ok(connection)
+        let begin = Instant::now();
+        loop {
+            let connection = self.wait_for_connection(port, None, START_LIMIT)?;
+            let found = Instant::now();
+            while self.sockets()?.contains(&connection) {
+                if found.elapsed() > Duration::from_secs(3) {
+                    self.assert_keeps(&connection, Duration::ZERO)?;
+                    return Ok(connection);
+                }
+            }
+            let log = self.log()?;
+            assert!(begin.elapsed() < START_LIMIT, "nothing is held: {log}");
+        }
     }
 
     /// The time that this process used a processor.

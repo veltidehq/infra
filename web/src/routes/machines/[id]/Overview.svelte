@@ -1,0 +1,177 @@
+<!-- The Overview of a Machine: its facts, what Infra will not assess, its services and its packages. -->
+<script lang="ts">
+	import { onMount, tick } from 'svelte';
+	import { type Inventory, type Report, getInventory, refusalOf } from '#lib/api/client.js';
+	import { getSessionStatus } from '#lib/session.svelte.js';
+	import { DETAIL_TITLE, focusTitle } from '#lib/shell/titles.js';
+	import { momentInWords, text } from '#lib/text.js';
+	import { Button } from '#lib/ui/button/index.js';
+	import { getOpenMachine } from '../open-machine.svelte.js';
+	import FactTable from './FactTable.svelte';
+
+	let { id }: { id: string } = $props();
+
+	/** The first report comes some seconds after the join, and each further one after an hour. */
+	const ASK_EVERY_MS = 4000;
+	const ASK_AGAIN_MS = 60_000;
+
+	const session = getSessionStatus();
+	const opened = getOpenMachine();
+	const words = text.machine;
+	let inventory = $state.raw<Inventory>();
+	let isAsking = $state(false);
+	let failures = $state(0);
+	let failure = $state<HTMLElement>();
+	let askedAt = 0;
+	let isAlive = true;
+
+	const report = $derived(inventory?.report);
+
+	async function ask() {
+		if (isAsking) return;
+		isAsking = true;
+		askedAt = Date.now();
+		const answer = await getInventory(id);
+		const refusal = refusalOf(answer);
+		if (refusal === 'signed_out' || refusal === 'forbidden') await session.ask();
+		if (!isAlive) return;
+		isAsking = false;
+		if (refusal === 'not_found') opened.missing = id;
+		if (answer && 'data' in answer) {
+			const hadFocus = failure?.contains(document.activeElement);
+			inventory = answer.data;
+			await tick();
+			if (hadFocus) focusTitle(DETAIL_TITLE);
+		}
+		// With facts, the page keeps them with their time, and the band of the layout says that Infra is away.
+		else if (!inventory) failures += 1;
+	}
+
+	/** After a first answer that failed, only a person asks again. */
+	function askAgain() {
+		const isDue = !report || Date.now() - askedAt >= ASK_AGAIN_MS;
+		if (inventory && isDue && document.visibilityState === 'visible') ask();
+	}
+
+	/** Why this part is missing, or nothing when it is there. */
+	function missing(report: Report, part: Report['gaps'][number]['part']): string | undefined {
+		const gap = report.gaps.find((gap) => gap.part === part);
+		return gap && words.missing(part, gap.reason);
+	}
+
+	const facts = $derived.by(() => {
+		if (!report) return [];
+		const { system, managed_node } = report;
+		const facts = [
+			{ name: words.system, value: `${system.name} (${system.architecture})` },
+			{ name: words.kernel, value: report.running_kernel },
+			{ name: words.nextKernel, value: report.next_kernel ?? missing(report, 'next_kernel') },
+			{
+				name: words.lastReport,
+				value: momentInWords(report.reported_at),
+				time: report.reported_at
+			},
+			{ name: words.agentVersion, value: report.agent_version },
+			{ name: words.virtualMachines, value: words.running(report.virtual_machines) }
+		];
+		if (managed_node) facts.push({ name: words.managedNode, value: words.clouds[managed_node] });
+		return facts;
+	});
+	const services = $derived(
+		report?.services?.map(({ name, state, sub_state }) => [name, `${state} (${sub_state})`])
+	);
+	const packages = $derived.by(() => {
+		const { packages, snaps } = report ?? {};
+		if (!packages && !snaps) return undefined;
+		const rows = packages?.map((one) => [
+			one.name,
+			one.version,
+			one.offered_version ?? '',
+			one.architecture,
+			one.source,
+			one.origins.map((origin) => origin || words.unnamedOrigin).join(', ') || words.noOrigin,
+			[one.is_held && words.held, one.not_assessed && words.gaps[one.not_assessed]]
+				.filter(Boolean)
+				.join('. ')
+		]);
+		const snapRows = snaps?.map(({ name, version }) => [
+			name,
+			version,
+			'',
+			'',
+			'',
+			words.snap,
+			words.gaps.snap
+		]);
+		return [...(rows ?? []), ...(snapRows ?? [])];
+	});
+
+	onMount(() => {
+		ask();
+		const timer = setInterval(askAgain, ASK_EVERY_MS);
+		return () => {
+			clearInterval(timer);
+			isAlive = false;
+		};
+	});
+</script>
+
+<svelte:document onvisibilitychange={askAgain} />
+
+<div aria-busy={isAsking && !inventory}>
+	{#if report}
+		<dl class="mt-5 grid sm:grid-cols-[max-content_1fr]">
+			{#each facts as { name, value, time } (name)}
+				<dt class="border-rule pt-3 text-text-2 sm:border-t sm:pr-8 sm:pb-3">{name}</dt>
+				<dd class="border-rule pb-3 wrap-anywhere max-sm:border-b sm:border-t sm:pt-3">
+					<!-- HTML permits three digits after the second, and the API gives six. -->
+					{#if time}<time datetime={new Date(time).toISOString()}>{value}</time>{:else}{value}{/if}
+				</dd>
+			{/each}
+		</dl>
+		{#if report.not_assessed.length}
+			<p class="mt-5 max-w-[58ch]">{words.notAssessed(report.not_assessed)}</p>
+		{/if}
+		<FactTable
+			title={words.services}
+			notes={[missing(report, 'services')]}
+			columns={words.serviceColumns}
+			rows={services}
+			none={words.noServices}
+		/>
+		<FactTable
+			title={words.packages}
+			notes={[
+				missing(report, 'packages'),
+				report.packages ? missing(report, 'updates') : undefined,
+				missing(report, 'snaps')
+			]}
+			columns={words.packageColumns}
+			rows={packages}
+			none={words.noPackages}
+		/>
+	{:else if inventory}
+		<p class="mt-2.5 max-w-[58ch] text-text-2">{words.noReport}</p>
+	{:else if failures}
+		<div
+			bind:this={failure}
+			class="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3 bg-clay-wash px-list-gutter py-[18px]"
+		>
+			<!-- A new element makes a screen reader say the sentence again after a try that failed. -->
+			{#key failures}
+				<p role="alert" class="min-w-0 flex-1 basis-40">{words.failed}</p>
+			{/key}
+			<Button variant="secondary" onclick={ask} aria-disabled={isAsking}>
+				{isAsking ? words.trying : words.tryAgain}
+			</Button>
+		</div>
+	{:else}
+		<div aria-hidden="true" class="mt-5">
+			{#each { length: 6 }, row (row)}
+				<div class="border-t border-rule py-3">
+					<div class="h-5 w-64 max-w-full rounded-sm bg-chip"></div>
+				</div>
+			{/each}
+		</div>
+	{/if}
+</div>

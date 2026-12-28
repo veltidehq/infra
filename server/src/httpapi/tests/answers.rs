@@ -101,7 +101,8 @@ async fn each_answer_has_the_fields_of_its_schema() {
     let schemas = &contract["components"]["schemas"];
     let examples = access::answer_examples().into_iter();
     let examples = examples.chain(history::answer_examples());
-    for (name, example) in examples.chain(machines::answer_examples()) {
+    let examples = examples.chain(machines::answer_examples());
+    for (name, example) in examples.chain(inventory::answer_examples()) {
         compare(schemas, &schemas[name], &example, name).unwrap();
     }
     let errors = [
@@ -134,6 +135,7 @@ async fn each_answer_has_the_fields_of_its_schema() {
         machines::Error::InvalidRequest,
         machines::Error::EndNotPermitted,
         machines::Error::NoProof,
+        machines::Error::OtherMachine,
         machines::Error::MasterKeyDoesNotFit,
         machines::Error::NoIdentity,
         machines::Error::Database("a cause for the log".to_owned()),
@@ -143,7 +145,14 @@ async fn each_answer_has_the_fields_of_its_schema() {
         machines::Error::History(history::Error::NotWritten),
     ]
     .map(machines::Error::into_response);
+    let of_the_inventory = [
+        inventory::Error::NoMachine,
+        inventory::Error::Machines(machines::Error::Random),
+        inventory::Error::Database("a cause for the log".to_owned()),
+    ]
+    .map(inventory::Error::into_response);
     let answers = errors.into_iter().chain(of_the_history);
+    let answers = answers.chain(of_the_inventory);
     for answer in answers.chain(of_the_machines) {
         let (_, body) = read(answer).await;
         assert!(!body.contains("a cause for the log"), "{body}");

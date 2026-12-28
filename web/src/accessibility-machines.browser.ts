@@ -11,7 +11,7 @@ import {
 	test
 } from './built-interface';
 import { NOW } from './join-proofs';
-import { letTimePass, machine } from './machines';
+import { type Report, installed, letTimePass, machine, report } from './machines';
 
 const longest = 'a'.repeat(64);
 const start = [
@@ -22,6 +22,15 @@ const start = [
 	'History',
 	'Settings',
 	'Local account Administrator'
+];
+
+/** Each part of a report that can be missing. */
+const allGaps: Report['gaps'] = [
+	{ part: 'next_kernel', reason: 'own_choice' },
+	{ part: 'services', reason: 'no_systemd' },
+	{ part: 'packages', reason: 'unsupported_system' },
+	{ part: 'updates', reason: 'unsupported_system' },
+	{ part: 'snaps', reason: 'failed' }
 ];
 
 const list = (page: Page) => page.locator('section#list');
@@ -77,7 +86,11 @@ for (const theme of ['light', 'dark']) {
 				server.machines.all = [machine('web-01'), machine(longest)];
 				await page.goto('/machines');
 				await expect(rows(page)).toHaveCount(2);
-				expect(await tabThrough(page)).toEqual([...start, 'Add a Machine']);
+				// Below 1024px, only the list is there until a row opens.
+				const stops = size.width < 1024 ? start.filter((name) => !/detail/.test(name)) : start;
+				const joined = 'Joined on 9 March 2026, 14:30';
+				const links = [`web-01 ${joined}`, `${longest} ${joined}`];
+				expect(await tabThrough(page)).toEqual([...stops, ...links, 'Add a Machine']);
 				await join(page, server, 'web-02');
 				await expect(button(page, 'Update the list')).toBeVisible();
 				await expectState(page, 'the line for a new Machine', 0);
@@ -85,7 +98,9 @@ for (const theme of ['light', 'dark']) {
 				await expect(rows(page)).toHaveCount(3);
 				await join(page, server, 'web-03');
 				await expect(button(page, 'Update the list')).toBeVisible();
-				expect(await tabThrough(page)).toEqual([...start, 'Update the list', 'Add a Machine']);
+				links.push(`web-02 ${joined}`);
+				const withLine = [...stops, 'Update the list', ...links, 'Add a Machine'];
+				expect(await tabThrough(page)).toEqual(withLine);
 
 				await press(page, 'Add a Machine');
 				await expect(button(page, 'Close')).toBeVisible();
@@ -96,6 +111,51 @@ for (const theme of ['light', 'dark']) {
 				await press(page, 'Create a proof to join');
 				await expect(page.getByLabel('Password')).toBeVisible();
 				await expectState(page, 'an old sign-in', 1);
+			});
+
+			test('WCAG 2.2 AA: the page of a Machine', async ({ page, server }) => {
+				const [first, second, third] = [machine('web-01'), machine(longest), machine('new')];
+				server.machines.all = [first, second, third];
+				const packages = [
+					installed(longest, { origins: [], not_assessed: 'unknown_source' }),
+					...Array.from({ length: 40 }, (_, number) =>
+						installed(`lib${number}`, { is_held: true, offered_version: '2.0-1' })
+					)
+				];
+				const not_assessed: Report['not_assessed'] = [{ reason: 'unknown_source', count: 1 }];
+				server.machines.reports.set(first.id, report({ packages, not_assessed }));
+				server.machines.reports.set(
+					second.id,
+					report({ next_kernel: null, services: null, packages: null, snaps: null, gaps: allGaps })
+				);
+				await page.goto(`/machines/${first.id}`);
+				const tables = page.locator('main').getByRole('region');
+				await expect(tables).toHaveCount(2);
+				await expectState(page, 'a Machine with a report', 0);
+				// The keyboard reaches both boxes, and their ring is there.
+				await tables.first().focus();
+				await tables.last().scrollIntoViewIfNeeded();
+				expect(await tabThrough(page)).toEqual([expect.stringMatching(/^PackageVersion/)]);
+				await expectState(page, 'the packages', 0);
+
+				await page.goto(`/machines/${second.id}`);
+				await expect(page.getByText(/^Infra does not know the services/)).toBeVisible();
+				await expectState(page, 'a Machine without most of its parts', 0);
+				await page.goto(`/machines/${third.id}`);
+				await expect(page.getByText(/^There is no report yet/)).toBeVisible();
+				await expectState(page, 'no report yet', 0);
+				const held = hold(answers.databaseDown);
+				server.machines.inventoryAnswer = held.answer;
+				await page.goto(`/machines/${third.id}`);
+				await expect(page.locator('main [aria-hidden=true] div:empty').first()).toBeVisible();
+				await expectState(page, 'the skeleton of a Machine', 0);
+				held.release();
+				await expect(button(page, 'Try again')).toBeVisible();
+				await expectState(page, 'no useful answer about a Machine', 0);
+				server.machines.inventoryAnswer = undefined;
+				await page.goto(`/machines/${crypto.randomUUID()}`);
+				await expect(page.getByText('Infra did not find this.')).toBeVisible();
+				await expectState(page, 'an unknown Machine', 0);
 			});
 
 			test('WCAG 2.2 AA: no right, no answer yet and a failure', async ({ page, server }) => {

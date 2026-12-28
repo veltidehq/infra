@@ -1,5 +1,7 @@
 //! Tests of the waits, and of each step with a pretend Server. `server/tests/agent_service/` has the real program.
 
+mod report;
+
 use infra_protocol::HOLD;
 use rcgen::KeyPair;
 use rustls::pki_types::CertificateDer;
@@ -282,18 +284,4 @@ async fn the_log_has_one_line_for_each_change() {
         assert_eq!(lines.count(cause), count, "{cause}");
     }
     lines.assert_has_no_secret(&agent);
-}
-
-/// This version can do no operation, also one that it knows.
-#[tokio::test]
-async fn an_operation_is_refused() {
-    let (place, authority, key) = (Place::new(), Authority::new(), new_key());
-    let reboot = json!({"operation": "reboot", "is_renewal_due": true});
-    let answer = Answer::Text(http(200, &reboot.to_string()));
-    let server = ServerOfAgents::start(&authority, vec![answer]);
-    let mut agent = agent(&place, &authority, &key, &server.address);
-    let wait = agent.step(&mut Log::default()).await;
-    assert!(wait >= HALF_A_SECOND && agent.failures == 1);
-    // The Agent does nothing with a refused answer, also not with the rest of it.
-    assert_eq!(agent.next, Next::Work);
 }

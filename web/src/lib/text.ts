@@ -1,4 +1,6 @@
-/** All text of the interface, in one place for a later translation. */
+// All text of the interface, in one place for a later translation.
+import type { components } from './api/generated/schema.js';
+
 export const text = {
 	product: 'infra',
 	/** From the open item to the page: "Personal - Settings - Infra". */
@@ -20,7 +22,7 @@ export const text = {
 		summary: 'Each Machine that joined Infra is here.',
 		detailTitle: 'What this page shows',
 		detail:
-			'This version of Infra knows only the name of a Machine and when it joined. A Machine that joins again is a new one here.',
+			'Open a Machine to see its system, its services and its packages. A Machine that joins again is a new one here.',
 		none: 'No Machines yet.',
 		ask: 'Ask an Administrator to add one.',
 		joinedOn: 'Joined on',
@@ -54,6 +56,63 @@ export const text = {
 			copyFailed: 'Select the command and copy it.',
 			done: 'Done'
 		}
+	},
+	machine: {
+		/** Until the list of the Machines gives the name. */
+		title: 'Machine',
+		notFound: { title: 'Infra did not find this.', documentTitle: 'Machine not found' },
+		failed: 'Infra cannot show this Machine.',
+		tryAgain: 'Try again',
+		trying: 'Trying…',
+		noReport: 'There is no report yet. The Agent sends the first one directly after it connects.',
+		system: 'System',
+		kernel: 'Kernel in use',
+		nextKernel: 'Kernel after a reboot',
+		lastReport: 'Last report',
+		agentVersion: 'Agent version',
+		virtualMachines: 'Virtual machines',
+		running: (count: number) => (count === 0 ? 'None' : `${count} running on this Machine`),
+		managedNode: 'Kubernetes node',
+		clouds: {
+			eks: 'Managed by Amazon EKS',
+			aks: 'Managed by Azure AKS',
+			gke: 'Managed by Google GKE',
+			other: 'Managed by a cloud that this version of Infra does not know'
+		},
+		/** "Infra will not assess 14 packages: 9 snaps, 5 from another repository." */
+		notAssessed: (gaps: { reason: NotAssessedReason; count: number }[]) => {
+			const count = gaps.reduce((sum, gap) => sum + gap.count, 0);
+			const reasons = gaps.map((gap) => notAssessedInWords[gap.reason](gap.count)).join(', ');
+			return `Infra will not assess ${count === 1 ? '1 package' : `${count} packages`}: ${reasons}.`;
+		},
+		services: 'Services',
+		packages: 'Packages',
+		serviceColumns: ['Service', 'State'],
+		packageColumns: [
+			'Package',
+			'Version',
+			'Offered version',
+			'Architecture',
+			'Source package',
+			'Origin',
+			'Notes'
+		],
+		noServices: 'This Machine has no services.',
+		noPackages: 'This Machine has no packages.',
+		snap: 'Snap',
+		held: 'Held',
+		unnamedOrigin: 'A repository without a name',
+		noOrigin: 'None',
+		/** Why Infra will not assess one package. */
+		gaps: {
+			snap: 'Not assessed: a snap',
+			other_source: 'Not assessed: from another repository',
+			unknown_source: 'Not assessed: from an unknown repository',
+			unsupported_system: 'Not assessed: Infra does not support this system'
+		},
+		/** A part that the Agent could not read, with its reason. */
+		missing: (part: MissingPart, reason: MissingReason) =>
+			`${partsInWords[part]}: ${missingInWords[reason]}.`
 	},
 	history: {
 		title: 'History',
@@ -227,6 +286,34 @@ export const text = {
 		trying: 'Trying…',
 		returned: 'Infra is connected again'
 	}
+};
+
+type Report = NonNullable<components['schemas']['Inventory']['report']>;
+type NotAssessedReason = Report['not_assessed'][number]['reason'];
+type MissingPart = Report['gaps'][number]['part'];
+type MissingReason = Report['gaps'][number]['reason'];
+
+const notAssessedInWords: Record<NotAssessedReason, (count: number) => string> = {
+	snap: (count) => (count === 1 ? '1 snap' : `${count} snaps`),
+	other_source: (count) => `${count} from another repository`,
+	unknown_source: (count) => `${count} from an unknown repository`,
+	unsupported_system: (count) => `${count} on a system that Infra does not support`
+};
+const partsInWords: Record<MissingPart, string> = {
+	next_kernel: 'Unknown',
+	services: 'Infra does not know the services',
+	packages: 'Infra does not know the packages',
+	updates: 'Infra does not know the offered versions and the repositories',
+	snaps: 'Infra does not know the snaps'
+};
+const missingInWords: Record<MissingReason, string> = {
+	failed: 'a program on this Machine failed',
+	no_package_lists: 'nobody ran apt-get update on this Machine',
+	no_systemd: 'this Machine runs without systemd',
+	unsupported_system: 'the Agent cannot read the packages of this system',
+	own_choice: 'somebody chose another entry of the boot menu',
+	no_boot_menu: 'the Agent found no boot menu',
+	other: 'a newer Agent gave a reason that this version of Infra does not know'
 };
 
 /** "1 second" or "15 minutes". Rounds up, so that nobody tries again too early. */

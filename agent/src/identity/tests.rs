@@ -241,6 +241,21 @@ fn a_replace_that_fails_keeps_the_old_identity() {
     assert_eq!(read.machine_id, new.machine_id);
 }
 
+/// A join that cannot sync its folder takes the file away. A renewal must not do that.
+#[test]
+fn a_replace_that_cannot_sync_its_folder_keeps_an_identity() {
+    let place = Place::new();
+    let path = place.folder();
+    let identity = saved(&path);
+    // Linux refuses to sync this file.
+    let lock = File::open("/dev/null").unwrap();
+    let folder = Folder { path, lock };
+    let error = folder.replace(&identity).err().unwrap();
+    assert!(matches!(error, Error::NotWritable(..)));
+    let opened = Folder::open_joined(&place.folder());
+    assert!(opened.is_ok(), "no identity any more");
+}
+
 /// Without the file, for example after a power failure in a gap, systemd does not start the Agent any more.
 #[test]
 fn a_replace_never_takes_the_file_away() {

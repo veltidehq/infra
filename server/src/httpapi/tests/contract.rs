@@ -21,6 +21,7 @@ const RECORDED: &str = "      x-history: sign_in\n";
 const PROOFS: &str = "/api/v1/join-proofs";
 const PROOF: &str = "/api/v1/join-proofs/{id}";
 const MACHINES: &str = "/api/v1/machines";
+const INVENTORY: &str = "/api/v1/machines/{id}/inventory";
 
 /// A contract with one operation, whose `x-access` is the text of `access`.
 fn planted(access: &str) -> String {
@@ -72,8 +73,10 @@ fn each_operation_declares_its_access() {
         let expected = (method, path, &access(permission, recent_sign_in));
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
-    let expected = ("GET", MACHINES, &limited(access("view", false)));
-    assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
+    for path in [MACHINES, INVENTORY] {
+        let expected = ("GET", path, &limited(access("view", false)));
+        assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
+    }
 }
 
 #[test]
@@ -94,6 +97,7 @@ fn each_change_declares_its_action() {
         ("POST", PROOFS, Some("join_proof_created")),
         ("DELETE", PROOF, Some("join_proof_withdrawn")),
         ("GET", MACHINES, None),
+        ("GET", INVENTORY, None),
     ] {
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
@@ -194,6 +198,7 @@ fn the_server_enforces_what_the_contract_declares() {
         let is_list = operation.path == "/api/v1/history-entries";
         let is_create = (&*operation.method, &*operation.path) == ("POST", PROOFS);
         let is_withdraw = operation.path == PROOF;
+        let is_inventory = operation.path == INVENTORY;
         let needs_permission = openapi::PERMISSIONS.contains(&&*access.permission);
         for (is_possible, status, code) in [
             (true, 503, "not_ready"),
@@ -204,7 +209,7 @@ fn the_server_enforces_what_the_contract_declares() {
             (is_sign_in || is_list, 400, "invalid_request"),
             (is_create || is_withdraw, 400, "invalid_request"),
             (is_create, 400, "end_not_permitted"),
-            (is_withdraw, 404, "not_found"),
+            (is_withdraw || is_inventory, 404, "not_found"),
             (is_sign_in, 401, "sign_in_refused"),
             (is_sign_in, 429, "too_many_attempts"),
         ] {

@@ -213,6 +213,38 @@ test('a further Machine is added with Update the list', async ({ page, server })
 	await expect(rows(page)).toHaveCount(4);
 });
 
+for (const size of [
+	{ width: 1440, height: 900 },
+	{ width: 1100, height: 900 },
+	{ width: 1023, height: 900 },
+	{ width: 320, height: 640 }
+]) {
+	test(`no row moves when a further Machine joins, in a window of ${size.width}px`, async ({
+		page,
+		server
+	}) => {
+		await page.setViewportSize(size);
+		server.machines.all = [machine('web-01'), machine('web-02')];
+		await open(page);
+		const places = () =>
+			rows(page).evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
+		const before = await places();
+		await expect(update(page)).toHaveCount(0);
+		for (const count of [1, 12]) {
+			const missing = count - (server.machines.all.length - 2);
+			const more = Array.from({ length: missing }, () => machine('app'));
+			server.machines.all.push(...more);
+			await letTimePass(page);
+			await expectSeen(line(page, `${count} new Machines? joined`));
+			await expectSeen(update(page));
+			expect(await places(), `${count}`).toEqual(before);
+		}
+		await update(page).click();
+		await expect(rows(page)).toHaveCount(14);
+		expect((await places()).slice(0, 2)).toEqual(before);
+	});
+}
+
 test('a further Machine leaves the command of the open steps, until Done', async ({
 	page,
 	server

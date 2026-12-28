@@ -114,8 +114,11 @@ test('a row has the name of the Machine and the time of its join, the first that
 		await expectSeen(row.getByRole('time'));
 		await expect(row.getByRole('time')).toHaveAttribute('datetime', time);
 	}
-	// A row opens nothing in this version.
-	await expect(rows(page).getByRole('link').or(rows(page).getByRole('button'))).toHaveCount(0);
+	// Each row opens its Machine. `machine.browser.ts` has the page behind it.
+	const links = await rows(page).getByRole('link').all();
+	const addresses = await Promise.all(links.map((link) => link.getAttribute('href')));
+	expect(addresses).toEqual(server.machines.all.map(({ id }) => `/machines/${id}`));
+	await expect(rows(page).getByRole('button')).toHaveCount(0);
 	await expect(page.getByText(NO_MACHINES)).toHaveCount(0);
 	await expect(page.getByRole('alert')).toHaveCount(0);
 });

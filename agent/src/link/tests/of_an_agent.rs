@@ -51,6 +51,7 @@ async fn an_agent_refuses_each_other_answer() {
     for (answer, said) in [
         (http(401, &refusal("certificate_expired")), "ended"),
         (http(403, &refusal("identity_unknown")), "the identity"),
+        (http(403, &refusal("other_machine")), "another Machine"),
         (http(503, &refusal("not_ready")), "database"),
         (
             http(404, &refusal("not_found")),

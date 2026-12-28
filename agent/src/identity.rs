@@ -131,7 +131,7 @@ impl Folder {
             }
             _ => {}
         }
-        let lock = lock(path, not_writable)?;
+        let folder = Self::locked(path, not_writable)?;
         let file = path.join(FILE);
         // Not `exists`, which follows a link and says nothing about a failure.
         match std::fs::symlink_metadata(&file) {
@@ -139,21 +139,30 @@ impl Folder {
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(Error::NotWritable(file, error)),
         }
-        lock.set_permissions(Permissions::from_mode(0o700))
-            .map_err(not_writable)?;
-        let path = path.to_owned();
-        Ok(Self { path, lock })
+        let permissions = Permissions::from_mode(0o700);
+        let changed = folder.lock.set_permissions(permissions);
+        changed.map_err(not_writable)?;
+        Ok(folder)
     }
 
     /// For an Agent that joined. It changes nothing.
     pub fn open_joined(path: &Path) -> Result<(Self, Identity), Error> {
         let file = path.join(FILE);
         let not_readable = |cause| Error::NotReadable(file.clone(), cause);
-        let lock = lock(path, not_readable)?;
+        let folder = Self::locked(path, not_readable)?;
         let text = std::fs::read(&file).map_err(not_readable)?;
         let identity = Identity::read(&text).ok_or(Error::NoIdentity(file))?;
+        Ok((folder, identity))
+    }
+
+    fn locked(path: &Path, failed: impl Fn(io::Error) -> Error) -> Result<Self, Error> {
+        let lock = File::open(path).map_err(&failed)?;
+        lock.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => Error::OtherJoin(path.to_owned()),
+            TryLockError::Error(error) => failed(error),
+        })?;
         let path = path.to_owned();
-        Ok((Self { path, lock }, identity))
+        Ok(Self { path, lock })
     }
 
     /// Replaces the identity in one step. NOTE: when this fails, the file has the old identity or the new one.
@@ -189,13 +198,11 @@ impl Folder {
     }
 }
 
-fn lock(folder: &Path, failed: impl Fn(io::Error) -> Error) -> Result<File, Error> {
-    let lock = File::open(folder).map_err(&failed)?;
-    lock.try_lock().map_err(|error| match error {
-        TryLockError::WouldBlock => Error::OtherJoin(folder.to_owned()),
-        TryLockError::Error(error) => failed(error),
-    })?;
-    Ok(lock)
+/// NOTE: a program that starts in this moment has a copy of the open folder until it runs. Without this, the copy keeps the lock.
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
+    }
 }
 
 /// The file before it has its name. Without `save` or `replace`, it goes away.

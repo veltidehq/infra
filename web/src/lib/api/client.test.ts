@@ -1,4 +1,4 @@
-// Test that the page takes only an answer with entries, proofs or Machines that it can show.
+// Test that the page takes only an answer with entries, proofs, Machines or an Inventory that it can show.
 import { afterAll, expect, test, vi } from 'vitest';
 
 let page: unknown;
@@ -12,7 +12,8 @@ vi.stubGlobal(
 		}
 	}
 );
-const { createJoinProof, getHistoryPage, getJoinProofs, getMachines } = await import('./client');
+const { createJoinProof, getHistoryPage, getInventory, getJoinProofs, getMachines } =
+	await import('./client');
 afterAll(() => vi.unstubAllGlobals());
 
 const entry = {
@@ -116,4 +117,76 @@ test.each([
 ])('the page refuses Machines with a wrong %s', async (_, answer) => {
 	page = answer;
 	expect(await getMachines()).toBeUndefined();
+});
+
+const service = { name: 'ssh.service', state: 'active', sub_state: 'running' };
+const software = {
+	name: 'bash',
+	version: '5.2',
+	architecture: 'amd64',
+	source: 'bash',
+	origins: ['Ubuntu'],
+	is_held: false,
+	offered_version: null,
+	not_assessed: null
+};
+const report = {
+	reported_at: '2026-03-10T09:12:00.000000Z',
+	agent_version: '0.1.0',
+	system: { id: 'ubuntu', version: '24.04', name: 'Ubuntu 24.04', architecture: 'x86_64' },
+	boot_id: 'a boot',
+	running_kernel: '6.8.0-1',
+	next_kernel: '6.8.0-2',
+	virtual_machines: 0,
+	managed_node: null,
+	services: [service],
+	packages: [software],
+	snaps: [{ name: 'lxd', version: '5' }],
+	gaps: [{ part: 'updates', reason: 'no_package_lists' }],
+	not_assessed: [{ reason: 'snap', count: 1 }]
+};
+
+test.each([
+	['a report', {}],
+	['a managed node', { managed_node: 'eks', virtual_machines: 2 }],
+	['no part', { next_kernel: null, services: null, packages: null, snaps: null }],
+	[
+		'an update',
+		{ packages: [{ ...software, offered_version: '5.3', not_assessed: 'other_source' }] }
+	]
+])('the page takes an Inventory with %s', async (_, change) => {
+	page = { report: { ...report, ...change } };
+	expect(await getInventory(machine.id)).toEqual({ data: page });
+});
+
+test('the page takes an Inventory before the first report, and no other empty one', async () => {
+	page = { report: null };
+	expect(await getInventory(machine.id)).toEqual({ data: page });
+	page = {};
+	expect(await getInventory(machine.id)).toBeUndefined();
+});
+
+test.each([
+	['reported_at', 'no time'],
+	['agent_version', null],
+	['system', { ...report.system, name: undefined }],
+	['boot_id', 1],
+	['running_kernel', null],
+	['next_kernel', undefined],
+	['virtual_machines', '2'],
+	['managed_node', 'later'],
+	['services', [service, { ...service, state: 1 }]],
+	['services', undefined],
+	['packages', [software, { ...software, origins: 'Ubuntu' }]],
+	['packages', [{ ...software, is_held: 'no' }]],
+	['packages', [{ ...software, offered_version: undefined }]],
+	['packages', [{ ...software, not_assessed: 'later' }]],
+	['snaps', [{ name: 'lxd' }]],
+	['gaps', [{ part: 'later', reason: 'failed' }]],
+	['gaps', [{ part: 'snaps', reason: 'later' }]],
+	['not_assessed', [{ reason: 'snap', count: '1' }]],
+	['not_assessed', undefined]
+])('the page refuses an Inventory with a wrong %s', async (field, value) => {
+	page = { report: { ...report, [field]: value } };
+	expect(await getInventory(machine.id)).toBeUndefined();
 });

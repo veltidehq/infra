@@ -8,7 +8,9 @@ use serde_json::json;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
-use super::{AT_ONCE, RENEWAL, Site, WORK, assert_held, body, head, renewed, said};
+use super::{
+    AT_ONCE, RENEWAL, REPORT, Site, UNKNOWN, WORK, assert_held, body, head, renewed, said,
+};
 use crate::history::entries;
 use crate::machines::MACHINE_JOINED;
 use crate::pretend_agent::{JOIN, Joined, PretendAgent, settings, shake_hands_with, shown};
@@ -20,7 +22,7 @@ use crate::{TestResult, refusal, refused};
 async fn container_work_and_renewal_need_the_certificate_of_an_agent() -> TestResult {
     let mut site = Site::start("foreign_certificate").await?;
     let agent = site.join("web-01").await?;
-    for path in [WORK, RENEWAL] {
+    for path in [WORK, RENEWAL, REPORT] {
         let answer = site.ask(None, ["POST", path], &body()).await?;
         let expected = refused(401, "certificate_required");
         assert_eq!(refusal(&answer), expected, "{path} without a certificate");
@@ -75,7 +77,7 @@ async fn container_work_and_renewal_need_the_certificate_of_an_agent() -> TestRe
         site.keep_secret(&shown.cert[0]);
     }
     for (name, shown) in &foreign {
-        for path in [WORK, RENEWAL, "/"] {
+        for path in [WORK, RENEWAL, REPORT, "/"] {
             let begin = Instant::now();
             let said = site.say(Some(shown), ["POST", path], &body()).await?;
             assert_eq!(said, "", "{name}: {path}");
@@ -118,25 +120,27 @@ async fn container_no_connection_continues_an_older_one() -> TestResult {
 }
 
 #[tokio::test]
-async fn container_a_good_certificate_opens_only_work_renewal_and_join() -> TestResult {
-    let mut site = Site::start("only_two_requests").await?;
+async fn container_a_good_certificate_opens_only_work_report_renewal_and_join() -> TestResult {
+    let mut site = Site::start("only_four_requests").await?;
     let agent = site.join("web-01").await?;
     let shown = agent.shown()?;
     let mut expected = entries(&site.infra).await?;
-    let with_a_query = [WORK, RENEWAL, JOIN].map(|path| format!("{path}?x=1"));
-    let [work, renewal, join] = &with_a_query;
+    let with_a_query = [WORK, RENEWAL, JOIN, REPORT].map(|path| format!("{path}?x=1"));
+    let [work, renewal, join, report] = &with_a_query;
     for request in [
         ["GET", WORK],
         ["PUT", WORK],
         ["GET", RENEWAL],
         ["DELETE", RENEWAL],
+        ["GET", REPORT],
         ["GET", JOIN],
         ["POST", work],
         ["POST", renewal],
         ["POST", join],
         ["POST", "/agent/v1/work/more"],
         ["POST", "/agent/v2/work"],
-        ["POST", "/agent/v1/report"],
+        ["POST", report],
+        ["POST", UNKNOWN],
         ["POST", "/"],
         ["GET", "/healthz"],
         ["GET", "/api/v1/machines"],
@@ -145,7 +149,7 @@ async fn container_a_good_certificate_opens_only_work_renewal_and_join() -> Test
         assert_eq!(refusal(&answer), refused(404, "not_found"), "{request:?}");
     }
     // The answer comes before the body, which never comes here.
-    let answer = site.ask_without_body(&shown, "/agent/v1/report").await?;
+    let answer = site.ask_without_body(&shown, UNKNOWN).await?;
     assert_eq!(refusal(&answer), refused(404, "not_found"));
     assert_eq!(entries(&site.infra).await?, expected, "a refusal");
 

@@ -18,7 +18,7 @@ rcgen = { workspace = true, features = ["x509-parser"] }
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sqlx = { version = "=0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-aws-lc-rs", "uuid"] }
+sqlx = { version = "=0.9.1", default-features = false, features = ["json", "macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-aws-lc-rs", "uuid"] }
 tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-util = { version = "=0.7.20", features = ["rt"] }

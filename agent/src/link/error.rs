@@ -24,6 +24,8 @@ pub enum Error {
     /// The certificate opens only the renewal now.
     CertificateExpired,
     IdentityUnknown,
+    /// The report names another Machine than the certificate.
+    OtherMachine,
     /// Another refusal.
     Refused(StatusCode),
 }
@@ -37,6 +39,7 @@ impl Error {
             Some("proof_unknown") => Self::ProofUnknown,
             Some("certificate_expired") => Self::CertificateExpired,
             Some("identity_unknown") => Self::IdentityUnknown,
+            Some("other_machine") => Self::OtherMachine,
             Some("not_ready") => Self::NoDatabase,
             _ if status.is_client_error() => Self::Refused(status),
             _ => Self::UnknownAnswer(status),
@@ -80,6 +83,8 @@ impl fmt::Display for Error {
             Self::IdentityUnknown => {
                 formatter.write_str("Infra does not know the identity of this Agent. The README of Infra says how to join again.")
             }
+            Self::OtherMachine => formatter
+                .write_str("Infra refused a report that names another Machine than the certificate."),
             Self::Refused(status) => {
                 write!(
                     formatter,

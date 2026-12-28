@@ -1,5 +1,6 @@
 //! Tests of the connections with a client certificate: which one gets an answer, and that no log has a part of one.
 
+use infra_protocol::{RENEWAL_PATH, REPORT_PATH, WORK_PATH};
 use rustls::HandshakeKind;
 
 use super::*;
@@ -25,7 +26,12 @@ async fn no_log_and_no_answer_has_a_part_of_the_request_of_an_agent() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let runs = tokio::spawn(port.serve(listener));
-        for path in [WORK_PATH, RENEWAL_PATH, "/agent/v1/do-not-log-me"] {
+        for path in [
+            WORK_PATH,
+            REPORT_PATH,
+            RENEWAL_PATH,
+            "/agent/v1/do-not-log-me",
+        ] {
             let stream = TcpStream::connect(&address).await.unwrap();
             let own = Some((own.clone(), key.clone_key()));
             let stream = shake_hands(stream, &certificate, own).await;

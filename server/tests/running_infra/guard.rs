@@ -22,12 +22,26 @@ pub struct Exception {
 }
 
 /// NOTE: a table for data that is no change by a person, for example the reports of an Agent, needs a row here.
-const EXCEPTIONS: [Exception; 1] = [Exception {
-    table: "access.local_accounts",
-    change: "UPDATE",
-    columns: &["failed_attempts", "blocked_until"],
-    reason: "the count of an attempt: its refusal or its sign-in has the entry, and a failed check of it (503) decides nothing",
-}];
+const EXCEPTIONS: [Exception; 3] = [
+    Exception {
+        table: "access.local_accounts",
+        change: "UPDATE",
+        columns: &["failed_attempts", "blocked_until"],
+        reason: "the count of an attempt: its refusal or its sign-in has the entry, and a failed check of it (503) decides nothing",
+    },
+    Exception {
+        table: "inventory.inventories",
+        change: "INSERT",
+        columns: &[],
+        reason: "the first report of an Agent, which is no change by a person",
+    },
+    Exception {
+        table: "inventory.inventories",
+        change: "UPDATE",
+        columns: &["reported_at", "agent_version", "facts"],
+        reason: "each further report of an Agent",
+    },
+];
 
 // An entry notes its transaction. At the commit, each changed row of each table asks for the note.
 // NOTE: not `xmin` of the entry, because an entry in a savepoint has another one.

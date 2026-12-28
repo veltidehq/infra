@@ -5,7 +5,10 @@ use std::time::Instant;
 use serde_json::json;
 use x509_parser::parse_x509_certificate;
 
-use super::{AT_ONCE, HOLD, RENEWAL, Site, WORK, assert_held, assert_no_work, body, renewed, said};
+use super::{
+    AT_ONCE, HOLD, RENEWAL, REPORT, Site, UNKNOWN, WORK, assert_held, assert_no_work, body,
+    renewed, said,
+};
 use crate::history::entries;
 use crate::machines::assert_set_by_the_server;
 use crate::pretend_agent::{JOIN, Joined, shown};
@@ -38,7 +41,7 @@ async fn container_an_expired_certificate_opens_only_the_renewal() -> TestResult
             ["GET", RENEWAL],
             ["POST", with_a_query.as_str()],
             ["GET", JOIN],
-            ["POST", "/agent/v1/report"],
+            ["POST", REPORT],
             ["GET", "/healthz"],
         ] {
             let begin = Instant::now();
@@ -55,7 +58,7 @@ async fn container_an_expired_certificate_opens_only_the_renewal() -> TestResult
         let mut waiting = site.begin_work(&new).await?;
         assert_held([&mut waiting], AT_ONCE / 5).await?;
         // The other requests are the ones of a good certificate again.
-        let other = site.refusal(&new, "/agent/v1/report").await?;
+        let other = site.refusal(&new, UNKNOWN).await?;
         assert_eq!(other, refused(404, "not_found"));
     }
     site.stop().await

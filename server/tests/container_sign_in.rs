@@ -391,9 +391,11 @@ async fn container_a_read_changes_nothing() -> TestResult {
         let before = infra.database.text(ROWS).await?;
         let mut session_status = 0;
         for path in &reads {
+            // Nobody has this ID. `agents/report.rs` reads the Inventory of a Machine.
+            let path = &path.replace("{id}", &Uuid::now_v7().to_string());
             assert!(!path.contains('{'), "this test has no value for {path}");
             let answer = browser.get(path).await?;
-            if *path == CURRENT {
+            if path == CURRENT {
                 session_status = answer.status;
             }
             let head = browser.send("HEAD", path, &[]).await?;

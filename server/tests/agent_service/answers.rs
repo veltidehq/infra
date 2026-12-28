@@ -45,8 +45,8 @@ async fn container_an_agent_refuses_an_unknown_operation_or_field() -> TestResul
     let marked = "do-not-log-me";
     let refused = [
         json!({"operation": marked, "is_renewal_due": false}),
-        // Story 1.8 is the first one with an operation, so this Agent knows the word and can do nothing.
-        json!({"operation": "report", "is_renewal_due": false}),
+        // This Agent can only report. It knows this word and does nothing.
+        json!({"operation": "update", "is_renewal_due": false}),
         json!({"operation": null, "is_renewal_due": false, marked: 1}),
         json!([null, false]),
         json!({"is_renewal_due": false}),

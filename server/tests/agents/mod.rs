@@ -1,9 +1,11 @@
-//! Agents that joined: what the Agent port answers to a certificate, how long it holds a request, and its limits.
+//! Agents that joined: what the Agent port answers to a certificate, when it asks for a report and what it does with one, how
+//! long it holds a request, and its limits.
 
 mod certificate;
 mod identity;
 mod limits;
 mod renewal;
+mod report;
 mod unreadable;
 mod work;
 
@@ -29,6 +31,9 @@ use crate::{TestResult, refusal, secrets, signed_in_browser};
 
 const WORK: &str = "/agent/v1/work";
 const RENEWAL: &str = "/agent/v1/renewal";
+const REPORT: &str = "/agent/v1/report";
+/// No request of the port.
+const UNKNOWN: &str = "/agent/v1/update";
 /// The Server holds a request for work so long when it has none.
 const HOLD: Duration = Duration::from_secs(60);
 /// More than the 60 s of a held request and the 80 s of its connection.
@@ -90,7 +95,17 @@ impl Site {
         })
     }
 
+    /// An Agent that joined and sent its first report, so that the Server has no work for it.
     async fn join(&mut self, name: &str) -> TestResult<Agent> {
+        let agent = self.join_only(name).await?;
+        let report = report::good(&agent).to_string();
+        let shown = agent.shown()?;
+        let answer = self.ask(Some(&shown), ["POST", REPORT], &report).await?;
+        assert_eq!((answer.status, answer.json()?), (200, json!({})));
+        Ok(agent)
+    }
+
+    async fn join_only(&mut self, name: &str) -> TestResult<Agent> {
         let (agent, joined) = machines::join(&self.infra, &self.proof.token, name).await?;
         self.secrets.extend(agent.secrets());
         self.keep_secret(&joined.certificate);

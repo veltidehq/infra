@@ -99,6 +99,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/machines/{id}/inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the last good report of a Machine says */
+        get: operations["getInventory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/join-proofs": {
         parameters: {
             query?: never;
@@ -212,6 +229,90 @@ export interface components {
         MachineList: {
             machines: components["schemas"]["Machine"][];
         };
+        Inventory: {
+            /** @description The last good report. `null` before the first one. Each text in it comes from the Machine: show it only as text. */
+            report: {
+                /**
+                 * Format: date-time
+                 * @description When the report arrived, in UTC with microseconds, by the clock of the database.
+                 */
+                reported_at: string;
+                agent_version: string;
+                system: {
+                    /** @description The `ID` of `os-release`, for example `ubuntu`. */
+                    id: string;
+                    /** @description Empty for a system without versions. */
+                    version: string;
+                    name: string;
+                    architecture: string;
+                };
+                /** @description Another one after each start of the Machine. */
+                boot_id: string;
+                running_kernel: string;
+                /** @description The kernel that the next start uses. When it is `null`, `gaps` has its reason. So it is for each part here that can be `null`. */
+                next_kernel: string | null;
+                /** @description How many virtual machines ran on this Machine. */
+                virtual_machines: number;
+                /**
+                 * @description The cloud that manages this Kubernetes node. `null` for each other Machine, and without an entry in `gaps`.
+                 * @enum {string|null}
+                 */
+                managed_node: "eks" | "aks" | "gke" | "other" | null;
+                services: components["schemas"]["Service"][] | null;
+                packages: components["schemas"]["Package"][] | null;
+                snaps: components["schemas"]["Snap"][] | null;
+                /** @description Each part that the Agent could not read. */
+                gaps: components["schemas"]["InventoryGap"][];
+                /** @description How many packages and snaps Infra will not assess, one item for each reason that at least one has. */
+                not_assessed: {
+                    reason: components["schemas"]["NotAssessedReason"];
+                    count: number;
+                }[];
+            } | null;
+        };
+        Service: {
+            name: string;
+            /** @description The `ActiveState` of systemd, for example `active` or `failed`. */
+            state: string;
+            /** @description The `SubState` of systemd, for example `running`. */
+            sub_state: string;
+        };
+        Package: {
+            name: string;
+            version: string;
+            architecture: string;
+            /** @description The name of the source package. */
+            source: string;
+            /** @description The origin of each release that offers the installed version. An empty text is a release that does not name its origin. */
+            origins: string[];
+            is_held: boolean;
+            /** @description A higher version that the Machine can install, also for a held package. `null` without one, and when `gaps` has the part `updates`. */
+            offered_version: string | null;
+            not_assessed: components["schemas"]["PackageGap"];
+        };
+        Snap: {
+            name: string;
+            version: string;
+        };
+        InventoryGap: {
+            /** @enum {string} */
+            part: "next_kernel" | "services" | "packages" | "updates" | "snaps";
+            /**
+             * @description `failed`: a program on the Machine failed. `no_package_lists`: nobody ran `apt-get update`. `no_systemd`: the Machine runs without systemd. `unsupported_system`: the Agent cannot read the packages of this system. `own_choice`: somebody chose another entry of the boot menu. `no_boot_menu`: the Machine has no boot menu that the Agent can read. `other`: a reason of a newer Agent.
+             * @enum {string}
+             */
+            reason: "failed" | "no_package_lists" | "no_systemd" | "unsupported_system" | "own_choice" | "no_boot_menu" | "other";
+        };
+        /**
+         * @description `other_source`: only package sources of others have the package. `unknown_source`: nobody knows where it comes from. `unsupported_system`: Infra will assess no package of this system.
+         * @enum {string}
+         */
+        NotAssessedReason: "snap" | "other_source" | "unknown_source" | "unsupported_system";
+        /**
+         * @description Why Infra will not assess this package. `null` for each other one. See `NotAssessedReason`.
+         * @enum {string|null}
+         */
+        PackageGap: "other_source" | "unknown_source" | "unsupported_system" | null;
         JoinProof: {
             /** Format: uuid */
             id: string;
@@ -499,6 +600,42 @@ export interface operations {
             };
             401: components["responses"]["SignedOut"];
             403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getInventory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of the Machine. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Inventory, which is empty before the first report. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inventory"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            /** @description `not_found`: Infra has no Machine with this ID, or the ID is no UUID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             503: components["responses"]["Unavailable"];
         };
     };

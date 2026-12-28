@@ -71,7 +71,7 @@
 			</a>
 		{/if}
 		<div class="px-detail-cell-x py-detail-cell-y">
-			<h2 id={DETAIL_TITLE} tabindex="-1" class="text-detail-title">{detailTitle}</h2>
+			<h2 id={DETAIL_TITLE} tabindex="-1" class="text-detail-title wrap-anywhere">{detailTitle}</h2>
 			{@render children()}
 		</div>
 	</main>

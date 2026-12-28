@@ -1,10 +1,17 @@
 //! What the Server and the Agent say to each other. This crate has no network, file or database code.
 
+mod report;
+
 use std::num::NonZeroU32;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+pub use report::{
+    Fact, Facts, LIST_LIMIT, ManagedNode, ORIGINS_LIMIT, Package, Reason, Report, ReportAnswer,
+    Service, Snap, System, TEXT_LIMIT, Update, clean,
+};
 
 /// The version of the messages here. The answer to a newer Agent has the fields of this version too.
 pub const PROTOCOL_VERSION: NonZeroU32 = NonZeroU32::MIN;
@@ -12,6 +19,8 @@ pub const PROTOCOL_VERSION: NonZeroU32 = NonZeroU32::MIN;
 pub const JOIN_PATH: &str = "/agent/v1/join";
 /// An Agent asks here for work. The Server holds the request for `HOLD` when it has none.
 pub const WORK_PATH: &str = "/agent/v1/work";
+/// An Agent sends its report here when the Server asked for it.
+pub const REPORT_PATH: &str = "/agent/v1/report";
 /// The one address that a certificate still opens after its end date.
 pub const RENEWAL_PATH: &str = "/agent/v1/renewal";
 /// The one name in the certificate of each Server. An Agent never checks the address, so the address can change.
@@ -20,6 +29,8 @@ pub const SERVER_NAME: &str = "server.infra.internal";
 pub const JOIN_LIMIT: usize = 16 * 1024;
 /// The longest request of an Agent that joined, in bytes.
 pub const AGENT_REQUEST_LIMIT: usize = 1024;
+/// The longest report, in bytes.
+pub const REPORT_LIMIT: usize = 4 * 1024 * 1024;
 /// How long a request for work waits at the Server. The time limit of the Agent must be longer.
 pub const HOLD: Duration = Duration::from_secs(60);
 const MACHINE_NAME_LIMIT: usize = 64;

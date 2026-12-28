@@ -206,6 +206,44 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/machines/{id}/inventory:
+    get:
+      operationId: getInventory
+      summary: What the last good report of a Machine says
+      x-access:
+        permission: view
+        limited_to_machines: true
+        recent_sign_in: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The `id` of the Machine.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The Inventory, which is empty before the first report.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Inventory"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`not_found`: Infra has no Machine with this ID, or the ID is no UUID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/join-proofs:
     get:
       operationId: listJoinProofs
@@ -463,6 +501,151 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Machine"
+    Inventory:
+      type: object
+      required: [report]
+      properties:
+        report:
+          type: [object, "null"]
+          description: >-
+            The last good report. `null` before the first one. Each text in it comes from the Machine: show it only as text.
+          required: [reported_at, agent_version, system, boot_id, running_kernel, next_kernel, virtual_machines, managed_node, services, packages, snaps, gaps, not_assessed]
+          properties:
+            reported_at:
+              type: string
+              format: date-time
+              description: When the report arrived, in UTC with microseconds, by the clock of the database.
+            agent_version:
+              type: string
+            system:
+              type: object
+              required: [id, version, name, architecture]
+              properties:
+                id:
+                  type: string
+                  description: The `ID` of `os-release`, for example `ubuntu`.
+                version:
+                  type: string
+                  description: Empty for a system without versions.
+                name:
+                  type: string
+                architecture:
+                  type: string
+            boot_id:
+              type: string
+              description: Another one after each start of the Machine.
+            running_kernel:
+              type: string
+            next_kernel:
+              type: [string, "null"]
+              description: The kernel that the next start uses. When it is `null`, `gaps` has its reason. So it is for each part here that can be `null`.
+            virtual_machines:
+              type: integer
+              minimum: 0
+              description: How many virtual machines ran on this Machine.
+            managed_node:
+              type: [string, "null"]
+              enum: [eks, aks, gke, other, null]
+              description: The cloud that manages this Kubernetes node. `null` for each other Machine, and without an entry in `gaps`.
+            services:
+              type: [array, "null"]
+              items:
+                $ref: "#/components/schemas/Service"
+            packages:
+              type: [array, "null"]
+              items:
+                $ref: "#/components/schemas/Package"
+            snaps:
+              type: [array, "null"]
+              items:
+                $ref: "#/components/schemas/Snap"
+            gaps:
+              type: array
+              description: Each part that the Agent could not read.
+              items:
+                $ref: "#/components/schemas/InventoryGap"
+            not_assessed:
+              type: array
+              description: How many packages and snaps Infra will not assess, one item for each reason that at least one has.
+              items:
+                type: object
+                required: [reason, count]
+                properties:
+                  reason:
+                    $ref: "#/components/schemas/NotAssessedReason"
+                  count:
+                    type: integer
+                    minimum: 1
+    Service:
+      type: object
+      required: [name, state, sub_state]
+      properties:
+        name:
+          type: string
+        state:
+          type: string
+          description: The `ActiveState` of systemd, for example `active` or `failed`.
+        sub_state:
+          type: string
+          description: The `SubState` of systemd, for example `running`.
+    Package:
+      type: object
+      required: [name, version, architecture, source, origins, is_held, offered_version, not_assessed]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+        architecture:
+          type: string
+        source:
+          type: string
+          description: The name of the source package.
+        origins:
+          type: array
+          description: The origin of each release that offers the installed version. An empty text is a release that does not name its origin.
+          items:
+            type: string
+        is_held:
+          type: boolean
+        offered_version:
+          type: [string, "null"]
+          description: A higher version that the Machine can install, also for a held package. `null` without one, and when `gaps` has the part `updates`.
+        not_assessed:
+          $ref: "#/components/schemas/PackageGap"
+    Snap:
+      type: object
+      required: [name, version]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+    InventoryGap:
+      type: object
+      required: [part, reason]
+      properties:
+        part:
+          type: string
+          enum: [next_kernel, services, packages, updates, snaps]
+        reason:
+          type: string
+          enum: [failed, no_package_lists, no_systemd, unsupported_system, own_choice, no_boot_menu, other]
+          description: >-
+            `failed`: a program on the Machine failed. `no_package_lists`: nobody ran `apt-get update`. `no_systemd`:
+            the Machine runs without systemd. `unsupported_system`: the Agent cannot read the packages of this system.
+            `own_choice`: somebody chose another entry of the boot menu. `no_boot_menu`: the Machine has no boot menu that the
+            Agent can read. `other`: a reason of a newer Agent.
+    NotAssessedReason:
+      type: string
+      enum: [snap, other_source, unknown_source, unsupported_system]
+      description: >-
+        `other_source`: only package sources of others have the package. `unknown_source`: nobody knows where it comes from.
+        `unsupported_system`: Infra will assess no package of this system.
+    PackageGap:
+      type: [string, "null"]
+      enum: [other_source, unknown_source, unsupported_system, null]
+      description: Why Infra will not assess this package. `null` for each other one. See `NotAssessedReason`.
     JoinProof:
       type: object
       required: [id, kind, created_at, expires_at, withdrawn_at, is_valid, machine_count]

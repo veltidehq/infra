@@ -1,0 +1,218 @@
+//! What a report says about a Machine. Each field has a fixed meaning, and none has a command line, an environment variable
+//! or the content of a file.
+
+use std::num::NonZeroU32;
+
+use serde::{Deserialize, Serialize};
+
+/// The longest list in a report.
+pub const LIST_LIMIT: usize = 20_000;
+/// The most origins of one package, for its own version and again for the others.
+pub const ORIGINS_LIMIT: usize = 100;
+/// The longest text in a report, in characters.
+pub const TEXT_LIMIT: usize = 256;
+
+/// NOTE: no `Debug` here and in `Facts`, so that no log can have a report by accident.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Report {
+    pub protocol_version: NonZeroU32,
+    /// NOTE: the Server only compares it. The certificate says who the Agent is.
+    pub machine_id: String,
+    pub agent_version: String,
+    pub facts: Facts,
+}
+
+/// NOTE: the database keeps this too, also from a Machine that is off for long. So a later field needs a default.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Facts {
+    pub system: System,
+    /// Another one after each start of the Machine.
+    pub boot_id: String,
+    pub running_kernel: String,
+    /// The one that the next start of the Machine uses.
+    pub next_kernel: Fact<String>,
+    /// How many run now, also in containers.
+    pub virtual_machines: u32,
+    // NOTE: without its own reader, serde takes a missing field as `None` too.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub managed_node: Option<ManagedNode>,
+    pub services: Fact<Vec<Service>>,
+    pub packages: Fact<Vec<Package>>,
+    pub updates: Fact<Vec<Update>>,
+    pub snaps: Fact<Vec<Snap>>,
+}
+
+/// A part of a report that can be missing, and then has its reason.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "state", content = "value", rename_all = "snake_case")]
+pub enum Fact<T> {
+    Known(T),
+    Unknown(Reason),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    /// The program of this part failed, was too slow or said too much.
+    Failed,
+    /// Nobody ran `apt-get update`.
+    NoPackageLists,
+    NoSystemd,
+    /// This Agent cannot read the packages of this system.
+    UnsupportedSystem,
+    /// Somebody chose another entry of the boot menu.
+    OwnChoice,
+    NoBootMenu,
+    /// A reason of a newer Agent.
+    #[serde(other)]
+    Other,
+}
+
+/// From `os-release`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct System {
+    /// For example `ubuntu`.
+    pub id: String,
+    /// For example `24.04`. Empty for a system without versions.
+    pub version: String,
+    /// For a person, for example `Ubuntu 24.04.3 LTS`.
+    pub name: String,
+    /// For example `x86_64`.
+    pub architecture: String,
+}
+
+/// A Kubernetes node that a cloud manages.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManagedNode {
+    Eks,
+    Aks,
+    Gke,
+    /// One that only a newer Agent knows.
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Service {
+    pub name: String,
+    /// The `ActiveState` of systemd, for example `active`.
+    pub state: String,
+    /// The `SubState` of systemd, for example `running`.
+    pub sub_state: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Package {
+    pub name: String,
+    pub version: String,
+    pub architecture: String,
+    pub source: String,
+    /// The `Origin` of each release that offers this version. An empty text is a release that does not name its origin.
+    pub origins: Vec<String>,
+    /// The same for each other version of this package.
+    pub other_origins: Vec<String>,
+    pub is_held: bool,
+}
+
+/// An offered version of an installed package, also of one that is held.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Update {
+    pub name: String,
+    pub architecture: String,
+    pub version: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Snap {
+    pub name: String,
+    pub version: String,
+}
+
+/// The answer to a report. The Agent only needs to know that it arrived.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportAnswer {}
+
+impl<T> Fact<Vec<T>> {
+    /// A list that is too long for a report is a part that failed, so that the other parts still arrive.
+    pub fn of_list(list: Vec<T>) -> Self {
+        if list.len() > LIST_LIMIT {
+            Self::Unknown(Reason::Failed)
+        } else {
+            Self::Known(list)
+        }
+    }
+
+    /// Whether the list and each text in it keep the limits.
+    fn permits<const N: usize>(&self, texts: impl Fn(&T) -> [&String; N]) -> bool {
+        self.known().is_none_or(|list| {
+            list.len() <= LIST_LIMIT && list.iter().flat_map(texts).all(|text| is_text(text))
+        })
+    }
+}
+
+impl<T> Fact<T> {
+    pub fn known(&self) -> Option<&T> {
+        match self {
+            Self::Known(value) => Some(value),
+            Self::Unknown(_) => None,
+        }
+    }
+
+    pub fn reason(&self) -> Option<Reason> {
+        match self {
+            Self::Known(_) => None,
+            Self::Unknown(reason) => Some(*reason),
+        }
+    }
+}
+
+impl Report {
+    /// Whether each text and each list keeps the limits. The types already say the rest.
+    pub fn is_permitted(&self) -> bool {
+        let facts = &self.facts;
+        let system = &facts.system;
+        let own = [
+            &self.machine_id,
+            &self.agent_version,
+            &system.id,
+            &system.version,
+            &system.name,
+            &system.architecture,
+            &facts.boot_id,
+            &facts.running_kernel,
+        ];
+        let mut texts = own.into_iter().chain(facts.next_kernel.known());
+        let packages = facts.packages.known().into_iter().flatten();
+        let mut origins = packages.flat_map(|one| [&one.origins, &one.other_origins]);
+        let is_permitted = |origins: &Vec<String>| {
+            origins.len() <= ORIGINS_LIMIT && origins.iter().all(|text| is_text(text))
+        };
+        texts.all(|text| is_text(text))
+            && origins.all(is_permitted)
+            && facts
+                .services
+                .permits(|one| [&one.name, &one.state, &one.sub_state])
+            && facts
+                .packages
+                .permits(|one| [&one.name, &one.version, &one.architecture, &one.source])
+            && facts
+                .updates
+                .permits(|one| [&one.name, &one.architecture, &one.version])
+            && facts.snaps.permits(|one| [&one.name, &one.version])
+    }
+}
+
+fn is_text(text: &str) -> bool {
+    text.chars().count() <= TEXT_LIMIT && !text.chars().any(char::is_control)
+}
+
+/// The part of a text that a report permits: without control characters, and cut at the limit.
+pub fn clean(text: &str) -> String {
+    let signs = text.chars().filter(|sign| !sign.is_control());
+    signs.take(TEXT_LIMIT).collect()
+}
+
+#[cfg(test)]
+mod tests;

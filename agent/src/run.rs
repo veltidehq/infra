@@ -1,4 +1,4 @@
-//! The command `run`: asks the Server for work again and again, and renews the certificate.
+//! The command `run`: asks the Server for work again and again, sends a report when it is due, and renews the certificate.
 
 mod log;
 
@@ -8,8 +8,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use aws_lc_rs::rand;
+use infra_protocol::{Operation, PROTOCOL_VERSION, Report};
 use reqwest::StatusCode;
 
+use crate::facts;
 use crate::identity::{self, Folder, Identity};
 use crate::link::{self, Limits, Link};
 use log::Log;
@@ -40,6 +42,22 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Why the Server has no new report.
+#[derive(Debug)]
+enum ReportError {
+    Facts(facts::Error),
+    Link(link::Error),
+}
+
+impl fmt::Display for ReportError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Facts(error) => error.fmt(formatter),
+            Self::Link(error) => error.fmt(formatter),
+        }
+    }
+}
+
 /// Runs until the end of the program. Only a failure of the start returns.
 pub async fn run(path: &Path) -> Result<Infallible, Error> {
     let mut agent = Agent::open(path, Limits::of_an_agent())?;
@@ -54,6 +72,10 @@ pub async fn run(path: &Path) -> Result<Infallible, Error> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Next {
     Work,
+    /// A renewal can be due too. It comes after the report, so that neither of them waits for the success of the other.
+    Report {
+        is_renewal_due: bool,
+    },
     Renewal,
 }
 
@@ -64,7 +86,8 @@ struct Agent {
     link: Link,
     limits: Limits,
     next: Next,
-    /// Failures since the last good answer to a request for work.
+    /// Failures since the last request without work or the last report that arrived.
+    /// NOTE: the answer that a report is due ends no row, or an Agent whose report fails would try again each second.
     failures: u32,
     /// The Server gave the certificate and did not accept it for work yet.
     is_new: bool,
@@ -89,13 +112,14 @@ impl Agent {
     async fn step(&mut self, log: &mut Log) -> Duration {
         match self.next {
             Next::Work => match self.ask_for_work().await {
-                Ok(is_renewal_due) => {
+                Ok(next) => {
                     log.connected();
-                    self.failures = 0;
                     self.is_new = false;
-                    if is_renewal_due {
-                        self.next = Next::Renewal;
+                    self.next = next;
+                    if matches!(next, Next::Report { .. }) {
+                        return Duration::ZERO;
                     }
+                    self.failures = 0;
                     PAUSE
                 }
                 Err(link::Error::CertificateExpired) => {
@@ -112,6 +136,20 @@ impl Agent {
                     self.wait_after_failure()
                 }
             },
+            Next::Report { is_renewal_due } => {
+                self.next = after(is_renewal_due);
+                match self.report().await {
+                    Ok(()) => {
+                        log.reported();
+                        self.failures = 0;
+                        PAUSE
+                    }
+                    Err(error) => {
+                        log.not_reported(&error);
+                        self.wait_after_failure()
+                    }
+                }
+            }
             Next::Renewal => {
                 self.next = Next::Work;
                 match self.renew().await {
@@ -129,13 +167,31 @@ impl Agent {
         }
     }
 
-    /// Gives whether the renewal is due. This version knows the words of the operations and can do none.
-    async fn ask_for_work(&self) -> Result<bool, link::Error> {
+    /// Gives what to do after the answer. This version knows the words of all operations and can only report.
+    async fn ask_for_work(&self) -> Result<Next, link::Error> {
         let answer = self.link.ask_for_work().await?;
-        if answer.operation.is_some() {
-            return Err(link::Error::UnknownAnswer(StatusCode::OK));
+        let is_renewal_due = answer.is_renewal_due;
+        match answer.operation {
+            None => Ok(after(is_renewal_due)),
+            Some(Operation::Report) => Ok(Next::Report { is_renewal_due }),
+            Some(
+                Operation::Update
+                | Operation::Reboot
+                | Operation::RunScript
+                | Operation::UpgradeAgent,
+            ) => Err(link::Error::UnknownAnswer(StatusCode::OK)),
         }
-        Ok(answer.is_renewal_due)
+    }
+
+    async fn report(&self) -> Result<(), ReportError> {
+        let report = Report {
+            protocol_version: PROTOCOL_VERSION,
+            machine_id: self.identity.machine_id.clone(),
+            agent_version: env!("CARGO_PKG_VERSION").to_owned(),
+            facts: facts::collect().await.map_err(ReportError::Facts)?,
+        };
+        let sent = self.link.report(&report).await;
+        sent.map(drop).map_err(ReportError::Link)
     }
 
     /// Goes on with the new certificate, also when the file keeps the old one. Gives whether the file has the new one.
@@ -156,6 +212,14 @@ impl Agent {
         // Without random numbers, the wait is the shortest one that is permitted.
         let _ = rand::fill(&mut chance);
         wait(self.failures, u32::from_ne_bytes(chance))
+    }
+}
+
+fn after(is_renewal_due: bool) -> Next {
+    if is_renewal_due {
+        Next::Renewal
+    } else {
+        Next::Work
     }
 }
 

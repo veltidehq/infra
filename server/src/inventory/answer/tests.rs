@@ -1,0 +1,148 @@
+//! Tests of the answer without a database: what it says about each part of the last report.
+
+use infra_protocol::Update;
+use serde_json::{Value, json};
+
+use super::*;
+
+fn package(name: &str, architecture: &str, origins: &[&str]) -> infra_protocol::Package {
+    infra_protocol::Package {
+        name: name.to_owned(),
+        version: "1".to_owned(),
+        architecture: architecture.to_owned(),
+        source: name.to_owned(),
+        origins: origins.iter().map(|&one| one.to_owned()).collect(),
+        other_origins: Vec::new(),
+        is_held: name == "held",
+    }
+}
+
+fn facts() -> Facts {
+    let update = |name: &str, architecture: &str| Update {
+        name: name.to_owned(),
+        architecture: architecture.to_owned(),
+        version: "2".to_owned(),
+    };
+    let snap = |name: &str| Snap {
+        name: name.to_owned(),
+        version: "1".to_owned(),
+    };
+    Facts {
+        system: System {
+            id: "ubuntu".to_owned(),
+            version: "24.04".to_owned(),
+            name: "Ubuntu 24.04.3 LTS".to_owned(),
+            architecture: "x86_64".to_owned(),
+        },
+        boot_id: "a boot".to_owned(),
+        running_kernel: "6.8.0-1".to_owned(),
+        next_kernel: Fact::Known("6.8.0-2".to_owned()),
+        virtual_machines: 2,
+        managed_node: Some(ManagedNode::Eks),
+        services: Fact::Known(vec![Service {
+            name: "ssh.service".to_owned(),
+            state: "active".to_owned(),
+            sub_state: "running".to_owned(),
+        }]),
+        packages: Fact::Known(vec![
+            package("held", "amd64", &["Ubuntu"]),
+            package("libc6", "amd64", &["Ubuntu"]),
+            package("libc6", "i386", &["Ubuntu"]),
+            package("docker", "amd64", &["Docker"]),
+            package("local", "amd64", &[]),
+            package("nginx", "amd64", &["Nginx"]),
+        ]),
+        updates: Fact::Known(vec![update("held", "amd64"), update("libc6", "i386")]),
+        snaps: Fact::Known(vec![snap("core22"), snap("lxd"), snap("snapd")]),
+    }
+}
+
+fn answer(facts: Facts) -> Value {
+    let row = Row {
+        reported_at: "2026-03-10T09:12:00.000000Z".to_owned(),
+        agent_version: "0.1.0".to_owned(),
+        facts: Stored(facts),
+    };
+    let report = Some(LastReport::from(row));
+    json!(Inventory { report })
+}
+
+fn without_a_part() -> Facts {
+    Facts {
+        next_kernel: Fact::Unknown(Reason::OwnChoice),
+        managed_node: None,
+        services: Fact::Unknown(Reason::NoSystemd),
+        packages: Fact::Unknown(Reason::UnsupportedSystem),
+        updates: Fact::Unknown(Reason::NoPackageLists),
+        snaps: Fact::Unknown(Reason::Failed),
+        ..facts()
+    }
+}
+
+/// Each reason and each managed node that an answer can have.
+pub fn answer_examples() -> Vec<(&'static str, Value)> {
+    let reasons = [Reason::NoBootMenu, Reason::Other].map(|reason| Facts {
+        next_kernel: Fact::Unknown(reason),
+        ..facts()
+    });
+    let nodes = [ManagedNode::Aks, ManagedNode::Gke, ManagedNode::Other].map(|node| Facts {
+        managed_node: Some(node),
+        ..facts()
+    });
+    let mut other_system = facts();
+    other_system.system.id = "rocky".to_owned();
+    let all = [facts(), without_a_part(), other_system];
+    let all = all.into_iter().chain(reasons).chain(nodes).map(answer);
+    let none = json!(Inventory { report: None });
+    all.chain([none]).map(|one| ("Inventory", one)).collect()
+}
+
+#[test]
+fn each_package_has_its_update_and_its_gap() {
+    let answer = answer(facts());
+    let packages = answer["report"]["packages"].as_array().unwrap();
+    let found: Vec<_> = packages
+        .iter()
+        .map(|one| {
+            let name = one["name"].as_str().unwrap();
+            let offered = one["offered_version"].as_str();
+            (name, offered, one["not_assessed"].as_str())
+        })
+        .collect();
+    let expected = [
+        ("held", Some("2"), None),
+        ("libc6", None, None),
+        // Only this one of the two architectures has an update.
+        ("libc6", Some("2"), None),
+        ("docker", None, Some("other_source")),
+        ("local", None, Some("unknown_source")),
+        ("nginx", None, Some("other_source")),
+    ];
+    assert_eq!(found, expected);
+    let expected = json!([
+        {"reason": "snap", "count": 3},
+        {"reason": "other_source", "count": 2},
+        {"reason": "unknown_source", "count": 1},
+    ]);
+    assert_eq!(answer["report"]["not_assessed"], expected);
+    assert_eq!(answer["report"]["gaps"], json!([]));
+}
+
+#[test]
+fn a_missing_part_is_null_and_has_its_reason() {
+    let answer = answer(without_a_part());
+    let report = &answer["report"];
+    for part in ["next_kernel", "services", "packages", "snaps"] {
+        assert_eq!(report[part], Value::Null, "{part}");
+    }
+    let expected = json!([
+        {"part": "next_kernel", "reason": "own_choice"},
+        {"part": "services", "reason": "no_systemd"},
+        {"part": "packages", "reason": "unsupported_system"},
+        {"part": "updates", "reason": "no_package_lists"},
+        {"part": "snaps", "reason": "failed"},
+    ]);
+    assert_eq!(report["gaps"], expected);
+    assert_eq!(report["not_assessed"], json!([]));
+    assert_eq!(report["running_kernel"], "6.8.0-1");
+}

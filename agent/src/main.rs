@@ -1,13 +1,17 @@
-//! The program on each Machine. Now it can join its Machine to Infra, stay connected, and print its name and version.
+//! The program on each Machine. Now it can join its Machine to Infra, stay connected, report what the Machine has, and
+//! print its name and version.
 
 // NOTE: only `say` and `fail` write to a person, and the log of `run` has its own file, so that no message has a proof or a key by accident.
 #![deny(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
 
+mod facts;
 mod identity;
 mod join;
 mod link;
+mod packages;
 #[cfg(test)]
 mod pretend_server;
+mod program;
 mod proof;
 mod run;
 mod service;
@@ -17,9 +21,6 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 
-// Later stories call this crate, and Cargo warns about an unused dependency.
-use procfs as _;
-
 use link::Address;
 use service::{START_COMMAND, Started};
 
@@ -28,7 +29,7 @@ const USAGE: &str = "Usage:
       join this Machine to Infra. <address> is a host and a port, for example infra.example:8443.
       The proof comes only on the standard input, because other users of this Machine can see the arguments.
   infra-agent run
-      stay connected to Infra. The service infra-agent does this, and join starts it. It needs root.
+      stay connected to Infra and report what this Machine has. The service infra-agent does this, and join starts it. It needs root.
   infra-agent --version";
 /// Only root can read it.
 const FOLDER: &str = "/var/lib/infra-agent";

@@ -28,6 +28,7 @@ pub use certificates::OpenAuthority;
 pub use client_certificate::{AgentName, ClientCertificate};
 pub use identity::ensure_identity;
 pub use join::join;
+pub use list::is_known;
 
 /// For the tests of the Agent port, which need a join too.
 #[cfg(test)]
@@ -53,6 +54,8 @@ pub enum Error {
     IdentityUnknown,
     /// It opens only the renewal.
     CertificateExpired,
+    /// A report names another Machine than the certificate.
+    OtherMachine,
     /// Another master key, or somebody changed the row of the authority.
     MasterKeyDoesNotFit,
     /// Somebody removed the authority while the Server runs.
@@ -79,6 +82,7 @@ impl fmt::Display for Error {
             Self::ProofUnknown => formatter.write_str("nobody made this proof"),
             Self::IdentityUnknown => formatter.write_str("no Machine has this identity"),
             Self::CertificateExpired => formatter.write_str("the certificate of the Agent ended"),
+            Self::OtherMachine => formatter.write_str("the report names another Machine"),
             Self::MasterKeyDoesNotFit => write!(
                 formatter,
                 "the master key does not fit this database; {} or {} must give the key of the first start",
@@ -159,6 +163,11 @@ impl IntoResponse for Error {
                 StatusCode::UNAUTHORIZED,
                 "certificate_expired",
                 "The certificate of this Agent ended. It opens only the renewal.",
+            ),
+            Self::OtherMachine => (
+                StatusCode::FORBIDDEN,
+                "other_machine",
+                "This report names another Machine than the certificate.",
             ),
             // No catch-all here, so that a new error cannot answer as a database that is away.
             error @ (Self::MasterKeyDoesNotFit

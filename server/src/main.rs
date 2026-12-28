@@ -4,6 +4,7 @@ mod access;
 mod agentapi;
 mod history;
 mod httpapi;
+mod inventory;
 #[path = "main/lock.rs"]
 mod lock;
 mod machines;

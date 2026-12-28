@@ -8,6 +8,9 @@ export type HistoryEntry = components['schemas']['HistoryEntry'];
 export type HistoryPage = components['schemas']['HistoryPage'];
 export type Machine = components['schemas']['Machine'];
 export type MachineList = components['schemas']['MachineList'];
+/** What the last good report of a Machine says. NOTE: each text in it is from the Machine, so show it only as text. */
+export type Inventory = components['schemas']['Inventory'];
+export type Report = NonNullable<Inventory['report']>;
 export type JoinProof = components['schemas']['JoinProof'];
 export type JoinProofList = components['schemas']['JoinProofList'];
 /** Has the proof itself. NOTE: keep it only in the panel that shows it, never in a storage or an address. */
@@ -110,6 +113,70 @@ const isMachine = (data: unknown): data is Machine =>
 const isMachineList = (data: unknown): data is MachineList =>
 	isObject(data) && Array.isArray(data.machines) && data.machines.every(isMachine);
 
+const isListOrNull = (isItem: (data: unknown) => boolean, data: unknown) =>
+	data === null || (Array.isArray(data) && data.every(isItem));
+const hasTexts = (data: unknown, ...names: string[]): data is Record<string, unknown> =>
+	isObject(data) && names.every((name) => typeof data[name] === 'string');
+
+const clouds: Record<NonNullable<Report['managed_node']>, true> = {
+	eks: true,
+	aks: true,
+	gke: true,
+	other: true
+};
+const parts: Record<Report['gaps'][number]['part'], true> = {
+	next_kernel: true,
+	services: true,
+	packages: true,
+	updates: true,
+	snaps: true
+};
+const partReasons: Record<Report['gaps'][number]['reason'], true> = {
+	failed: true,
+	no_package_lists: true,
+	no_systemd: true,
+	unsupported_system: true,
+	own_choice: true,
+	no_boot_menu: true,
+	other: true
+};
+const notAssessed: Record<Report['not_assessed'][number]['reason'], true> = {
+	snap: true,
+	other_source: true,
+	unknown_source: true,
+	unsupported_system: true
+};
+
+const isPackage = (data: unknown) =>
+	hasTexts(data, 'name', 'version', 'architecture', 'source') &&
+	Array.isArray(data.origins) &&
+	data.origins.every((origin) => typeof origin === 'string') &&
+	typeof data.is_held === 'boolean' &&
+	isTextOrNull(data.offered_version) &&
+	(data.not_assessed === null || isWordOf(notAssessed, data.not_assessed));
+
+const isReport = (data: unknown): data is Report =>
+	hasTexts(data, 'agent_version', 'boot_id', 'running_kernel') &&
+	isTime(data.reported_at) &&
+	hasTexts(data.system, 'id', 'version', 'name', 'architecture') &&
+	isTextOrNull(data.next_kernel) &&
+	Number.isInteger(data.virtual_machines) &&
+	(data.managed_node === null || isWordOf(clouds, data.managed_node)) &&
+	isListOrNull((one) => hasTexts(one, 'name', 'state', 'sub_state'), data.services) &&
+	isListOrNull(isPackage, data.packages) &&
+	isListOrNull((one) => hasTexts(one, 'name', 'version'), data.snaps) &&
+	Array.isArray(data.gaps) &&
+	data.gaps.every(
+		(gap) => isObject(gap) && isWordOf(parts, gap.part) && isWordOf(partReasons, gap.reason)
+	) &&
+	Array.isArray(data.not_assessed) &&
+	data.not_assessed.every(
+		(one) => isObject(one) && isWordOf(notAssessed, one.reason) && Number.isInteger(one.count)
+	);
+
+const isInventory = (data: unknown): data is Inventory =>
+	isObject(data) && (data.report === null || isReport(data.report));
+
 const isJoinProof = (data: unknown): data is JoinProof =>
 	isObject(data) &&
 	typeof data.id === 'string' &&
@@ -151,6 +218,14 @@ export function getHistoryPage(cursor: string | null): Promise<Answer<HistoryPag
 /** The first that joined first. */
 export function getMachines(): Promise<Answer<MachineList>> {
 	return ask((signal) => client.GET('/api/v1/machines', { signal }), isMachineList);
+}
+
+export function getInventory(id: string): Promise<Answer<Inventory>> {
+	const params = { path: { id } };
+	return ask(
+		(signal) => client.GET('/api/v1/machines/{id}/inventory', { params, signal }),
+		isInventory
+	);
 }
 
 export function getJoinProofs(): Promise<Answer<JoinProofList>> {

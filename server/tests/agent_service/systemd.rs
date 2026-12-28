@@ -22,8 +22,8 @@ grep -q -x -e \"$1\" /systemctl.fails 2>/dev/null || exit 0
 echo 'a pretend cause' >&2
 exit 1
 ";
-/// The service does not start and does not stop.
-const NO_START: &str = "restart\ntry-restart\ndisable\n";
+/// systemd reads no service, and the service does not start and does not stop.
+const NO_START: &str = "daemon-reload\nrestart\ntry-restart\ndisable\n";
 /// What a person must read when the service does not start.
 const CAUSE: &str = "a pretend cause";
 const RELOAD: &str = "daemon-reload";
@@ -38,7 +38,7 @@ const START: [&str; 4] = [
 ];
 const START_COMMAND: &str = "sudo systemctl enable --now infra-agent";
 /// All that the service says, with its section, because systemd ignores a line in another one. One more line can stop the
-/// restarts, or the renewal, which writes the identity. Story 1.8 decides about a sandbox.
+/// restarts, or the renewal, which writes the identity. The README says why there is no sandbox.
 const LINES: [[&str; 2]; 6] = [
     ["[Unit]", "After=network.target"],
     [
