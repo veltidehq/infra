@@ -218,6 +218,7 @@ export class Server {
 			case 'GET /api/v1/machines':
 				return this.machines.handle(route, session);
 			default:
+				if (operation.endsWith('/replacement')) return this.machines.decide(route, session);
 				if (operation.startsWith('DELETE /api/v1/machines/'))
 					return this.machines.end(route, session);
 				if (operation.endsWith('/inventory')) return this.machines.handleOne(route, session);

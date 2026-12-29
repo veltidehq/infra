@@ -68,6 +68,10 @@ async fn container_a_repeat_with_a_new_number_is_no_conflict() -> TestResult {
     }
     site.assert_no_conflict(&agent).await?;
     site.assert_no_conflict(&other).await?;
+    // Infra still knows the first numbers of this Agent, also after the ones of the other Agent.
+    let outcome = site.outcome_of(&agent, &agent.session, RENEWAL, 1).await?;
+    assert_eq!(outcome, conflict());
+    site.assert_no_conflict(&other).await?;
     site.stop().await
 }
 
@@ -103,6 +107,17 @@ async fn container_numbers_come_in_any_order_and_only_one_time() -> TestResult {
     site.assert_no_conflict(&other).await?;
     let outcome = site.outcome_of(&other, &session, RENEWAL, 100).await?;
     assert_eq!(outcome, conflict(), "100 is below the 64 highest");
+
+    // Also the number of an opening that came again, and of a request for work, as two copies of one memory send it.
+    for path in [SESSION, WORK] {
+        let agent = site.join_only("web-04").await?;
+        for (number, expected) in [(1000, done()), (1001, done()), (1001, conflict())] {
+            let outcome = site
+                .outcome_of(&agent, &agent.session, path, number)
+                .await?;
+            assert_eq!(outcome, expected, "{path}, {number}");
+        }
+    }
 
     // A number is used also when Infra refused its request, because the session was an older one.
     let third = site.join_only("web-03").await?;
@@ -314,8 +329,16 @@ async fn container_an_opening_forgets_the_sessions_of_an_hour_ago() -> TestResul
     site.newer_session(&agent).await?;
     assert_eq!(site.infra.database.number(SESSIONS).await?, 3);
     site.set_replaced(&agent.session, 61 * 60).await?;
-    let newest = site.newer_session(&agent).await?;
+    site.newer_session(&agent).await?;
     assert_eq!(site.infra.database.number(SESSIONS).await?, 3);
+    // Only the openings of this Agent: another one does not hide its older session.
+    let other = site.join_only("web-02").await?;
+    site.newer_session(&other).await?;
+    site.set_replaced(&other.session, 61 * 60).await?;
+    site.newer_session(&agent).await?;
+    let outcome = site.outcome(&other, &other.session, RENEWAL).await?;
+    assert_eq!(outcome, conflict(), "an older session of another Agent");
+    let newest = site.newer_session(&agent).await?;
     // The Agent of that session is unknown now. It opens it again, and then the other one is the older one.
     let outcome = site.outcome(&agent, &agent.session, RENEWAL).await?;
     assert_eq!(outcome, unknown());

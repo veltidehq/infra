@@ -1,10 +1,11 @@
 //! `infra-agent run` on a Machine that joined: its connections, its answers, its report, its start, its service, its
-//! revocation and a copy of its identity.
+//! revocation, a copy of its identity and a new installation of its Machine.
 
 mod answers;
 mod cloned;
 mod connection;
 mod process;
+mod reinstalled;
 mod report;
 mod report_rpm;
 mod revoked;

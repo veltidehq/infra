@@ -17,7 +17,7 @@ const WITHOUT_INDEX: &str = "DROP INDEX machines.machines_order";
 const LISTED: &str = "SELECT jsonb_agg(jsonb_build_object('id', id, 'name', name, 'joined_at',
         to_char(joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
         'last_reported_at', NULL, 'seconds_since_report', NULL, 'is_reporting', true, 'revoked_at', NULL,
-        'conflict_since', NULL)
+        'conflict_since', NULL, 'possible_replacement_of', NULL)
         ORDER BY joined_at, id)::text FROM machines.machines";
 const JOINED_AFTER: &str =
     "SELECT (extract(epoch FROM now() - min(joined_at)) * 1000000)::bigint FROM machines.machines";
@@ -74,8 +74,36 @@ const PLANTED_PROOF: &str = "INSERT INTO machines.join_proofs (id, secret_hash, 
 const PLANTED_MACHINE: &str = "INSERT INTO machines.machines (id, name, join_proof_id)
     SELECT gen_random_uuid(), $1, id FROM machines.join_proofs";
 /// `$1` is the length of the public key, and `$2` the generation.
-const PLANTED_IDENTITY: &str = "INSERT INTO machines.identities (id, machine_id, generation, public_key)
-    SELECT gen_random_uuid(), id, $2, decode(repeat('00', $1), 'hex') FROM machines.machines LIMIT 1";
+const PLANTED_IDENTITY: &str = "INSERT INTO machines.identities (id, machine_id, joined_as, generation, public_key)
+    SELECT gen_random_uuid(), id, id, $2, decode(repeat('00', $1), 'hex') FROM machines.machines LIMIT 1";
+const ASKS_ABOUT_ITSELF: &str = "UPDATE machines.machines SET possible_replacement_of = id";
+const ASKS_ABOUT_NOBODY: &str =
+    "UPDATE machines.machines SET possible_replacement_of = gen_random_uuid()";
+
+/// The last version without the hardware ID.
+const VERSION_BEFORE: i64 = 13;
+const PLANTED_BEFORE: &str = "INSERT INTO machines.identities (id, machine_id, public_key)
+    SELECT gen_random_uuid(), id, decode(repeat('00', 120), 'hex') FROM machines.machines";
+/// Each Agent that joined before still names its own Machine, and nobody knows its hardware.
+const IS_AS_BEFORE: &str = "SELECT count(*) FROM machines.machines AS one
+    JOIN machines.identities AS two ON two.machine_id = one.id AND two.joined_as = one.id
+    WHERE one.hardware_id IS NULL AND one.possible_replacement_of IS NULL";
+
+#[tokio::test]
+async fn container_an_upgrade_keeps_each_machine_with_its_agent() -> TestResult {
+    let database = Database::create("upgrade_hardware").await?;
+    let migrations = sqlx::migrate!();
+    migrations.run_to(VERSION_BEFORE, &database.pool).await?;
+    database.change(PLANTED_PROOF).await?;
+    for name in ["web-01", "web-02"] {
+        let planted = sqlx::query(PLANTED_MACHINE).bind(name);
+        planted.execute(&database.pool).await?;
+    }
+    database.change(PLANTED_BEFORE).await?;
+    migrations.run(&database.pool).await?;
+    assert_eq!(database.number(IS_AS_BEFORE).await?, 2);
+    database.remove().await
+}
 
 #[tokio::test]
 async fn container_the_database_refuses_a_row_that_is_no_machine() -> TestResult {
@@ -106,6 +134,14 @@ async fn container_the_database_refuses_a_row_that_is_no_machine() -> TestResult
         let planted = sqlx::query(PLANTED_IDENTITY).bind(length).bind(generation);
         let planted = state(planted.execute(pool).await);
         assert_eq!(planted, *expected, "{length} bytes, number {generation}");
+    }
+    let foreign_key_violation = Some("23503".to_owned());
+    for (question, expected) in [
+        (ASKS_ABOUT_ITSELF, check_violation),
+        (ASKS_ABOUT_NOBODY, foreign_key_violation),
+    ] {
+        let planted = sqlx::query(question).execute(pool).await;
+        assert_eq!(state(planted), expected, "{question}");
     }
     database.remove().await
 }

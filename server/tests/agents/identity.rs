@@ -132,6 +132,8 @@ async fn container_an_identity_that_changes_while_its_request_waits_is_refused()
     site.stop().await
 }
 
+const LOCK_SESSIONS: &str = "LOCK TABLE machines.agent_sessions IN ACCESS EXCLUSIVE MODE";
+
 #[tokio::test]
 async fn container_a_late_database_gives_not_ready_in_time() -> TestResult {
     let mut site = Site::start("late_identity").await?;
@@ -156,6 +158,17 @@ async fn container_a_late_database_gives_not_ready_in_time() -> TestResult {
     let time = sent.elapsed();
     let is_after_the_wait = time >= HOLD && time < HOLD + AT_ONCE;
     assert!(is_after_the_wait, "after the wait: {time:?}");
+    late.rollback().await?;
+    // The same when only the sessions come late: nothing holds the identity for longer.
+    let mut late = site.infra.database.pool.begin().await?;
+    sqlx::query(LOCK_SESSIONS).execute(&mut *late).await?;
+    for path in [SESSION, WORK, RENEWAL, REPORT] {
+        let begin = Instant::now();
+        let outcome = site.outcome(&agent, &agent.session, path).await?;
+        assert_eq!(outcome, not_ready, "{path}: the session");
+        let time = begin.elapsed();
+        assert!(time < AT_ONCE, "{path}: {time:?}");
+    }
     late.rollback().await?;
     let answer = site
         .ask(Some(&shown), ["POST", RENEWAL], &shown.body())

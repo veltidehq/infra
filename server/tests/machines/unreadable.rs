@@ -146,6 +146,15 @@ async fn container_a_join_that_infra_cannot_read_is_refused() -> TestResult {
     ] {
         unreadable.push(("a wrong name", with("name", json!(name))));
     }
+    for hardware_id in [
+        json!("no-id"),
+        json!(""),
+        json!(7),
+        json!(["one"]),
+        json!("0".repeat(37)),
+    ] {
+        unreadable.push(("a wrong hardware ID", with("hardware_id", hardware_id)));
+    }
     unreadable.push(("a name of 65 signs", with("name", json!("a".repeat(65)))));
     for field in ["protocol_version", "proof", "certificate_request", "name"] {
         unreadable.push(("a field that is missing", without(field)));
@@ -167,10 +176,17 @@ async fn container_a_join_that_infra_cannot_read_is_refused() -> TestResult {
     // The limits from the good side, so each refusal above had only the cause that its name says.
     let every_sign = format!("{}.b_C-9", "a".repeat(58));
     assert_eq!(every_sign.len(), 64);
-    for body in [longest, with("name", json!(every_sign)), good.to_string()] {
+    let hardware_id = json!("4c4c4544-0042-3510-8052-b4c04f4d3432");
+    for body in [
+        longest,
+        with("name", json!(every_sign)),
+        with("hardware_id", hardware_id),
+        with("hardware_id", Value::Null),
+        good.to_string(),
+    ] {
         Joined::read(&ask(&body).await?)?;
     }
-    assert_joined(&infra, 3, "with good requests").await?;
+    assert_joined(&infra, 5, "with good requests").await?;
 
     let mut secrets = secrets(&[&password], &[&browser]);
     secrets.extend(proof.secrets());

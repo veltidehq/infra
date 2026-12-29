@@ -1,13 +1,13 @@
 //! A conflict or a newer session that comes while Infra answers the other Agent: during its wait, during its body, and
 //! while Infra saves its report.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use tokio::io::AsyncWriteExt;
 
 use super::report::good;
 use super::saving::wait_for_lock;
-use super::session::{Session, conflict, done, outcome, replaced, unknown};
+use super::session::{Session, conflict, outcome, replaced, unknown};
 use super::{
     AT_ONCE, Agent, HOLD, RENEWAL, REPORT, ROWS_WITHOUT_SESSIONS, SESSION, Site, WORK, assert_held,
     assert_no_work, said,
@@ -18,16 +18,10 @@ use crate::running_infra::Answer;
 use crate::signer::{Fields, Signer};
 
 const REPORTS: &str = "SELECT count(*) FROM inventory.inventories";
-/// The report waits before its last check. The opening has the identity at that time, and its commit comes later.
-const BOTH_WAIT: &str = "
-    CREATE FUNCTION inventory.wait_short() RETURNS trigger LANGUAGE plpgsql AS
-        $$ BEGIN PERFORM pg_sleep(0.5); RETURN new; END $$;
-    CREATE TRIGGER wait_short BEFORE INSERT ON inventory.inventories
-        FOR EACH ROW EXECUTE FUNCTION inventory.wait_short();
-    CREATE FUNCTION machines.wait_long() RETURNS trigger LANGUAGE plpgsql AS
-        $$ BEGIN PERFORM pg_sleep(1.2); RETURN new; END $$;
-    CREATE TRIGGER wait_long BEFORE INSERT ON machines.agent_sessions
-        FOR EACH ROW EXECUTE FUNCTION machines.wait_long()";
+/// What an opening does: it has the identity, and then the session before it is an older one.
+const HOLD_IDENTITY: &str = "SELECT FROM machines.identities WHERE id = $1 FOR NO KEY UPDATE";
+const REPLACE: &str = "UPDATE machines.agent_sessions SET replaced_at = clock_timestamp()
+    WHERE identity_id = $1 AND replaced_at IS NULL";
 
 /// What the other Agent does, and what the first one gets then.
 #[derive(Clone, Copy, Debug)]
@@ -179,7 +173,7 @@ async fn container_no_report_is_saved_after_a_second_agent() -> TestResult {
             "UPDATE OF last_reported_at ON machines.machines",
         ] {
             let agent = site.join_only("web-01").await?;
-            delay(&site.infra, write, 1.5).await?;
+            delay(&site.infra, write, 3.0).await?;
             let shown = agent.shown()?;
             let report = good(&agent).to_string();
             let stream = site.begin(Some(&shown), ["POST", REPORT], &report).await?;
@@ -203,18 +197,18 @@ async fn container_no_report_is_saved_after_a_second_agent() -> TestResult {
 async fn container_a_report_waits_for_an_opening_that_is_almost_saved() -> TestResult {
     let mut site = Site::start("almost_opened").await?;
     let agent = site.join_only("web-01").await?;
-    let pool = &site.infra.database.pool;
-    sqlx::raw_sql(BOTH_WAIT).execute(pool).await?;
+    delay(&site.infra, "INSERT ON inventory.inventories", 1.0).await?;
     let shown = agent.shown()?;
     let report = good(&agent).to_string();
     let stream = site.begin(Some(&shown), ["POST", REPORT], &report).await?;
     wait_for_delayed_write(&site.infra).await?;
-    let begin = Instant::now();
-    let newer = Session::new();
-    let opened = site.outcome(&agent, &newer, SESSION).await?;
-    assert_eq!(opened, done());
-    let time = begin.elapsed();
-    assert!(time >= Duration::from_millis(1200), "no wait: {time:?}");
+    let mut opening = site.infra.database.pool.begin().await?;
+    for statement in [HOLD_IDENTITY, REPLACE] {
+        let step = sqlx::query(statement).bind(agent.identity);
+        step.execute(&mut *opening).await?;
+    }
+    wait_for_lock(&site.infra).await?;
+    opening.commit().await?;
     let answer = Answer::read(&said(stream).await?)?;
     assert_eq!(outcome(&answer), replaced());
     assert_eq!(site.infra.database.number(REPORTS).await?, 0);

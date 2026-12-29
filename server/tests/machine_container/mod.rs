@@ -125,6 +125,11 @@ impl Machine {
     }
 
     pub fn without_package(image: &str, name: &str) -> TestResult<Self> {
+        Self::with_options(image, name, &[])
+    }
+
+    /// The same with more options of `docker run`, for example `--volume`.
+    pub fn with_options(image: &str, name: &str, more: &[&str]) -> TestResult<Self> {
         let named = format!("--add-host={NAME_OF_INFRA}:127.0.0.1");
         let full = format!("--tmpfs={FULL_DISK}:size=4k");
         let options = [
@@ -136,7 +141,7 @@ impl Machine {
             &named,
             &full,
         ];
-        let run = [&options[..], &[image, "sleep", "1800"]].concat();
+        let run = [&options[..], more, &[image, "sleep", "1800"]].concat();
         Ok(Self(docker(&run)?))
     }
 

@@ -159,6 +159,18 @@ test('each action and each person has its words', async ({ page, server }) => {
 			REASONS.signed_out
 		],
 		'identity_conflict infra': ['Identity conflict found', 'Infra'],
+		'record_continued local_account': ['Record of a Machine continued', 'Local account'],
+		'record_continued not_signed_in signed_out': [
+			'Continuation of a record refused',
+			'Not signed in',
+			REASONS.signed_out
+		],
+		'replacement_declined local_account': ['Kept as a new Machine', 'Local account'],
+		'replacement_declined not_signed_in wrong_origin': [
+			'Answer about a new Machine refused',
+			'Not signed in',
+			REASONS.wrong_origin
+		],
 		'join_proof_created not_signed_in signed_out': ['New proof to join refused', 'Not signed in'],
 		'join_proof_withdrawn local_account sign_in_too_old': [
 			'Withdrawal of a proof to join refused',

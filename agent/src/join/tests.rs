@@ -9,7 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rcgen::CertificateSigningRequestParams;
 use rustls::pki_types::CertificateSigningRequestDer;
 use rustls::pki_types::pem::PemObject;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::identity::tests::Place;
@@ -39,6 +39,13 @@ fn said(error: &Error) -> String {
 
 fn file(place: &Place) -> PathBuf {
     place.folder().join("identity.json")
+}
+
+/// The firmware of this computer, which only root can read. A container would have the one of its host.
+fn own_hardware_id() -> Option<String> {
+    let is_container = Path::new("/run/systemd/container").exists();
+    let id = std::fs::read_to_string("/sys/class/dmi/id/product_uuid").ok()?;
+    (!is_container).then(|| id.trim().to_owned())
 }
 
 type Change = fn(&mut Value);
@@ -128,8 +135,15 @@ async fn a_good_answer_is_saved() {
 
     let request = whole_request(&server.received.await.unwrap()).unwrap();
     let fields: Vec<_> = request.as_object().unwrap().keys().collect();
-    let expected = ["certificate_request", "name", "proof", "protocol_version"];
+    let expected = [
+        "certificate_request",
+        "hardware_id",
+        "name",
+        "proof",
+        "protocol_version",
+    ];
     assert_eq!(fields, expected);
+    assert_eq!(request["hardware_id"], json!(own_hardware_id()));
     assert_eq!(request["protocol_version"], 1);
     assert_eq!(request["name"], name);
     assert!(request["proof"] == proof.trim_end(), "another proof");

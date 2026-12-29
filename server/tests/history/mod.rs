@@ -6,6 +6,7 @@ mod refused;
 pub mod saved_together;
 
 use sqlx::{Connection, PgConnection};
+use uuid::Uuid;
 
 use super::{CURRENT, SESSION_ROWS, TestResult, secrets, signed_in_browser};
 use crate::contract;
@@ -277,6 +278,31 @@ async fn container_each_action_of_the_contract_has_an_entry() -> TestResult {
                 assert_eq!(ended.status, 204, "{ended:?}");
                 proofs.extend(proof.secrets());
                 proofs.extend(agent.secrets());
+                browsers.push(browser);
+            }
+            "record_continued" | "replacement_declined" => {
+                let password = passwords.last().ok_or("no password")?;
+                let mut browser = signed_in_browser(&infra, password).await?;
+                let proof = joining::new_proof(&mut browser, &infra.database, "7 days").await?;
+                // Another hardware for each action, or the second question is about a Machine of the first one.
+                let hardware = Uuid::now_v7().to_string();
+                let mut joined = Vec::new();
+                for name in ["web-01", "web-01"] {
+                    let hardware = Some(hardware.as_str());
+                    let join = machines::join_on(&infra, &proof.token, name, hardware);
+                    let (agent, machine) = join.await?;
+                    proofs.extend(agent.secrets());
+                    joined.push(machine.machine_id);
+                }
+                let path = format!("/api/v1/machines/{}/replacement", joined[1]);
+                let answer = if action == "record_continued" {
+                    let body = format!(r#"{{"machine_id": "{}"}}"#, joined[0]);
+                    browser.send_json("POST", &path, &body).await?
+                } else {
+                    browser.send("DELETE", &path, &[&own]).await?
+                };
+                assert_eq!(answer.status, 204, "{answer:?}");
+                proofs.extend(proof.secrets());
                 browsers.push(browser);
             }
             "identity_conflict" => {

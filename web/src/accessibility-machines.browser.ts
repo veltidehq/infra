@@ -13,6 +13,7 @@ import {
 import { NOW } from './join-proofs';
 import {
 	type Report,
+	askedAbout,
 	inConflict,
 	installed,
 	letTimePass,
@@ -248,6 +249,30 @@ for (const theme of ['light', 'dark']) {
 				await page.goto(`/machines/${second.id}`);
 				await expect(page.locator('main ol')).toBeVisible();
 				await expectState(page, 'the page of a Machine in conflict without a report', 0);
+			});
+
+			test('WCAG 2.2 AA: a Machine that is possibly an old one', async ({ page, server }) => {
+				const old = reportedAgo(machine(longest), 5);
+				const [first, second] = [machine('web-10'), machine(longest)];
+				server.machines.all = [old, askedAbout(first, old), askedAbout(second, old)];
+				server.machines.reports.set(first.id, report());
+				await page.goto('/machines');
+				const question = `Is this the new ${longest}?`;
+				await expect(rows(page).getByText(question)).toHaveCount(2);
+				await expectState(page, 'two questions in the list', 0);
+				await page.goto(`/machines/${first.id}`);
+				await expect(button(page, 'Yes, continue its record')).toBeVisible();
+				await expect(page.locator('main dl')).toBeVisible();
+				await expectState(page, 'the question on the page', 0);
+				server.machines.continueAnswer = answers.databaseDown;
+				await press(page, 'Yes, continue its record');
+				await expect(page.getByRole('alert')).toBeVisible();
+				await expectState(page, 'an answer that failed', 0);
+				server.session = { ...administrator, roles: [] };
+				server.machines.answer = server.machines.list;
+				await page.goto(`/machines/${second.id}`);
+				await expect(page.getByText(/^Somebody who can manage Machines/)).toBeVisible();
+				await expectState(page, 'the question without the right', 0);
 			});
 
 			test('WCAG 2.2 AA: no right, no answer yet and a failure', async ({ page, server }) => {

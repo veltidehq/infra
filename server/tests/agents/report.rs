@@ -54,7 +54,7 @@ pub fn good_in(agent: &Agent, session: &Session) -> Value {
     })
 }
 
-fn with(report: &Value, place: &str, value: Value) -> TestResult<Value> {
+pub fn with(report: &Value, place: &str, value: Value) -> TestResult<Value> {
     let mut changed = report.clone();
     *changed.pointer_mut(place).ok_or("no such place")? = value;
     Ok(changed)

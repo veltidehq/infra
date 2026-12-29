@@ -118,8 +118,7 @@ pub fn is_machine_name(name: &str) -> bool {
 mod tests {
     use super::Operation::{self, Reboot, Report, RunScript, Update, UpgradeAgent};
     use super::{
-        AgentRequest, JoinAnswer, JoinRequest, PROTOCOL_VERSION, RenewalAnswer, WorkAnswer,
-        is_machine_name, read,
+        AgentRequest, JoinAnswer, JoinRequest, RenewalAnswer, WorkAnswer, is_machine_name, read,
     };
     use serde_json::{Value, json};
 
@@ -139,21 +138,32 @@ mod tests {
         }
     }
 
+    fn with(message: &Value, field: &str, value: Value) -> Value {
+        let mut message = message.clone();
+        message[field] = value;
+        message
+    }
+
     #[test]
     fn a_join_has_the_fields_of_version_1() {
-        let request = JoinRequest {
-            protocol_version: PROTOCOL_VERSION,
-            proof: "a proof".to_owned(),
-            certificate_request: "a request".to_owned(),
-            name: "web-01".to_owned(),
-        };
         let mut sent = json!({
             "protocol_version": 1,
             "proof": "a proof",
             "certificate_request": "a request",
             "name": "web-01",
+            "hardware_id": "4c4c4544-0042-3510-8052-b4c04f4d3432",
         });
+        let request: JoinRequest = serde_json::from_value(sent.clone()).unwrap();
         assert_eq!(json!(request), sent);
+        // An older Agent does not have the field, and a Machine can have no such ID.
+        let mut older = sent.clone();
+        older.as_object_mut().unwrap().remove("hardware_id");
+        for without in [older, with(&sent, "hardware_id", json!(null))] {
+            let request: JoinRequest = serde_json::from_value(without).unwrap();
+            assert_eq!(json!(request)["hardware_id"], json!(null));
+        }
+        let wrong = with(&sent, "hardware_id", json!(7));
+        assert!(serde_json::from_value::<JoinRequest>(wrong).is_err());
         // A newer Agent can send more, and the Server still reads the request.
         sent["protocol_version"] = json!(2);
         sent["hardware"] = json!({});

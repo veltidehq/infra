@@ -26,6 +26,9 @@ const OLDER: &str = "UPDATE inventory.inventories SET reported_at = now() - inte
 const IS_NEW: &str =
     "SELECT count(*) FROM inventory.inventories WHERE reported_at > now() - interval '30 minutes'";
 const MACHINE: &str = "SELECT id FROM machines.machines";
+const HARDWARE: &str = "SELECT coalesce(hardware_id::text, 'none') FROM machines.machines";
+/// `start.sh` gives it to the firmware of each virtual machine.
+const HARDWARE_ID: &str = "6b1f0c52-7f5e-4c0a-9d43-2f8a51e7c690";
 /// Without KVM, `dnf` needs some seconds for each question.
 const REPORT_LIMIT: Duration = Duration::from_secs(300);
 /// The service waits 30 s before it starts a program again that ended.
@@ -153,6 +156,8 @@ pub async fn works_on(id: &str, family: Family, image: &Path) -> TestResult {
     let (code, said) = site.machine.attempt_with(&join, &format!("{proof}\n"))?;
     assert_eq!(code, Some(0), "the join failed");
     assert_eq!(said, "This Machine joined Infra as vm-01.");
+    let hardware = site.infra.database.text(HARDWARE).await?;
+    assert_eq!(hardware, HARDWARE_ID, "the firmware");
     let report = site.next_report().await?;
     site.assert_runs("join")?;
     assert_eq!(report["system"]["id"], id);

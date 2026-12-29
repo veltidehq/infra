@@ -13,9 +13,10 @@ const HOW = 'To join the correct one again:';
 const STEPS = [
 	/^\s*Stop the Agent there: sudo systemctl stop infra-agent\.\s*$/,
 	/^\s*Delete \/var\/lib\/infra-agent\/identity\.json there\.\s*$/,
-	/^\s*Add a Machine here, and run its command there\. Infra then has it as a new Machine\.\s*$/,
-	/^\s*Do the same on the copy, or delete the copy\.\s*$/,
-	/^\s*Remove this Machine here\.\s*$/
+	/^\s*Add a Machine here, and run its command there\.\s*$/,
+	/^\s*Open the new Machine\. When Infra asks if it is this one, answer ["“]Yes, continue its record["”]\. This ends the conflict and the shared key\.\s*$/,
+	/^\s*When Infra does not ask, it is a new Machine\. Then remove this one\.\s*$/,
+	/^\s*On the copy, do steps 1 to 3 and answer ["“]No, it is a new Machine["”], or delete the copy\.\s*$/
 ];
 
 const list = (page: Page) => page.locator('section#list');
@@ -75,6 +76,7 @@ test('the page says what happened, and how to join the correct Machine again', a
 	await expect(steps(page)).toHaveText(STEPS);
 	// A person does them in this order, and a screen reader says their numbers.
 	await expect(detail(page).locator('ol > li')).toHaveCount(STEPS.length);
+	await expect(steps(page).first()).toHaveCSS('list-style-type', 'decimal');
 	const command = detail(page).getByText('sudo systemctl stop infra-agent', { exact: true });
 	await expect(command).toHaveCSS('font-family', /IBM Plex Mono/);
 	const [color, weight] = await lookOf(warning);
@@ -83,13 +85,14 @@ test('the page says what happened, and how to join the correct Machine again', a
 	// The last facts stay below the words, and they are not old yet.
 	const facts = detail(page).locator('dl');
 	await expect(facts).toContainText('6.8.0-88-generic');
+	await expect(facts).toBeVisible();
 	const places = [warning, says(page, FOUND), says(page, HOW), steps(page).first(), facts];
 	const tops: number[] = [];
 	for (const place of places) tops.push(await top(place));
 	expect(tops).toEqual([...tops].sort((one, other) => one - other));
 	expect(new Set(tops).size).toBe(places.length);
 	await expect(stale(page)).toHaveCount(0);
-	// Nothing here ends the conflict, or takes the record over.
+	// Nothing here ends the conflict. The page of the new Machine does.
 	await expect(detail(page).getByRole('button')).toHaveText(['More']);
 });
 
@@ -105,8 +108,8 @@ test('the row has a triangle and words, and the Machine is in To check and in th
 	const row = rows(page).first();
 	await expect(row).toHaveText(new RegExp(`^\\s*web-01\\s*${ROW}\\s*$`));
 	await expect(row.locator(icon)).toHaveCount(1);
-	// The words of old data have a clock and another colour.
-	expect(await row.locator(icon).locator('path').getAttribute('d')).not.toMatch(/^M12 21a9 9/);
+	// A triangle. The words of old data have a clock and another colour.
+	expect(await row.locator(icon).locator('path').getAttribute('d')).toMatch(/^M12 4 2\.8 20h/);
 	const words = row.getByText(ROW, { exact: true });
 	expect(await lookOf(words)).toEqual([await colorOf(page, 'clay'), '500']);
 	await expect(badge(page)).toBeVisible();
@@ -148,6 +151,41 @@ test('an open page shows the conflict without a reload, and each new list keeps 
 	expect(await top(steps(page).last())).toBeLessThan(await top(old));
 	expect(await top(old)).toBeLessThan(await top(detail(page).locator('dl')));
 	await expect(rows(page).first()).toHaveText(new RegExp(`^\\s*web-01\\s*${ROW}\\s*$`));
+});
+
+test('an open page gets the last report from before the conflict', async ({ page, server }) => {
+	const { one, goto } = await open(page, server, (id) => `/machines/${id}`);
+	await goto();
+	await expect(detail(page).locator('dl')).toContainText('6.8.0-88-generic');
+	const last = { reported_at: '2026-03-10T09:11:00.123456Z', running_kernel: '6.8.0-91-generic' };
+	server.machines.reports.set(one.id, report({ ...last, next_kernel: null }));
+	find(server);
+	await letTimePass(page);
+	await expectSeen(says(page, WARNING));
+	await expect(detail(page).locator('dl')).toContainText('6.8.0-91-generic');
+});
+
+test('the page has the words also when the facts cannot come', async ({ page, server }) => {
+	const { goto } = await open(page, server, (id) => `/machines/${id}`);
+	find(server);
+	server.machines.inventoryAnswer = answers.databaseDown;
+	await goto();
+	await expectSeen(detail(page).getByText('Infra cannot show this Machine.'));
+	await expectSeen(says(page, WARNING));
+	await expect(steps(page)).toHaveText(STEPS);
+});
+
+test('a Machine in conflict that another person removes has the word Removed in its row', async ({
+	page,
+	server
+}) => {
+	const { one, goto } = await open(page, server, () => '/machines');
+	find(server);
+	await goto();
+	await expect(rows(page).first()).toContainText(ROW);
+	server.machines.remove(one.id);
+	await letTimePass(page);
+	await expect(rows(page).first()).toHaveText(/^\s*web-01\s*Removed\s*$/);
 });
 
 test('a revoked Agent has only the words of its revocation', async ({ page, server }) => {

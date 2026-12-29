@@ -21,7 +21,8 @@ export function machine(name: string, joined_at = '2026-03-09T14:30:00.123456Z')
 		seconds_since_report: null,
 		is_reporting: true,
 		revoked_at: null,
-		conflict_since: null
+		conflict_since: null,
+		possible_replacement_of: null
 	};
 }
 
@@ -47,6 +48,12 @@ export const inConflict = (
 	one: Machine,
 	conflict_since = '2026-03-10T09:12:00.123456Z'
 ): Machine => ({ ...one, conflict_since });
+
+/** The same Machine when Infra asks whether it is the new `old`. */
+export const askedAbout = (one: Machine, old: Machine): Machine => ({
+	...one,
+	possible_replacement_of: old.id
+});
 
 export function installed(name: string, change: Partial<Package> = {}): Package {
 	return {
@@ -143,6 +150,11 @@ export class Machines {
 	/** Each of these takes the place of the answer of one operation, and then nothing changes. */
 	revokeAnswer: Answer | undefined;
 	removeAnswer: Answer | undefined;
+	/** Each answer about a reinstalled Machine, also without success: the ID in the address, and for Yes the body. */
+	readonly continuations: { id: string; body: unknown }[] = [];
+	readonly refusedReplacements: string[] = [];
+	continueAnswer: Answer | undefined;
+	declineAnswer: Answer | undefined;
 	/** The real server knows a removed Machine too, and only the lists do not have it. */
 	readonly #removed = new Set<string>();
 
@@ -187,6 +199,50 @@ export class Machines {
 		if (!isKnown) return refuse(refusals.noMachine)(route);
 		const operation = isRevocation ? '/api/v1/machines/{id}/identity' : '/api/v1/machines/{id}';
 		return route.fulfill({ status: done[`DELETE ${operation}`] });
+	}
+
+	/** Yes and No, with the checks of the real server. */
+	decide(route: Route, session: Session | undefined): Promise<void> {
+		const request = route.request();
+		const id = decodeURIComponent(new URL(request.url()).pathname.split('/').at(-2) ?? '');
+		const isYes = request.method() === 'POST';
+		const body: unknown = isYes ? request.postDataJSON() : undefined;
+		if (isYes) this.continuations.push({ id, body });
+		else this.refusedReplacements.push(id);
+		const refusal = (isYes ? this.continueAnswer : this.declineAnswer) ?? this.#refusalOf(session);
+		if (refusal) return refusal(route);
+		if (!session?.roles.includes('administrator')) return refuse(refusals.forbidden)(route);
+		const machine = this.all.find((one) => one.id === id);
+		if (!machine) return refuse(refusals.noMachine)(route);
+		if (isYes) {
+			const { machine_id } = body as { machine_id: string };
+			const isOpen = machine.possible_replacement_of === machine_id;
+			if (!isOpen || !this.continueRecord(id)) return refuse(refusals.notOpen)(route);
+		} else this.decline(id);
+		const method = isYes ? 'POST' : 'DELETE';
+		const status = done[`${method} /api/v1/machines/{id}/replacement`];
+		return route.fulfill({ status });
+	}
+
+	/** What another person can do too. False when no question is open. */
+	continueRecord(id: string): boolean {
+		const machine = this.all.find((one) => one.id === id);
+		const old = this.all.find((one) => one.id === machine?.possible_replacement_of);
+		if (!machine || !old) return false;
+		const report = this.reports.get(id);
+		if (report) this.reports.set(old.id, report);
+		else this.reports.delete(old.id);
+		// The record keeps its ID, the date of its join and its own question.
+		const { joined_at, possible_replacement_of } = old;
+		const record = { ...machine, id: old.id, joined_at, possible_replacement_of };
+		this.all = this.all.map((one) => (one.id === old.id ? record : one));
+		return this.remove(id);
+	}
+
+	decline(id: string) {
+		this.all = this.all.map((one) =>
+			one.id === id ? { ...one, possible_replacement_of: null } : one
+		);
 	}
 
 	/** What another person can do too. False when the list does not have the Machine. */

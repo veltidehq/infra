@@ -17,6 +17,10 @@ use crate::signer::{Fields, Signer};
 use crate::{ROWS, TestResult, refusal, refused};
 
 const PATHS: [&str; 4] = [SESSION, WORK, RENEWAL, REPORT];
+const REPORTED_3_H_AGO: &str = "UPDATE machines.machines
+    SET last_reported_at = now() - interval '181 minutes' WHERE id = $1";
+/// The only line with the time at which the second Agent came.
+const FOUND: &str = "Infra found two Agents that use one identity";
 const NOW: &str = "SELECT clock_timestamp()::text";
 /// In the form of the API, and only when the clock of the database gave it after `$2`.
 const FOUND_SINCE: &str = "SELECT to_char(conflict_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
@@ -24,7 +28,7 @@ const FOUND_SINCE: &str = "SELECT to_char(conflict_at AT TIME ZONE 'UTC', 'YYYY-
 
 impl Site {
     /// Each request of both Agents: the one in its first session, and the other one in a session of its own.
-    async fn assert_all_refused(
+    pub async fn assert_all_refused(
         &self,
         agent: &Agent,
         expected: &(u16, String),
@@ -56,6 +60,9 @@ async fn container_nothing_gets_through_a_conflict_and_the_machine_says_so() -> 
     let since = site.infra.database.text(NOW).await?;
 
     site.make_conflict(&agent).await?;
+    let (log, id) = (site.infra.log()?, agent.machine_id.to_string());
+    let says = |line: &&str| line.contains(&id) && line.contains(FOUND);
+    assert_eq!(log.lines().filter(says).count(), 1, "{log}");
     let mut after = site.listed_of(&agent).await?;
     let expected: String = sqlx::query_scalar(FOUND_SINCE)
         .bind(agent.identity)
@@ -104,6 +111,13 @@ async fn container_nothing_gets_through_a_conflict_and_the_machine_says_so() -> 
     // The page keeps the last facts.
     let report = site.last_report(&agent).await?;
     assert_eq!(report["running_kernel"], "6.8.0-90-generic");
+
+    // Its facts grow old as the ones of each other Machine, and the page says so.
+    let three_hours = sqlx::query(REPORTED_3_H_AGO).bind(agent.machine_id);
+    three_hours.execute(&site.infra.database.pool).await?;
+    let old = site.listed_of(&agent).await?;
+    assert_eq!(old["is_reporting"], false, "after 3 h");
+    assert_eq!(old["conflict_since"], found["conflict_since"]);
 
     // Nothing sets it back: not a new start of the Server, and not a new join of the same Machine.
     site.infra.stop_program()?;

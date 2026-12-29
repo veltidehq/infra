@@ -17,7 +17,7 @@ const ENDS: &str = "SELECT one.removed_at IS NOT NULL, two.revoked_at::text
     WHERE one.id = $1";
 
 impl Site {
-    async fn listed_ids(&mut self) -> TestResult<Vec<Uuid>> {
+    pub async fn listed_ids(&mut self) -> TestResult<Vec<Uuid>> {
         let list = self.browser.get("/api/v1/machines").await?;
         assert_eq!(list.status, 200, "{list:?}");
         let list = list.json()?;
@@ -26,7 +26,7 @@ impl Site {
         Ok(ids.map(Uuid::parse_str).collect::<Result<_, _>>()?)
     }
 
-    async fn inventory_of(&mut self, agent: &Agent) -> TestResult<Answer> {
+    pub async fn inventory_of(&mut self, agent: &Agent) -> TestResult<Answer> {
         let path = format!("/api/v1/machines/{}/inventory", agent.machine_id);
         self.browser.get(&path).await
     }
@@ -36,7 +36,7 @@ impl Site {
         Ok(ends.fetch_one(&self.infra.database.pool).await?)
     }
 
-    async fn reports_of(&self, agent: &Agent) -> TestResult<i64> {
+    pub async fn reports_of(&self, agent: &Agent) -> TestResult<i64> {
         let reports = sqlx::query_scalar(REPORTS).bind(agent.machine_id);
         Ok(reports.fetch_one(&self.infra.database.pool).await?)
     }

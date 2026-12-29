@@ -53,7 +53,18 @@ async fn ask_to_join(infra: &Infra, body: &Value) -> TestResult<Answer> {
 
 /// A Machine with the host name `name` that joins with a key of its own.
 pub async fn join(infra: &Infra, proof: &str, name: &str) -> TestResult<(PretendAgent, Joined)> {
-    let agent = PretendAgent::new()?;
+    join_on(infra, proof, name, None).await
+}
+
+/// The same on a Machine with this hardware ID.
+pub async fn join_on(
+    infra: &Infra,
+    proof: &str,
+    name: &str,
+    hardware_id: Option<&str>,
+) -> TestResult<(PretendAgent, Joined)> {
+    let mut agent = PretendAgent::new()?;
+    agent.hardware_id = hardware_id.map(str::to_owned);
     let answer = ask_to_join(infra, &agent.body(proof, name)).await?;
     Ok((agent, Joined::read(&answer)?))
 }
@@ -98,10 +109,15 @@ async fn assert_joined(infra: &Infra, expected: i64, when: &str) -> TestResult {
 
 /// From now on, `change` of a table waits `seconds` in PostgreSQL before it is done.
 pub async fn delay(infra: &Infra, change: &str, seconds: f32) -> TestResult {
+    delay_when(infra, change, "true", seconds).await
+}
+
+/// The same only for a row for which `condition` is true, for example `new.name = 'web-01'`.
+pub async fn delay_when(infra: &Infra, change: &str, condition: &str, seconds: f32) -> TestResult {
     let statement = format!(
         "CREATE FUNCTION machines.wait() RETURNS trigger LANGUAGE plpgsql AS
             $$ BEGIN PERFORM pg_sleep({seconds}); RETURN new; END $$;
-        CREATE TRIGGER wait BEFORE {change} FOR EACH ROW EXECUTE FUNCTION machines.wait();"
+        CREATE TRIGGER wait BEFORE {change} FOR EACH ROW WHEN ({condition}) EXECUTE FUNCTION machines.wait();"
     );
     sqlx::raw_sql(AssertSqlSafe(statement))
         .execute(&infra.database.pool)

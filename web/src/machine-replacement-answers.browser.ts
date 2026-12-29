@@ -1,0 +1,288 @@
+// Browser tests: both answers to "Is this the new web-09?", an answer that gets lost or comes too late, and another person.
+import { answers, expect, expectSeen, hold, test } from './built-interface';
+import { askedAbout, letTimePass, machine, stopAsking } from './machines';
+import {
+	QUESTION,
+	CONTINUED,
+	KEPT,
+	CLOSED,
+	list,
+	detail,
+	rows,
+	title,
+	says,
+	yes,
+	no,
+	alert,
+	facts,
+	badge,
+	polite,
+	answersOfAPerson,
+	open,
+	isGone
+} from './replacement-question';
+import { refusals } from './server-answers';
+
+for (const width of [1440, 320]) {
+	test(`Yes opens the page of the old record, in a window of ${width}px`, async ({
+		page,
+		server
+	}) => {
+		await page.setViewportSize({ width, height: 900 });
+		const { old, one } = await open(page, server, { query: '?q=web' });
+		// A screen reader follows only a region that was there before its text.
+		await page
+			.getByRole('status')
+			.evaluateAll((all) => all.forEach((one) => one.setAttribute('data-was-there', '')));
+		await yes(page).click();
+		await expect(page).toHaveURL(`/machines/${old.id}?q=web`);
+		await expect(title(page)).toBeFocused();
+		await expect(polite(page, CONTINUED)).toHaveCount(1);
+		await expect(polite(page, CONTINUED)).toHaveAttribute('data-was-there', '');
+		// The record has the new facts and the date of its own join.
+		await expect(facts(page)).toContainText('6.14.0-37-generic');
+		await expect(facts(page)).toContainText('3 March 2026');
+		await isGone(page);
+		const body = { machine_id: old.id };
+		expect(server.machines.continuations).toEqual([{ id: one.id, body }]);
+		expect(server.machines.refusedReplacements).toEqual([]);
+
+		await expect(list(page).getByText('web-09', { exact: true })).toHaveCount(1);
+		await expect(list(page).getByText('web-02', { exact: true })).toHaveCount(1);
+		await expect(badge(page, 'Machines')).toHaveCount(1);
+		await expect(page.getByText('Infra did not find this.')).toHaveCount(0);
+	});
+}
+
+for (const width of [1440, 320]) {
+	test(`No keeps the new Machine, and the question goes away, in a window of ${width}px`, async ({
+		page,
+		server
+	}) => {
+		await page.setViewportSize({ width, height: 900 });
+		const { one } = await open(page, server);
+		await no(page).click();
+		await isGone(page);
+		await expect(title(page)).toBeFocused();
+		await expect(polite(page, KEPT)).toHaveCount(1);
+		await expect(page).toHaveURL(`/machines/${one.id}`);
+		expect(server.machines.refusedReplacements).toEqual([one.id]);
+		expect(server.machines.continuations).toEqual([]);
+		await expect(facts(page)).toContainText('6.14.0-37-generic');
+		await expect(list(page).getByText(QUESTION)).toHaveCount(0);
+		await expect(list(page).getByText('Last report less than 1 min ago')).toHaveCount(1);
+		await page.reload();
+		await expect(facts(page)).toBeVisible();
+		await isGone(page);
+	});
+}
+
+for (const { name, button, sent } of answersOfAPerson) {
+	for (const { cause, answer } of [
+		{ cause: 'a database that is away', answer: answers.databaseDown },
+		{ cause: 'no answer', answer: answers.networkError },
+		{ cause: 'an empty answer of a proxy', answer: answers.emptyBadGateway }
+	]) {
+		test(`"${name}" without a useful answer (${cause}) gives an alert, and both buttons work again`, async ({
+			page,
+			server
+		}) => {
+			const { one } = await open(page, server);
+			server.machines.continueAnswer = server.machines.declineAnswer = answer;
+			await button(page).click();
+			await expect(alert(page)).toHaveCount(1);
+			await expectSeen(alert(page));
+			// The page has its own sentence. The one of the server is not for a person.
+			await expect(alert(page)).toHaveText(/[a-z][.!?]\s*$/);
+			await expect(page.getByText('message-of-the-server')).toHaveCount(0);
+			await expect(page).toHaveURL(`/machines/${one.id}`);
+			for (const words of [CONTINUED, KEPT, CLOSED]) {
+				await expect(polite(page, words)).toHaveCount(0);
+			}
+			await expectSeen(says(page, QUESTION));
+			await expect(yes(page)).toBeEnabled();
+			await expect(no(page)).toBeEnabled();
+			server.machines.continueAnswer = server.machines.declineAnswer = undefined;
+			await button(page).click();
+			await isGone(page);
+			await expect(alert(page)).toHaveCount(0);
+			expect(sent(server)).toBe(2);
+		});
+	}
+
+	test(`"${name}" is sent one time, also after a second click`, async ({ page, server }) => {
+		await open(page, server);
+		const slow = hold(answers.databaseDown);
+		server.machines.continueAnswer = server.machines.declineAnswer = slow.answer;
+		// With an event of its own, because the first click can change the words of the button.
+		const both = detail(page).getByRole('button');
+		const count = await both.count();
+		await button(page).click();
+		await expect.poll(() => sent(server)).toBe(1);
+		for (let number = 0; number < count; number += 1) {
+			const isMenu = (await both.nth(number).getAttribute('aria-haspopup')) !== null;
+			if (!isMenu) await both.nth(number).dispatchEvent('click');
+		}
+		await expectSeen(says(page, QUESTION));
+		slow.release();
+		await expect(alert(page)).toHaveCount(1);
+		const { continuations, refusedReplacements } = server.machines;
+		expect(continuations.length + refusedReplacements.length).toBe(1);
+	});
+
+	test(`"${name}" ignores a key press that began somewhere else`, async ({ page, server }) => {
+		await open(page, server);
+		await title(page).evaluate((one) => (one as HTMLElement).focus());
+		await page.keyboard.down('Enter');
+		await button(page).focus();
+		await page.keyboard.down('Enter');
+		await page.keyboard.up('Enter');
+		await expect(button(page)).toBeFocused();
+		// A request that the page sent would be at the Server before this one.
+		await page.evaluate(() => fetch('/api/v1/sessions/current').then(() => undefined));
+		expect(sent(server)).toBe(0);
+		await page.keyboard.press('Enter');
+		await isGone(page);
+		expect(sent(server)).toBe(1);
+	});
+
+	test(`a list from before the answer "${name}" does not bring the question back`, async ({
+		page,
+		server
+	}) => {
+		await open(page, server);
+		const before = structuredClone(server.machines.all);
+		const old = hold((route) => route.fulfill({ json: { machines: before } }));
+		server.machines.answer = old.answer;
+		const { asked } = server.machines;
+		await expect.poll(() => server.machines.asked, { timeout: 10_000 }).toBe(asked + 1);
+		server.machines.answer = undefined;
+		await button(page).click();
+		await isGone(page);
+		// Else the next list repairs what the old one did.
+		await stopAsking(page);
+		const count = await rows(page).count();
+		const answered = page.waitForResponse(/\/machines$/);
+		old.release();
+		await (await answered).finished();
+		await page.clock.runFor(100);
+		await isGone(page);
+		await expect(rows(page)).toHaveCount(count);
+		await expect(list(page).getByText(QUESTION)).toHaveCount(0);
+	});
+}
+
+test('Yes leads to the old record also when the new list does not come', async ({
+	page,
+	server
+}) => {
+	const { old } = await open(page, server);
+	server.machines.answer = answers.databaseDown;
+	await yes(page).click();
+	await expect(page).toHaveURL(`/machines/${old.id}`);
+	await expect(polite(page, CONTINUED)).toHaveCount(1);
+	await expect(title(page)).toBeFocused();
+	await expect(list(page).getByText('web-09', { exact: true })).toHaveCount(1);
+	await expect(list(page).getByText(QUESTION)).toHaveCount(0);
+});
+
+test('a list without the new Machine that comes before the answer to Yes changes nothing', async ({
+	page,
+	server
+}) => {
+	const { old, one } = await open(page, server);
+	const slow = hold((route) => route.fulfill({ status: 204 }));
+	server.machines.continueAnswer = slow.answer;
+	await yes(page).click();
+	await expect.poll(() => server.machines.continuations.length).toBe(1);
+	server.machines.continueRecord(one.id);
+	// The page asks for the list and for the facts at once, and the Machine is in neither of the two answers.
+	const gone = page.waitForResponse(/\/inventory$/);
+	const listed = page.waitForResponse(/\/machines$/);
+	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	expect((await gone).status()).toBe(404);
+	await (await listed).finished();
+	await expect(list(page).getByText('Removed', { exact: true })).toHaveCount(1);
+	await expect(page).toHaveURL(`/machines/${one.id}`);
+	await expect(page.getByText('Infra did not find this.')).toHaveCount(0);
+	await expect(polite(page, CLOSED)).toHaveCount(0);
+	slow.release();
+	await expect(page).toHaveURL(`/machines/${old.id}`);
+	await expect(title(page)).toBeFocused();
+	await expect(polite(page, CONTINUED)).toHaveCount(1);
+});
+
+test('an answer that comes too late says that Infra does not ask any more', async ({
+	page,
+	server
+}) => {
+	const { one } = await open(page, server);
+	// Else the next list says it before the click.
+	await stopAsking(page);
+	server.machines.decline(one.id);
+	await yes(page).click();
+	await isGone(page);
+	await expect(polite(page, CLOSED)).toHaveCount(1);
+	await expect(title(page)).toBeFocused();
+	await expect(alert(page)).toHaveCount(0);
+	await expect(page).toHaveURL(`/machines/${one.id}`);
+	expect(server.machines.continuations).toHaveLength(1);
+});
+
+test('the question goes away when another person answers, and the focus stays on what is there', async ({
+	page,
+	server
+}) => {
+	const { old, one } = await open(page, server);
+	const again = () => {
+		server.machines.all = server.machines.all.map((machine) =>
+			machine.id === one.id ? askedAbout(machine, old) : machine
+		);
+	};
+	await no(page).focus();
+	server.machines.decline(one.id);
+	await letTimePass(page);
+	await isGone(page);
+	await expect(title(page)).toBeFocused();
+	await expect(polite(page, CLOSED)).toHaveCount(1);
+
+	again();
+	await page.reload();
+	await expectSeen(says(page, QUESTION));
+	const search = list(page).getByLabel('Search');
+	await search.focus();
+	server.machines.decline(one.id);
+	await letTimePass(page);
+	await isGone(page);
+	await expect(search).toBeFocused();
+	await expect(polite(page, CLOSED)).toHaveCount(1);
+});
+
+for (const { name, button } of answersOfAPerson) {
+	test(`"${name}" for a Machine that somebody removed says that Infra did not find it`, async ({
+		page,
+		server
+	}) => {
+		const { one } = await open(page, server);
+		await stopAsking(page);
+		server.machines.remove(one.id);
+		await button(page).click();
+		await expectSeen(page.getByText('Infra did not find this.'));
+		expect(refusals.noMachine.status).toBe(404);
+	});
+}
+
+test('a question before the first report has its answers too', async ({ page, server }) => {
+	const { old, one } = await open(page, server);
+	server.machines.reports.delete(one.id);
+	server.machines.all = [
+		...server.machines.all.slice(0, 2),
+		{ ...askedAbout(machine('web-09'), old), id: one.id }
+	];
+	await page.reload();
+	await expectSeen(says(page, QUESTION));
+	await expectSeen(detail(page).getByText(/^There is no report yet\./));
+	await yes(page).click();
+	await expect(page).toHaveURL(`/machines/${old.id}`);
+	await expect(facts(page)).toHaveCount(0);
+});

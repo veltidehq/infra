@@ -24,6 +24,7 @@ const MACHINES: &str = "/api/v1/machines";
 const INVENTORY: &str = "/api/v1/machines/{id}/inventory";
 const MACHINE: &str = "/api/v1/machines/{id}";
 const IDENTITY: &str = "/api/v1/machines/{id}/identity";
+const REPLACEMENT: &str = "/api/v1/machines/{id}/replacement";
 
 /// A contract with one operation, whose `x-access` is the text of `access`.
 fn planted(access: &str) -> String {
@@ -84,6 +85,12 @@ fn each_operation_declares_its_access() {
         let expected = ("DELETE", path, &limited(access("manage_machines", false)));
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
+    // Both answers to "Is this the new web-09?".
+    for method in ["POST", "DELETE"] {
+        let access = &limited(access("manage_machines", false));
+        let expected = (method, REPLACEMENT, access);
+        assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
+    }
 }
 
 #[test]
@@ -107,6 +114,8 @@ fn each_change_declares_its_action() {
         ("GET", INVENTORY, None),
         ("DELETE", IDENTITY, Some("agent_revoked")),
         ("DELETE", MACHINE, Some("machine_removed")),
+        ("POST", REPLACEMENT, Some("record_continued")),
+        ("DELETE", REPLACEMENT, Some("replacement_declined")),
     ] {
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
@@ -124,6 +133,8 @@ fn each_change_declares_its_action() {
         "agent_revoked",
         "machine_removed",
         "identity_conflict",
+        "record_continued",
+        "replacement_declined",
     ];
     assert_eq!(actions, expected);
     // `infra` is the Server itself, which makes its identity and finds a conflict with nobody there. `agent` is the Agent of a Machine.
@@ -210,7 +221,8 @@ fn the_server_enforces_what_the_contract_declares() {
         let is_list = operation.path == "/api/v1/history-entries";
         let is_create = (&*operation.method, &*operation.path) == ("POST", PROOFS);
         let is_withdraw = operation.path == PROOF;
-        let is_inventory = operation.path == INVENTORY;
+        let is_about_a_machine = operation.path.starts_with(MACHINE);
+        let is_yes = (&*operation.method, &*operation.path) == ("POST", REPLACEMENT);
         let needs_permission = openapi::PERMISSIONS.contains(&&*access.permission);
         for (is_possible, status, code) in [
             (true, 503, "not_ready"),
@@ -221,7 +233,9 @@ fn the_server_enforces_what_the_contract_declares() {
             (is_sign_in || is_list, 400, "invalid_request"),
             (is_create || is_withdraw, 400, "invalid_request"),
             (is_create, 400, "end_not_permitted"),
-            (is_withdraw || is_inventory, 404, "not_found"),
+            (is_withdraw || is_about_a_machine, 404, "not_found"),
+            (is_yes, 400, "invalid_request"),
+            (is_yes, 409, "replacement_not_open"),
             (is_sign_in, 401, "sign_in_refused"),
             (is_sign_in, 429, "too_many_attempts"),
         ] {

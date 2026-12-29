@@ -120,6 +120,24 @@ async fn an_opening_without_a_good_answer_comes_again_in_the_same_session() {
     assert_eq!(waits[3..], [Duration::ZERO, PAUSE]);
 }
 
+/// Else each short outage makes both Agents the newest one again.
+#[tokio::test]
+async fn an_agent_keeps_its_session_when_it_cannot_reach_infra() {
+    let (place, authority, key) = (Place::new(), Authority::new(), new_key());
+    let server = start_server(&authority, vec![work(false)]);
+    let mut agent = agent(&place, &authority, &key, &server.address).await;
+    let nobody = Address::read("127.0.0.1:1").unwrap();
+    let away = connect(&authority.identity(&key, &nobody), agent.limits).unwrap();
+    let link = std::mem::replace(&mut agent.link, away);
+    let wait = agent.step(&mut Log::default()).await;
+    assert!(wait >= HALF_A_SECOND, "no wait: {wait:?}");
+    agent.link = link;
+    agent.step(&mut Log::default()).await;
+    let said = said(&server.heard.await.unwrap());
+    assert_eq!(paths(&said), [SESSION, WORK]);
+    assert_eq!(said[1].session, said[0].session);
+}
+
 /// As after a restore of the database.
 #[tokio::test]
 async fn an_agent_opens_a_new_session_when_infra_does_not_know_its_own() {

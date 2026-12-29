@@ -1,6 +1,6 @@
 //! Agents that joined: what the Agent port answers to a certificate, when it asks for a report and what it does with one, how
-//! long it holds a request, its limits, their sessions, two Agents with one identity, which Machines do not report, and what
-//! stays of one that somebody revoked or removed.
+//! long it holds a request, its limits, their sessions, two Agents with one identity, which Machines do not report, what
+//! stays of one that somebody revoked or removed, and the record of one that somebody installed again.
 
 mod certificate;
 mod conflict;
@@ -10,6 +10,10 @@ mod identity;
 mod limits;
 mod removal;
 mod renewal;
+mod replacement;
+mod replacement_answers;
+mod replacement_meanwhile;
+mod replacement_refused;
 mod report;
 mod reporting;
 mod revocation;
@@ -99,7 +103,12 @@ impl Site {
 
     /// An Agent that joined and sent its first report, so that the Server has no work for it.
     async fn join(&mut self, name: &str) -> TestResult<Agent> {
-        let agent = self.join_only(name).await?;
+        self.join_on(name, None).await
+    }
+
+    /// The same on a Machine with this hardware ID.
+    async fn join_on(&mut self, name: &str, hardware_id: Option<&str>) -> TestResult<Agent> {
+        let agent = self.join_only_on(name, hardware_id).await?;
         let report = report::good(&agent).to_string();
         let shown = agent.shown()?;
         let answer = self.ask(Some(&shown), ["POST", REPORT], &report).await?;
@@ -109,8 +118,15 @@ impl Site {
 
     /// An Agent that joined and opened its session.
     async fn join_only(&mut self, name: &str) -> TestResult<Agent> {
-        let (agent, joined) = machines::join(&self.infra, &self.proof.token, name).await?;
+        self.join_only_on(name, None).await
+    }
+
+    async fn join_only_on(&mut self, name: &str, hardware_id: Option<&str>) -> TestResult<Agent> {
+        let token = &self.proof.token;
+        let (agent, joined) = machines::join_on(&self.infra, token, name, hardware_id).await?;
         self.secrets.extend(agent.secrets());
+        self.secrets
+            .extend(hardware_id.map(str::to_ascii_lowercase));
         self.keep_secret(&joined.certificate);
         let PretendAgent { key, .. } = agent;
         let identity = sqlx::query_scalar(IDENTITY).bind(joined.machine_id);

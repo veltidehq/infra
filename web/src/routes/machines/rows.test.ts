@@ -12,7 +12,8 @@ const machine = (name: string, is_reporting = true): Machine => ({
 	seconds_since_report: null,
 	is_reporting,
 	revoked_at: null,
-	conflict_since: null
+	conflict_since: null,
+	possible_replacement_of: null
 });
 const list = [machine('web-01'), machine('DB-01', false), machine('web-02', false), machine('app')];
 const names = (filter: Filter) =>
@@ -48,6 +49,20 @@ test('a Machine in conflict is in To check, also while it still counts as report
 		const before = [machine('web-03', is_reporting)];
 		expect(changesOf(before, [one], all)).toEqual({ joined: 0, moved, removed: 0 });
 	}
+});
+
+test('a Machine with an open question is in To check, and the old one is not', () => {
+	const old = machine('web-09');
+	const one = { ...machine('web-10'), possible_replacement_of: old.id };
+	const statesOf = STATES.filter((state) => fits(one, { ...all, state }));
+	expect(statesOf).toEqual(['all', 'to-check', 'reporting']);
+	expect(groupsOf([old, one], all)).toEqual([
+		{ group: 'toCheck', rows: [one] },
+		{ group: 'reporting', rows: [old] }
+	]);
+	const moved = { joined: 0, moved: 1, removed: 0 };
+	expect(changesOf([machine('web-10')], [one], all)).toEqual(moved);
+	expect(changesOf([one], [machine('web-10')], all)).toEqual(moved);
 });
 
 test('a search finds a part of a name, without capitals and spaces around it', () => {

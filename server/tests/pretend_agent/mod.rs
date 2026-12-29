@@ -34,6 +34,8 @@ pub struct PretendAgent {
     pub key: KeyPair,
     /// PKCS#10 in PEM.
     pub request: String,
+    /// The one of its Machine. `None` for an Agent that sends no such field, as an older one.
+    pub hardware_id: Option<String>,
 }
 
 impl PretendAgent {
@@ -45,17 +47,25 @@ impl PretendAgent {
     pub fn asking_for(params: &CertificateParams) -> TestResult<Self> {
         let key = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)?;
         let request = params.serialize_request(&key)?.pem()?;
-        Ok(Self { key, request })
+        Ok(Self {
+            key,
+            request,
+            hardware_id: None,
+        })
     }
 
     /// The body of a join in version 1.
     pub fn body(&self, proof: &str, name: &str) -> Value {
-        json!({
+        let mut body = json!({
             "protocol_version": 1,
             "proof": proof,
             "certificate_request": self.request,
             "name": name,
-        })
+        });
+        if let Some(hardware_id) = &self.hardware_id {
+            body["hardware_id"] = json!(hardware_id);
+        }
+        body
     }
 
     /// Each form in which a log can have the private key or the request.
