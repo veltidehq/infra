@@ -83,17 +83,22 @@ pub async fn delay(infra: &Infra, change: &str, seconds: f32) -> TestResult {
 }
 
 /// Removes the function of `delay` with its trigger. It waits until each delayed write is over.
-async fn remove_delay(infra: &Infra) -> TestResult {
+pub async fn remove_delay(infra: &Infra) -> TestResult {
     sqlx::raw_sql("DROP FUNCTION machines.wait() CASCADE")
         .execute(&infra.database.pool)
         .await?;
     Ok(())
 }
 
+/// Whether a delayed write waits now.
+pub async fn is_write_delayed(infra: &Infra) -> TestResult<bool> {
+    Ok(infra.database.number(SLEEPING).await? > 0)
+}
+
 /// Waits until a delayed write is there.
 pub async fn wait_for_delayed_write(infra: &Infra) -> TestResult {
     let begin = Instant::now();
-    while infra.database.number(SLEEPING).await? == 0 {
+    while !is_write_delayed(infra).await? {
         if begin.elapsed() > Duration::from_secs(5) {
             return Err("no write waits in PostgreSQL".into());
         }

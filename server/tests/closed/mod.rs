@@ -136,7 +136,7 @@ async fn container_each_operation_is_closed_as_the_contract_says() -> TestResult
         "/api/",
         "/api/v1",
         "/api/nothing",
-        "/api/v1/machines/more",
+        "/api/v1/machines/one/more",
         "/api/v2/sessions/current",
         "/api/v1/sessions/current/more",
     ];

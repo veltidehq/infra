@@ -1,10 +1,11 @@
-//! `infra-agent run` on a Machine that joined: its connections, its answers, its report, its start and its service.
+//! `infra-agent run` on a Machine that joined: its connections, its answers, its report, its start, its service and its revocation.
 
 mod answers;
 mod connection;
 mod process;
 mod report;
 mod report_rpm;
+mod revoked;
 mod scripted_server;
 mod start;
 mod systemd;

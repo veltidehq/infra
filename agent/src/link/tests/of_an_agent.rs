@@ -51,6 +51,10 @@ async fn an_agent_refuses_each_other_answer() {
     for (answer, said) in [
         (http(401, &refusal("certificate_expired")), "ended"),
         (http(403, &refusal("identity_unknown")), "the identity"),
+        (
+            http(403, &refusal("identity_revoked")),
+            "Somebody revoked this Agent in Infra. The README of Infra says how to join again.",
+        ),
         (http(403, &refusal("other_machine")), "another Machine"),
         (http(503, &refusal("not_ready")), "database"),
         (

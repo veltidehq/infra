@@ -262,6 +262,23 @@ async fn container_each_action_of_the_contract_has_an_entry() -> TestResult {
                 proofs.extend(agent.secrets());
                 browsers.push(browser);
             }
+            "agent_revoked" | "machine_removed" => {
+                let password = passwords.last().ok_or("no password")?;
+                let mut browser = signed_in_browser(&infra, password).await?;
+                let proof = joining::new_proof(&mut browser, &infra.database, "7 days").await?;
+                let (agent, joined) = machines::join(&infra, &proof.token, "web-01").await?;
+                let identity = if action == "agent_revoked" {
+                    "/identity"
+                } else {
+                    ""
+                };
+                let path = format!("/api/v1/machines/{}{identity}", joined.machine_id);
+                let ended = browser.send("DELETE", &path, &[&own]).await?;
+                assert_eq!(ended.status, 204, "{ended:?}");
+                proofs.extend(proof.secrets());
+                proofs.extend(agent.secrets());
+                browsers.push(browser);
+            }
             "sign_in" | "sign_out" => {
                 let password = passwords.last().ok_or("no password")?;
                 let mut browser = signed_in_browser(&infra, password).await?;

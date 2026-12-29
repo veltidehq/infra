@@ -10,7 +10,8 @@ const machine = (name: string, is_reporting = true): Machine => ({
 	joined_at: '2026-03-09T14:30:00.123456Z',
 	last_reported_at: null,
 	seconds_since_report: null,
-	is_reporting
+	is_reporting,
+	revoked_at: null
 });
 const list = [machine('web-01'), machine('DB-01', false), machine('web-02', false), machine('app')];
 const names = (filter: Filter) =>
@@ -61,12 +62,23 @@ test('only a change that an update would show counts', () => {
 		machine('web-03')
 	];
 	const changes = (filter: Filter) => changesOf(list, latest, filter);
-	expect(changesOf(list, list, all)).toEqual({ joined: 0, moved: 0 });
-	expect(changes(all)).toEqual({ joined: 1, moved: 2 });
+	expect(changesOf(list, list, all)).toEqual({ joined: 0, moved: 0, removed: 0 });
+	expect(changes(all)).toEqual({ joined: 1, moved: 2, removed: 0 });
 	// A Machine that leaves the filter counts as well as one that comes into it.
-	expect(changes({ ...all, state: 'to-check' })).toEqual({ joined: 0, moved: 2 });
-	expect(changes({ ...all, search: 'app' })).toEqual({ joined: 0, moved: 0 });
-	expect(changes({ ...all, search: '03' })).toEqual({ joined: 1, moved: 0 });
-	// A Machine that is gone has no change to show.
-	expect(changesOf(list, [], all)).toEqual({ joined: 0, moved: 0 });
+	expect(changes({ ...all, state: 'to-check' })).toEqual({ joined: 0, moved: 2, removed: 0 });
+	expect(changes({ ...all, search: 'app' })).toEqual({ joined: 0, moved: 0, removed: 0 });
+	expect(changes({ ...all, search: '03' })).toEqual({ joined: 1, moved: 0, removed: 0 });
+});
+
+test('a Machine that another person removed counts when the filter shows it', () => {
+	const [first, , third] = list;
+	const removed = (latest: Machine[], filter: Filter) => changesOf(list, latest, filter);
+	expect(removed([], all)).toEqual({ joined: 0, moved: 0, removed: 4 });
+	expect(removed([first!, third!], all)).toEqual({ joined: 0, moved: 0, removed: 2 });
+	expect(removed([], { ...all, state: 'to-check' })).toEqual({ joined: 0, moved: 0, removed: 2 });
+	expect(removed([], { ...all, search: 'app' })).toEqual({ joined: 0, moved: 0, removed: 1 });
+	expect(removed([first!], { ...all, search: '-01' })).toEqual({ joined: 0, moved: 0, removed: 1 });
+	// A new one takes no place of a removed one.
+	const latest = [...list.slice(1), machine('web-03')];
+	expect(removed(latest, all)).toEqual({ joined: 1, moved: 0, removed: 1 });
 });

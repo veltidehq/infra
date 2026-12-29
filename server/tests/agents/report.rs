@@ -65,7 +65,7 @@ fn padded(report: &Value, length: usize) -> TestResult<String> {
 }
 
 /// As when the last report came so long ago.
-async fn age(infra: &Infra, machine: Uuid, minutes: i32, seconds: i32) -> TestResult {
+pub async fn age(infra: &Infra, machine: Uuid, minutes: i32, seconds: i32) -> TestResult {
     let age = "UPDATE inventory.inventories
         SET reported_at = now() - make_interval(mins => $1, secs => $2) WHERE machine_id = $3";
     let age = sqlx::query(age).bind(minutes).bind(f64::from(seconds));

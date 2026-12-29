@@ -146,6 +146,18 @@ test('each action and each person has its words', async ({ page, server }) => {
 			'Agent of a Machine',
 			REASONS.proof_ended
 		],
+		'agent_revoked local_account': ['Agent revoked', 'Local account'],
+		'agent_revoked not_signed_in wrong_origin': [
+			'Revocation of an Agent refused',
+			'Not signed in',
+			REASONS.wrong_origin
+		],
+		'machine_removed local_account': ['Machine removed', 'Local account'],
+		'machine_removed not_signed_in signed_out': [
+			'Removal of a Machine refused',
+			'Not signed in',
+			REASONS.signed_out
+		],
 		'join_proof_created not_signed_in signed_out': ['New proof to join refused', 'Not signed in'],
 		'join_proof_withdrawn local_account sign_in_too_old': [
 			'Withdrawal of a proof to join refused',
@@ -162,7 +174,7 @@ test('each action and each person has its words', async ({ page, server }) => {
 	await expect(rows(page)).toHaveCount(Object.keys(said).length);
 	for (const [number, texts] of Object.values(said).entries()) {
 		for (const text of texts) {
-			await expectSeen(rows(page).nth(number).getByText(text, { exact: true }));
+			await expectReadable(rows(page).nth(number).getByText(text, { exact: true }));
 		}
 	}
 });

@@ -22,6 +22,8 @@ const PROOFS: &str = "/api/v1/join-proofs";
 const PROOF: &str = "/api/v1/join-proofs/{id}";
 const MACHINES: &str = "/api/v1/machines";
 const INVENTORY: &str = "/api/v1/machines/{id}/inventory";
+const MACHINE: &str = "/api/v1/machines/{id}";
+const IDENTITY: &str = "/api/v1/machines/{id}/identity";
 
 /// A contract with one operation, whose `x-access` is the text of `access`.
 fn planted(access: &str) -> String {
@@ -77,6 +79,11 @@ fn each_operation_declares_its_access() {
         let expected = ("GET", path, &limited(access("view", false)));
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
+    // A stolen key must end at once, so neither of the two needs a recent sign-in.
+    for path in [MACHINE, IDENTITY] {
+        let expected = ("DELETE", path, &limited(access("manage_machines", false)));
+        assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
+    }
 }
 
 #[test]
@@ -98,6 +105,8 @@ fn each_change_declares_its_action() {
         ("DELETE", PROOF, Some("join_proof_withdrawn")),
         ("GET", MACHINES, None),
         ("GET", INVENTORY, None),
+        ("DELETE", IDENTITY, Some("agent_revoked")),
+        ("DELETE", MACHINE, Some("machine_removed")),
     ] {
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
@@ -112,6 +121,8 @@ fn each_change_declares_its_action() {
         "join_proof_withdrawn",
         "server_identity_created",
         "machine_joined",
+        "agent_revoked",
+        "machine_removed",
     ];
     assert_eq!(actions, expected);
     // `infra` is the Server itself, which makes its identity with nobody there. `agent` is the Agent of a Machine.

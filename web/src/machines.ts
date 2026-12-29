@@ -1,4 +1,4 @@
-// Pretend Machines, the answer of their list and the Inventory of each one, for the browser tests.
+// Pretend Machines, the answer of their list, the Inventory and the end of each one, for the browser tests.
 import type { Page, Route } from '@playwright/test';
 import type { components } from '#lib/api/generated/schema.js';
 import type { Answer } from './built-interface';
@@ -19,7 +19,8 @@ export function machine(name: string, joined_at = '2026-03-09T14:30:00.123456Z')
 		joined_at,
 		last_reported_at: null,
 		seconds_since_report: null,
-		is_reporting: true
+		is_reporting: true,
+		revoked_at: null
 	};
 }
 
@@ -30,6 +31,13 @@ export const reportedAgo = (one: Machine, hours: number): Machine => ({
 	last_reported_at: '2026-03-10T06:12:00.123456Z',
 	seconds_since_report: Math.floor(hours * HOUR),
 	is_reporting: hours < 3
+});
+
+/** The same Machine after somebody revoked its Agent. It is "Not reporting" at once, as the real server decides. */
+export const revoked = (one: Machine, revoked_at = '2026-03-10T09:12:00.123456Z'): Machine => ({
+	...one,
+	revoked_at: one.revoked_at ?? revoked_at,
+	is_reporting: false
 });
 
 export function installed(name: string, change: Partial<Package> = {}): Package {
@@ -99,6 +107,12 @@ export async function letTimePass(page: Page, time = LONGEST_WAIT_MS) {
 	}
 }
 
+/** Stops the clock of the browser. Each question that the page asked by itself is at the server then, and no other one comes. */
+export async function stopAsking(page: Page) {
+	await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+	await letTimePass(page, 1000);
+}
+
 /** The list of Machines, with the checks of the real server. */
 export class Machines {
 	/** Each Machine, the first that joined first. A test adds one here when it joins. */
@@ -114,6 +128,15 @@ export class Machines {
 	readonly inventoriesAsked: string[] = [];
 	/** Takes the place of the answer of each Inventory. */
 	inventoryAnswer: Answer | undefined;
+
+	/** The ID of each Machine that the page asked to revoke or to remove, also without success. */
+	readonly revocations: string[] = [];
+	readonly removals: string[] = [];
+	/** Each of these takes the place of the answer of one operation, and then nothing changes. */
+	revokeAnswer: Answer | undefined;
+	removeAnswer: Answer | undefined;
+	/** The real server knows a removed Machine too, and only the lists do not have it. */
+	readonly #removed = new Set<string>();
 
 	/** The answer of a server that has a list for everybody. */
 	readonly list: Answer = (route) =>
@@ -140,6 +163,36 @@ export class Machines {
 		const answer: Answer = (route) =>
 			route.fulfill({ status, json, headers: { 'cache-control': 'no-store' } });
 		return (this.inventoryAnswer ?? refusal ?? answer)(route);
+	}
+
+	/** Revoke and Remove, with the checks of the real server. */
+	end(route: Route, session: Session | undefined): Promise<void> {
+		const { pathname } = new URL(route.request().url());
+		const isRevocation = pathname.endsWith('/identity');
+		const id = decodeURIComponent(pathname.split('/').at(isRevocation ? -2 : -1) ?? '');
+		(isRevocation ? this.revocations : this.removals).push(id);
+		const answer = isRevocation ? this.revokeAnswer : this.removeAnswer;
+		const refusal = answer ?? this.#refusalOf(session);
+		if (refusal) return refusal(route);
+		if (!session?.roles.includes('administrator')) return refuse(refusals.forbidden)(route);
+		const isKnown = isRevocation ? this.revoke(id) : this.remove(id) || this.#removed.has(id);
+		if (!isKnown) return refuse(refusals.noMachine)(route);
+		const operation = isRevocation ? '/api/v1/machines/{id}/identity' : '/api/v1/machines/{id}';
+		return route.fulfill({ status: done[`DELETE ${operation}`] });
+	}
+
+	/** What another person can do too. False when the list does not have the Machine. */
+	revoke(id: string): boolean {
+		const isKnown = this.all.some((one) => one.id === id);
+		this.all = this.all.map((one) => (one.id === id ? revoked(one) : one));
+		return isKnown;
+	}
+
+	remove(id: string): boolean {
+		const isKnown = this.all.some((one) => one.id === id);
+		if (isKnown) this.#removed.add(id);
+		this.all = this.all.filter((one) => one.id !== id);
+		return isKnown;
 	}
 
 	/** The list has the time of the same report as the Inventory. */

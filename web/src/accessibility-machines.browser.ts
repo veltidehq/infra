@@ -187,6 +187,44 @@ for (const theme of ['light', 'dark']) {
 				await expectState(page, 'an unknown Machine', 0);
 			});
 
+			test('WCAG 2.2 AA: a Machine that somebody revokes and removes', async ({ page, server }) => {
+				const [first, second] = [reportedAgo(machine(longest), 1), machine('web-02')];
+				server.machines.all = [first, second];
+				server.machines.reports.set(first.id, report());
+				await page.goto(`/machines/${first.id}`);
+				const more = page.locator('main').getByRole('button', { name: /^More/ });
+				const choose = async (name: string) => {
+					await more.focus();
+					await page.keyboard.press('Enter');
+					await page.getByRole('menuitem', { name }).focus();
+					await page.keyboard.press('Enter');
+					await expect(button(page, 'Cancel')).toBeVisible();
+				};
+				await more.focus();
+				await page.keyboard.press('Enter');
+				await expect(page.getByRole('menuitem')).toHaveCount(2);
+				await expectState(page, 'the menu of a Machine', 0);
+				await page.keyboard.press('Escape');
+				await choose('Revoke the Agent');
+				await expectState(page, 'the confirmation of Revoke', 0);
+				server.machines.revokeAnswer = answers.databaseDown;
+				await press(page, 'Confirm');
+				await expect(button(page, 'Try again')).toBeVisible();
+				await expectState(page, 'a revocation that failed', 0);
+				server.machines.revokeAnswer = undefined;
+				await press(page, 'Try again');
+				await expect(page.getByText(/^This Agent was revoked on/)).toBeFocused();
+				await expectState(page, 'the page of a revoked Machine', 0);
+				await choose('Remove the Machine');
+				await expectState(page, 'the confirmation of Remove', 0);
+				await page.goto('/machines');
+				await expect(rows(page).first()).toContainText('Agent revoked on');
+				server.machines.remove(second.id);
+				await letTimePass(page);
+				await expect(rows(page).last()).toContainText('Removed');
+				await expectState(page, 'a revoked and a removed Machine in the list', 0);
+			});
+
 			test('WCAG 2.2 AA: no right, no answer yet and a failure', async ({ page, server }) => {
 				server.session = { ...administrator, roles: [] };
 				server.machines.answer = server.machines.list;
