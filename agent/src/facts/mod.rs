@@ -32,17 +32,18 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 pub async fn collect() -> Result<Facts, Error> {
-    let (packages, updates) = packages::installed().await;
+    let known = packages::installed().await;
     Ok(Facts {
         system: system::read(),
         boot_id: read(BOOT_ID)?,
         running_kernel: read(RUNNING_KERNEL)?,
-        next_kernel: kernel::next(),
+        next_kernel: kernel::next().await,
         virtual_machines: processes::virtual_machines()?,
         managed_node: system::managed_node(),
+        repository_version: known.repository_version,
         services: services::read().await,
-        packages,
-        updates,
+        packages: known.packages,
+        updates: known.updates,
         snaps: packages::snaps().await,
     })
 }

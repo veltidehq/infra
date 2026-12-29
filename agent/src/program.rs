@@ -11,6 +11,7 @@ use tokio::time::timeout;
 const LIMITS: Limits = Limits {
     time: Duration::from_secs(60),
     output: 32 * 1024 * 1024,
+    other_success: None,
 };
 
 #[derive(Clone, Copy)]
@@ -18,6 +19,8 @@ struct Limits {
     time: Duration,
     /// In bytes.
     output: u64,
+    /// An exit code that is no failure, beside 0.
+    other_success: Option<i32>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -31,6 +34,15 @@ pub enum Error {
 /// Gives what the program says on its standard output. `path` is the full path, because the environment is empty.
 pub async fn read_from(path: &str, arguments: &[&str]) -> Result<String, Error> {
     read_with(path, arguments, LIMITS).await
+}
+
+/// The same for a program that also ends with `code` when nothing failed.
+pub async fn read_with_code(path: &str, arguments: &[&str], code: i32) -> Result<String, Error> {
+    let limits = Limits {
+        other_success: Some(code),
+        ..LIMITS
+    };
+    read_with(path, arguments, limits).await
 }
 
 async fn read_with(path: &str, arguments: &[&str], limits: Limits) -> Result<String, Error> {
@@ -60,7 +72,12 @@ async fn read_with(path: &str, arguments: &[&str], limits: Limits) -> Result<Str
         program.wait().await.ok()
     };
     match timeout(limits.time, ends).await {
-        Ok(Some(status)) if status.success() => Ok(String::from_utf8_lossy(&said).into_owned()),
+        Ok(Some(status))
+            if status.success()
+                || limits.other_success.is_some() && status.code() == limits.other_success =>
+        {
+            Ok(String::from_utf8_lossy(&said).into_owned())
+        }
         _ => Err(Error::Failed),
     }
 }
@@ -76,6 +93,10 @@ mod tests {
 
     async fn shell(script: &str, limits: Limits) -> Result<String, Error> {
         read_with(SHELL, &["-c", script], limits).await
+    }
+
+    async fn read_with_code_of(script: &str, code: i32) -> Result<String, Error> {
+        read_with_code(SHELL, &["-c", script], code).await
     }
 
     /// Waits until the system has no process with this ID, or only one that ended.
@@ -106,6 +127,12 @@ mod tests {
         assert_eq!(read_from("/etc/passwd", &[]).await, Err(Error::Failed));
         assert_eq!(shell("echo a; exit 3", LIMITS).await, Err(Error::Failed));
         assert_eq!(shell("kill -9 $$", LIMITS).await, Err(Error::Failed));
+        let other = |script| read_with_code_of(script, 100);
+        assert_eq!(other("echo a; exit 100").await, Ok("a\n".to_owned()));
+        assert_eq!(other("echo a").await, Ok("a\n".to_owned()));
+        for script in ["echo a; exit 1", "kill -9 $$"] {
+            assert_eq!(other(script).await, Err(Error::Failed), "{script}");
+        }
         let output = Limits {
             output: 4,
             ..LIMITS
@@ -124,6 +151,7 @@ mod tests {
             let limits = Limits {
                 time: Duration::from_millis(500),
                 output: 1024 * 1024,
+                other_success: None,
             };
             let start = Instant::now();
             assert_eq!(shell(&script, limits).await, Err(Error::Failed));

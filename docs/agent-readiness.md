@@ -86,7 +86,7 @@ make it, so each `edit` rule needs the gate too.
 | R10 | P2 | Workflows are read-only, hide no failure and give no secret to a fork; `ci-gate` needs every job. Only `e2e` may use `veltide-arc`, and only for a push to `develop` | gate `workflows` (prints R11); the runner group on GitHub |
 | R11 | P4 | `protocol` has no network, file, process, environment or database code, and only the crates in `modules.json` | gate `structure` |
 | R12 | P4 | Only the Agent's `executor` and `packages`, and the Server's `vulndata`, may start a program. For a `report`, `agent/src/program.rs` starts each program, for `packages` and `facts`: one that only reads, with its full path and no environment. The start of the Agent's own service in `service.rs` is the one other place | gate `structure` |
-| R13 | P4 | A test that installs, restarts, reboots or runs a script has a name that starts with `container_` or `machine_`, and stops unless its runner says that the machine is a throwaway | gate `structure`; the test itself |
+| R13 | P4 | A test that installs, restarts, reboots or runs a script has a name that starts with `container_` or `machine_`, and stops unless its runner says that the machine is a throwaway. A `machine_` test reaches only the machine that it made itself, because its commands go through `server/tests/virtual_machine/` | gate `structure` (not built); the test itself |
 | R14 | P5 | Tests pass; none is skipped, ignored or focused | gate `rust`, `web` (Vitest and Playwright), `structure` (prints R9) |
 | R15 | P5 | The CI jobs `agent` and `containers` cannot be empty once there is Rust code | the jobs themselves |
 | R16 | P2 | No merge to `main` without a green `ci-gate` | GitHub ruleset "main: require ci-gate", no bypass |
@@ -136,7 +136,7 @@ Seen on 2026-12-24 and 2026-12-25, unless the row says otherwise.
 
 | ID | Item | Trigger |
 | --- | --- | --- |
-| D2 | Tests on real virtual machines (`machine_*`): systemd, SELinux, kernel, reboot | Story 1.9 makes the machines. KVM works on GitHub's x86-64 runners without support, and not on ARM64. Do not use hosts that carry live systems |
+| D2 | Tests on real virtual machines (`machine_*`) in CI, and on ARM64 | Story 1.9 built them: `mise run check:machines` makes one machine for each distribution, on x86-64. They are not in CI: that needs a decision by Daniel or Vera. KVM works on GitHub's x86-64 runners without support, and not on ARM64. RHEL needs an image from a person with an account |
 | D3 | A test for the order in M5 | Story 4.6 builds the first operation that changes a machine |
 | D6 | The previous Agent with the new Server | Story 6.4 |
 | D7 | Comparison with vendor data | Story 8.2 |

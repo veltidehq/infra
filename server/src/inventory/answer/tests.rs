@@ -11,6 +11,7 @@ fn package(name: &str, architecture: &str, origins: &[&str]) -> infra_protocol::
         version: "1".to_owned(),
         architecture: architecture.to_owned(),
         source: name.to_owned(),
+        module_stream: (name == "nginx").then(|| "nginx:1.24".to_owned()),
         origins: origins.iter().map(|&one| one.to_owned()).collect(),
         other_origins: Vec::new(),
         is_held: name == "held",
@@ -33,12 +34,14 @@ fn facts() -> Facts {
             version: "24.04".to_owned(),
             name: "Ubuntu 24.04.3 LTS".to_owned(),
             architecture: "x86_64".to_owned(),
+            is_image_based: false,
         },
         boot_id: "a boot".to_owned(),
         running_kernel: "6.8.0-1".to_owned(),
         next_kernel: Fact::Known("6.8.0-2".to_owned()),
         virtual_machines: 2,
         managed_node: Some(ManagedNode::Eks),
+        repository_version: Some("2023.12.20261219".to_owned()),
         services: Fact::Known(vec![Service {
             name: "ssh.service".to_owned(),
             state: "active".to_owned(),
@@ -71,6 +74,7 @@ fn without_a_part() -> Facts {
     Facts {
         next_kernel: Fact::Unknown(Reason::OwnChoice),
         managed_node: None,
+        repository_version: None,
         services: Fact::Unknown(Reason::NoSystemd),
         packages: Fact::Unknown(Reason::UnsupportedSystem),
         updates: Fact::Unknown(Reason::NoPackageLists),
@@ -90,8 +94,10 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
         ..facts()
     });
     let mut other_system = facts();
-    other_system.system.id = "rocky".to_owned();
-    let all = [facts(), without_a_part(), other_system];
+    other_system.system.id = "fedora".to_owned();
+    let mut image = facts();
+    image.system.is_image_based = true;
+    let all = [facts(), without_a_part(), other_system, image];
     let all = all.into_iter().chain(reasons).chain(nodes).map(answer);
     let none = json!(Inventory { report: None });
     all.chain([none]).map(|one| ("Inventory", one)).collect()
@@ -126,6 +132,41 @@ fn each_package_has_its_update_and_its_gap() {
     ]);
     assert_eq!(answer["report"]["not_assessed"], expected);
     assert_eq!(answer["report"]["gaps"], json!([]));
+}
+
+#[test]
+fn each_installed_version_has_the_offered_one() {
+    let mut facts = facts();
+    let kernels = ["1", "2"].map(|version| infra_protocol::Package {
+        version: version.to_owned(),
+        ..package("kernel", "x86_64", &["Ubuntu"])
+    });
+    facts.packages = Fact::Known(kernels.to_vec());
+    facts.updates = Fact::Known(vec![Update {
+        name: "kernel".to_owned(),
+        architecture: "x86_64".to_owned(),
+        version: "3".to_owned(),
+    }]);
+    let answer = answer(facts);
+    for (place, version) in ["1", "2"].iter().enumerate() {
+        let package = &answer["report"]["packages"][place];
+        assert_eq!(package["version"], *version);
+        assert_eq!(package["offered_version"], "3");
+    }
+}
+
+#[test]
+fn a_system_that_infra_cannot_update_has_the_reason() {
+    let supported = answer(facts());
+    assert_eq!(supported["report"]["cannot_update"], Value::Null);
+    let mut other = facts();
+    other.system.id = "fedora".to_owned();
+    let answer = answer(other);
+    let report = &answer["report"];
+    assert_eq!(report["cannot_update"], "unsupported_system");
+    for package in report["packages"].as_array().unwrap() {
+        assert_eq!(package["not_assessed"], "unsupported_system");
+    }
 }
 
 #[test]

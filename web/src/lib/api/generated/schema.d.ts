@@ -245,6 +245,8 @@ export interface components {
                     version: string;
                     name: string;
                     architecture: string;
+                    /** @description The system is one image, for example of `rpm-ostree` or `bootc`. */
+                    is_image_based: boolean;
                 };
                 /** @description Another one after each start of the Machine. */
                 boot_id: string;
@@ -258,6 +260,13 @@ export interface components {
                  * @enum {string|null}
                  */
                 managed_node: "eks" | "aks" | "gke" | "other" | null;
+                /** @description The version to which the package repositories are locked: the one of Amazon Linux, for example `2023.12.20261219`, or the one that a person chose for `dnf` on any system. `latest` is no lock. `null` for each other Machine, and without an entry in `gaps`. */
+                repository_version: string | null;
+                /**
+                 * @description Why Infra can read this system but cannot update it. `null` for a system that Infra supports.
+                 * @enum {string|null}
+                 */
+                cannot_update: "image_based" | "unsupported_system" | null;
                 services: components["schemas"]["Service"][] | null;
                 packages: components["schemas"]["Package"][] | null;
                 snaps: components["schemas"]["Snap"][] | null;
@@ -281,10 +290,13 @@ export interface components {
             name: string;
             version: string;
             architecture: string;
-            /** @description The name of the source package. */
+            /** @description The name of the source package. Empty when the package does not say it. */
             source: string;
-            /** @description The origin of each release that offers the installed version. An empty text is a release that does not name its origin. */
+            /** @description The name and the stream of the module of the package, for example `nginx:1.24`. `null` without a module. */
+            module_stream: string | null;
+            /** @description The origin of each release that offers the installed version. An empty text is a release that does not name its origin. For an `rpm`, the vendor in the package itself. */
             origins: string[];
+            /** @description Somebody held, locked or excluded the package. When `gaps` has the part `updates`, an excluded `rpm` is not known. */
             is_held: boolean;
             /** @description A higher version that the Machine can install, also for a held package. `null` without one, and when `gaps` has the part `updates`. */
             offered_version: string | null;
@@ -298,7 +310,7 @@ export interface components {
             /** @enum {string} */
             part: "next_kernel" | "services" | "packages" | "updates" | "snaps";
             /**
-             * @description `failed`: a program on the Machine failed. `no_package_lists`: nobody ran `apt-get update`. `no_systemd`: the Machine runs without systemd. `unsupported_system`: the Agent cannot read the packages of this system. `own_choice`: somebody chose another entry of the boot menu. `no_boot_menu`: the Machine has no boot menu that the Agent can read. `other`: a reason of a newer Agent.
+             * @description `failed`: a program on the Machine failed. `no_package_lists`: `apt` has no list of a repository, or `dnf` does not have each one. `no_systemd`: the Machine runs without systemd. `unsupported_system`: the Agent cannot read this part on this system. `own_choice`: somebody chose another entry of the boot menu. `no_boot_menu`: the Machine has no boot menu that the Agent can read. `other`: a reason of a newer Agent.
              * @enum {string}
              */
             reason: "failed" | "no_package_lists" | "no_systemd" | "unsupported_system" | "own_choice" | "no_boot_menu" | "other";

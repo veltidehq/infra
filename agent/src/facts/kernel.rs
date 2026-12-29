@@ -1,4 +1,4 @@
-//! Which kernel the next start of this Machine uses, from the boot menu of GRUB or from the link of the system.
+//! Which kernel the next start of this Machine uses: from `grubby`, from the boot menu of GRUB or from the link of the system.
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -6,13 +6,59 @@ use std::path::Path;
 
 use infra_protocol::{Fact, Reason, clean};
 
+use crate::program::{Error, read_from};
+
+/// The RHEL family and Amazon Linux have no entries in the menu file, and this program reads them.
+const GRUBBY: &str = "/usr/sbin/grubby";
+const DEFAULT: [&str; 1] = ["--default-kernel"];
+const GRUBBY_CHOICES: &str = "/boot/grub2/grubenv";
+const GRUBBY_MENU: &str = "/boot/grub2/grub.cfg";
+/// `grubby` names the saved entry, also when a person changed the menu so that GRUB does not use it.
+const USES_SAVED: &str = "set default=\"${saved_entry}\"";
+/// `grubby` says only the folder when the menu has no entry.
+const NO_FILE: [&str; 2] = ["", "/boot"];
+/// The entry that repairs a system. The rest of its name is the ID of the Machine and no version.
+const RESCUE: &str = "0-rescue-";
 const MENU: &str = "/boot/grub/grub.cfg";
 /// What `grub-reboot` and `grub-set-default` write.
 const CHOICES: &str = "/boot/grub/grubenv";
 const LINKS: [&str; 2] = ["/boot/vmlinuz", "/vmlinuz"];
 const FILE: &str = "vmlinuz-";
 
-pub fn next() -> Fact<String> {
+pub async fn next() -> Fact<String> {
+    match read_from(GRUBBY, &DEFAULT).await {
+        Ok(file) if !NO_FILE.contains(&file.trim()) => {
+            match (text_of(GRUBBY_MENU), text_of(GRUBBY_CHOICES)) {
+                (Ok(menu), Ok(choices)) => {
+                    of_grubby(&file, menu.as_deref(), &choices.unwrap_or_default())
+                }
+                _ => Fact::Unknown(Reason::Failed),
+            }
+        }
+        Ok(_) | Err(Error::Absent) => of_files(),
+        Err(Error::Failed) => Fact::Unknown(Reason::Failed),
+    }
+}
+
+/// NOTE: `grubby` knows the choice for each start, and not the one for only the next start.
+/// With UEFI, version 8 has its menu on another disk, so the menu can be absent here.
+fn of_grubby(file: &str, menu: Option<&str>, choices: &str) -> Fact<String> {
+    let uses_saved = menu.is_none_or(|menu| menu.lines().any(|line| line.trim() == USES_SAVED));
+    let version = version_of(Path::new(file.trim()));
+    match version.filter(|version| !version.starts_with(RESCUE)) {
+        Some(version) if uses_saved && !is_chosen_once(choices) => Fact::Known(version),
+        _ => Fact::Unknown(Reason::OwnChoice),
+    }
+}
+
+fn is_chosen_once(choices: &str) -> bool {
+    let mut entries = choices
+        .lines()
+        .filter_map(|line| line.strip_prefix("next_entry="));
+    entries.any(|entry| !entry.is_empty())
+}
+
+fn of_files() -> Fact<String> {
     let (menu, choices) = (text_of(MENU), text_of(CHOICES));
     match (menu, choices) {
         (Ok(None), _) => LINKS
@@ -42,10 +88,6 @@ fn version_of(file: &Path) -> Option<String> {
 /// NOTE: GRUB starts the first entry only when nobody chose another one, for one start or for each one. This does not
 /// follow such a choice, because its name can be a title, an ID or a place in a submenu.
 fn of_menu(menu: &str, choices: &str) -> Fact<String> {
-    let is_chosen_once = choices.lines().any(|line| {
-        line.strip_prefix("next_entry=")
-            .is_some_and(|entry| !entry.is_empty())
-    });
     let defaults = menu.lines().filter_map(|line| {
         let value = line.trim().strip_prefix("set default=")?;
         Some(value.trim_matches(['"', '\'']))
@@ -55,7 +97,7 @@ fn of_menu(menu: &str, choices: &str) -> Fact<String> {
         .filter(|value| *value != "${next_entry}")
         .peekable();
     let is_first = defaults.peek().is_some() && defaults.all(|value| value == "0");
-    if is_chosen_once || !is_first {
+    if is_chosen_once(choices) || !is_first {
         return Fact::Unknown(Reason::OwnChoice);
     }
     let is_entry = |line: &&str| {
@@ -142,6 +184,27 @@ submenu 'Advanced options for Ubuntu' {
     fn a_menu_without_linux_has_no_kernel() {
         let menu = "set default=\"0\"\n";
         assert_eq!(of_menu(menu, ""), Fact::Unknown(Reason::NoBootMenu));
+    }
+
+    #[test]
+    fn grubby_names_the_kernel_of_the_chosen_entry() {
+        let file = "/boot/vmlinuz-5.14.0-611.el9.x86_64\n";
+        let saved = "saved_entry=an-id-5.14.0-611.el9.x86_64\nnext_entry=\n";
+        let menu = MENU.replace("\"0\"", "\"${saved_entry}\"");
+        let menu = Some(menu.as_str());
+        for choices in ["", saved] {
+            for menu in [None, menu] {
+                let kernel = of_grubby(file, menu, choices);
+                assert_eq!(kernel, known("5.14.0-611.el9.x86_64"));
+            }
+        }
+        let own_choice = Fact::Unknown(Reason::OwnChoice);
+        assert_eq!(of_grubby(file, menu, "next_entry=1\n"), own_choice);
+        // Somebody set `GRUB_DEFAULT=0`, and then GRUB does not start the saved entry.
+        assert_eq!(of_grubby(file, Some(MENU), saved), own_choice);
+        for file in ["/boot/my-kernel", "/boot/vmlinuz-0-rescue-337a9d79620146d3"] {
+            assert_eq!(of_grubby(file, menu, saved), own_choice, "{file}");
+        }
     }
 
     #[test]

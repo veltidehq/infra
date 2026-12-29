@@ -1,11 +1,25 @@
 # Tests whose name starts with `container_` need PostgreSQL, Docker or Kubernetes. They run only in CI.
+# The names with `machine_` start real virtual machines, only with `mise run check:machines`.
 [profile.default]
 # A test that hangs fails with its name, not as a job without a cause.
 slow-timeout = { period = "60s", terminate-after = 2 }
-default-filter = "not test(/(^|::)container_/)"
+# NOTE: only the name of the test itself, because a module can also start with `machine_`.
+default-filter = "not test(/(^|::)(container_|machine_[^:]*$)/)"
 
 [profile.containers]
 # This includes the build of the image.
 slow-timeout = { period = "60s", terminate-after = 30 }
 default-filter = "test(/(^|::)container_/)"
 fail-fast = false
+
+[profile.machines]
+# One virtual machine at a time. Without KVM, one test needs 4 to 25 minutes.
+test-threads = 1
+slow-timeout = { period = "300s", terminate-after = 12 }
+default-filter = "test(/(^|::)machine_[^:]*$/)"
+fail-fast = false
+
+# NOTE: a profile and not a filter in the command, because nextest joins two filters with "or".
+[profile.machines-without-rhel]
+inherits = "machines"
+default-filter = "test(/(^|::)machine_[^:]*$/) and not test(machine_rhel)"

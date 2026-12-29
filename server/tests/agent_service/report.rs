@@ -10,13 +10,13 @@ use uuid::Uuid;
 use super::joined_machine_with;
 use super::process::Running;
 use crate::TestResult;
-use crate::machine_container::{DEBIAN, Machine, ROCKY_LINUX, UBUNTU};
+use crate::machine_container::{DEBIAN, Machine, UBUNTU};
 use crate::running_infra::{Browser, Infra};
 
 /// In each place that the Agent must not read.
-const MARK: &str = "do-not-send-me";
-const OLDER: &str = "UPDATE inventory.inventories SET reported_at = now() - interval '1 hour'";
-const FACTS: &str = "SELECT facts::text FROM inventory.inventories";
+pub const MARK: &str = "do-not-send-me";
+pub const OLDER: &str = "UPDATE inventory.inventories SET reported_at = now() - interval '1 hour'";
+pub const FACTS: &str = "SELECT facts::text FROM inventory.inventories";
 const MACHINE: &str = "SELECT id FROM machines.machines";
 
 /// A package source with the origin `Example Ltd`, and packages that come from nowhere.
@@ -85,12 +85,16 @@ const LINKED: &str = "rm -r /boot/grub && ln -s vmlinuz-6.8.0-91-generic /boot/v
 const CHANGED: &str = "find / -xdev -type f -newer /before ! -path '/agent.*' ! -path '/*.calls' \
     ! -path '/proc/*' ! -path '/sys/*' ! -path '/dev/*'";
 
-fn shell(machine: &Machine, script: &str) -> TestResult<String> {
+pub fn shell(machine: &Machine, script: &str) -> TestResult<String> {
     machine.say(&["sh", "-c", script])
 }
 
 /// Starts the Agent, waits until the Server has its report, and gives what the page of the Machine gets.
-async fn reported(infra: &Infra, browser: &mut Browser, machine: &Machine) -> TestResult<Value> {
+pub async fn reported(
+    infra: &Infra,
+    browser: &mut Browser,
+    machine: &Machine,
+) -> TestResult<Value> {
     let (_, port) = infra.agent_port.rsplit_once(':').ok_or("no port")?;
     let agent = Running::start(machine)?;
     agent.wait_for_held_request(port.parse()?)?;
@@ -106,7 +110,7 @@ async fn reported(infra: &Infra, browser: &mut Browser, machine: &Machine) -> Te
     Ok(report)
 }
 
-fn packages(report: &Value) -> TestResult<BTreeMap<String, Value>> {
+pub fn packages(report: &Value) -> TestResult<BTreeMap<String, Value>> {
     let packages = report["packages"].as_array().ok_or("no packages")?;
     let named = packages.iter().filter_map(|one| {
         let name = one["name"].as_str()?.to_owned();
@@ -136,7 +140,9 @@ async fn container_an_agent_reports_what_its_machine_has() -> TestResult {
         assert_eq!(report["gaps"], gaps, "{id}");
         assert_eq!(report["snaps"], json!([]), "{id}");
         assert_eq!(report["virtual_machines"], 0, "{id}");
-        assert_eq!(report["managed_node"], Value::Null, "{id}");
+        for nothing in ["managed_node", "repository_version", "cannot_update"] {
+            assert_eq!(report[nothing], Value::Null, "{id}: {nothing}");
+        }
         assert!(packages(&report)?.contains_key("bash"), "{id}");
 
         shell(&machine, PACKAGES)?;
@@ -166,7 +172,7 @@ async fn container_an_agent_reports_what_its_machine_has() -> TestResult {
         let package = |architecture: &str, source: &str, origins: Value| {
             json!({
                 "version": "1.0", "architecture": architecture, "source": source, "origins": origins,
-                "is_held": false, "offered_version": null, "not_assessed": "unknown_source",
+                "module_stream": null, "is_held": false, "offered_version": null, "not_assessed": "unknown_source",
             })
         };
         let mut offered = package("all", "offered-source", json!(["Example Ltd"]));
@@ -248,24 +254,4 @@ async fn container_an_agent_reports_what_its_machine_has() -> TestResult {
             .await?;
     }
     Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn container_a_machine_without_dpkg_reports_the_other_facts() -> TestResult {
-    let install = ["rpm", "--install"];
-    let (infra, mut browser, proof, machine) =
-        joined_machine_with("report_rocky", ROCKY_LINUX, "rpm", &install).await?;
-    let report = reported(&infra, &mut browser, &machine).await?;
-    assert_eq!(report["system"]["id"], "rocky");
-    let running = machine.say(&["uname", "-r"])?;
-    assert_eq!(report["running_kernel"], json!(running));
-    let gaps = json!([
-        {"part": "next_kernel", "reason": "no_boot_menu"},
-        {"part": "services", "reason": "no_systemd"},
-        {"part": "packages", "reason": "unsupported_system"},
-        {"part": "updates", "reason": "unsupported_system"},
-    ]);
-    assert_eq!(report["gaps"], gaps);
-    assert_eq!(report["packages"], Value::Null);
-    infra.stop_without_a_secret_in_the_log(&[proof]).await
 }

@@ -79,6 +79,13 @@ export const text = {
 			gke: 'Managed by Google GKE',
 			other: 'Managed by a cloud that this version of Infra does not know'
 		},
+		repositoryVersion: 'Repository version',
+		lockedTo: (version: string) => (version === 'latest' ? 'Not locked' : `Locked to ${version}`),
+		cannotUpdate: {
+			image_based: 'Infra can read this system but cannot update it. It is image-based.',
+			unsupported_system:
+				'Infra can read this system but cannot update it. Infra does not support it.'
+		},
 		/** "Infra will not assess 14 packages: 9 snaps, 5 from another repository." */
 		notAssessed: (gaps: { reason: NotAssessedReason; count: number }[]) => {
 			const count = gaps.reduce((sum, gap) => sum + gap.count, 0);
@@ -101,6 +108,7 @@ export const text = {
 		noPackages: 'This Machine has no packages.',
 		snap: 'Snap',
 		held: 'Held',
+		moduleStream: (stream: string) => `Module ${stream}`,
 		unnamedOrigin: 'A repository without a name',
 		noOrigin: 'None',
 		/** Why Infra will not assess one package. */
@@ -111,7 +119,7 @@ export const text = {
 			unsupported_system: 'Not assessed: Infra does not support this system'
 		},
 		/** A part that the Agent could not read, with its reason. */
-		missing: (part: MissingPart, reason: MissingReason) =>
+		missing: (part: MissingPart | 'onlyUpdates', reason: MissingReason) =>
 			`${partsInWords[part]}: ${missingInWords[reason]}.`
 	},
 	history: {
@@ -299,18 +307,21 @@ const notAssessedInWords: Record<NotAssessedReason, (count: number) => string> =
 	unknown_source: (count) => `${count} from an unknown repository`,
 	unsupported_system: (count) => `${count} on a system that Infra does not support`
 };
-const partsInWords: Record<MissingPart, string> = {
+const partsInWords: Record<MissingPart | 'onlyUpdates', string> = {
 	next_kernel: 'Unknown',
 	services: 'Infra does not know the services',
 	packages: 'Infra does not know the packages',
 	updates: 'Infra does not know the offered versions and the repositories',
+	/** An `rpm` says itself where it comes from. */
+	onlyUpdates: 'Infra does not know the offered versions and the excluded packages',
 	snaps: 'Infra does not know the snaps'
 };
 const missingInWords: Record<MissingReason, string> = {
 	failed: 'a program on this Machine failed',
-	no_package_lists: 'nobody ran apt-get update on this Machine',
+	no_package_lists:
+		'this Machine does not have all package lists, so run apt-get update or dnf makecache on it',
 	no_systemd: 'this Machine runs without systemd',
-	unsupported_system: 'the Agent cannot read the packages of this system',
+	unsupported_system: 'the Agent cannot read them on this system',
 	own_choice: 'somebody chose another entry of the boot menu',
 	no_boot_menu: 'the Agent found no boot menu',
 	other: 'a newer Agent gave a reason that this version of Infra does not know'

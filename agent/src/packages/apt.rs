@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use infra_protocol::{Fact, ORIGINS_LIMIT, Package, Reason, Update, clean};
 
+use super::Known;
 use crate::program::{Error, read_from};
 
 const DPKG_QUERY: &str = "/usr/bin/dpkg-query";
@@ -45,31 +46,30 @@ struct Versions<'a> {
     table: Vec<(&'a str, BTreeSet<&'a str>)>,
 }
 
-pub async fn installed() -> (Fact<Vec<Package>>, Fact<Vec<Update>>) {
-    let unknown = |reason| (Fact::Unknown(reason), Fact::Unknown(reason));
-    let said = match read_from(DPKG_QUERY, &SHOW).await {
-        Ok(said) => said,
-        Err(Error::Absent) => return unknown(Reason::UnsupportedSystem),
-        Err(Error::Failed) => return unknown(Reason::Failed),
-    };
+pub async fn installed() -> Result<Known, Reason> {
+    let said = read_from(DPKG_QUERY, &SHOW).await?;
     let installed = read_installed(&said);
     // Another system can have the program `dpkg` too, but not its packages.
     if installed.is_empty() {
-        return unknown(Reason::UnsupportedSystem);
+        return Err(Reason::UnsupportedSystem);
     }
     let answers = ask_apt(&installed, PACKAGES_AT_ONCE).await;
-    let packages = |known: &BTreeMap<_, _>| Fact::of_list(packages(&installed, known));
+    let known = |versions: &BTreeMap<_, _>, updates| Known {
+        packages: Fact::of_list(packages(&installed, versions)),
+        updates,
+        repository_version: None,
+    };
     let Ok((sources, tables)) = answers else {
-        return (packages(&BTreeMap::new()), Fact::Unknown(Reason::Failed));
+        return Ok(known(&BTreeMap::new(), Fact::Unknown(Reason::Failed)));
     };
     let sources = read_sources(&sources);
-    let known = read_versions(&tables, &sources);
+    let versions = read_versions(&tables, &sources);
     let updates = if sources.is_empty() {
         Fact::Unknown(Reason::NoPackageLists)
     } else {
-        Fact::of_list(updates(&installed, &known))
+        Fact::of_list(updates(&installed, &versions))
     };
-    (packages(&known), updates)
+    Ok(known(&versions, updates))
 }
 
 /// What `apt-cache policy` says about its package sources, and then about each package.
@@ -204,6 +204,7 @@ fn packages(installed: &[Installed], known: &BTreeMap<&str, Versions>) -> Vec<Pa
             version: clean(one.version),
             architecture: clean(one.architecture),
             source: clean(one.source),
+            module_stream: None,
             origins: origins(true),
             other_origins: origins(false),
             is_held: one.is_held,

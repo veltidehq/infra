@@ -126,7 +126,15 @@ for (const theme of ['light', 'dark']) {
 				server.machines.reports.set(first.id, report({ packages, not_assessed }));
 				server.machines.reports.set(
 					second.id,
-					report({ next_kernel: null, services: null, packages: null, snaps: null, gaps: allGaps })
+					report({
+						next_kernel: null,
+						services: null,
+						packages: null,
+						snaps: null,
+						gaps: allGaps,
+						cannot_update: 'image_based',
+						repository_version: '2023.12.20261219'
+					})
 				);
 				await page.goto(`/machines/${first.id}`);
 				const tables = page.locator('main').getByRole('region');
@@ -140,6 +148,7 @@ for (const theme of ['light', 'dark']) {
 
 				await page.goto(`/machines/${second.id}`);
 				await expect(page.getByText(/^Infra does not know the services/)).toBeVisible();
+				await expect(page.getByText(/^Infra can read this system/)).toBeVisible();
 				await expectState(page, 'a Machine without most of its parts', 0);
 				await page.goto(`/machines/${third.id}`);
 				await expect(page.getByText(/^There is no report yet/)).toBeVisible();

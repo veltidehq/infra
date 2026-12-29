@@ -198,7 +198,7 @@ test('a missing part has its reason in its place, and never an empty table', asy
 	);
 	for (const sentence of [
 		'Infra does not know the services: this Machine runs without systemd.',
-		'Infra does not know the packages: the Agent cannot read the packages of this system.',
+		'Infra does not know the packages: the Agent cannot read them on this system.',
 		'Infra does not know the snaps: a program on this Machine failed.'
 	]) {
 		await expectSeen(detail(page).getByText(sentence, { exact: true }));
@@ -206,18 +206,19 @@ test('a missing part has its reason in its place, and never an empty table', asy
 	await expect(detail(page).getByRole('table')).toHaveCount(0);
 	await expect(detail(page).getByText(/has no (services|packages)/)).toHaveCount(0);
 
-	// Rocky Linux has no snaps, which is known, and packages that this version cannot read.
-	const rocky: Report['gaps'] = [{ part: 'packages', reason: 'unsupported_system' }];
-	await open(page, server, report({ packages: null, snaps: [], gaps: rocky }));
+	// Snaps can be known, here that there is none, when the packages are not.
+	const other: Report['gaps'] = [{ part: 'packages', reason: 'unsupported_system' }];
+	await open(page, server, report({ packages: null, snaps: [], gaps: other }));
 	await expectSeen(detail(page).getByText(/^Infra does not know the packages: /));
 	await expect(detail(page).getByText('This Machine has no packages.')).toHaveCount(0);
 
 	// Without package lists, the packages are there, and no empty cell looks like "no update".
 	const updates: Report['gaps'] = [{ part: 'updates', reason: 'no_package_lists' }];
-	await open(page, server, report({ gaps: updates, services: [] }));
+	const packages = [installed('bash', { origins: [], not_assessed: 'unknown_source' })];
+	await open(page, server, report({ gaps: updates, services: [], packages }));
 	await expectSeen(
 		detail(page).getByText(
-			'Infra does not know the offered versions and the repositories: nobody ran apt-get update on this Machine.'
+			'Infra does not know the offered versions and the repositories: this Machine does not have all package lists, so run apt-get update or dnf makecache on it.'
 		)
 	);
 	await expect(table(page, 'Packages')).toHaveCount(1);
@@ -227,7 +228,13 @@ test('a missing part has its reason in its place, and never an empty table', asy
 test('hostile text is only text', async ({ page, server }) => {
 	const hostile = '<img src=x onerror="document.title=1"><script>document.title=1</script>';
 	const packages = [installed(hostile, { version: hostile, origins: [hostile], source: hostile })];
-	const system = { id: hostile, version: hostile, name: hostile, architecture: hostile };
+	const system = {
+		id: hostile,
+		version: hostile,
+		name: hostile,
+		architecture: hostile,
+		is_image_based: false
+	};
 	await open(
 		page,
 		server,
@@ -325,7 +332,13 @@ for (const size of [
 		const longest = 'a'.repeat(256);
 		const one = machine('web-01');
 		server.machines.all = [one];
-		const system = { id: 'ubuntu', version: '24.04', name: longest, architecture: 'x86_64' };
+		const system = {
+			id: 'ubuntu',
+			version: '24.04',
+			name: longest,
+			architecture: 'x86_64',
+			is_image_based: false
+		};
 		server.machines.reports.set(one.id, report({ system, packages: [installed(longest)] }));
 		await page.goto('/machines');
 		await expectSeen(rows(page).first());

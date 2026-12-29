@@ -20,6 +20,14 @@ pub const UBUNTU: &str = "docker.io/library/ubuntu:24.04@sha256:541f4bc68ba6724c
 /// Debian 13.
 pub const DEBIAN: &str = "docker.io/library/debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c";
 pub const ROCKY_LINUX: &str = "docker.io/rockylinux/rockylinux:9.9@sha256:bb5755f96bec05ff26165e779ec843d7167544be9e50770508f307019a6d05c4";
+pub const ALMALINUX: &str = "docker.io/library/almalinux:10@sha256:ccf217024b3d5e268cc208d1edb384a1edee6359370cf6ea1ecbc42254e57375";
+pub const ORACLE_LINUX: &str = "docker.io/library/oraclelinux:8@sha256:e1eb1a2b3d28f3ea5e76551de7cf6da93153a52c0a4a9271c957ceea7afdc5cb";
+pub const AMAZON_LINUX: &str = "docker.io/library/amazonlinux:2023@sha256:e07470f44106801bb05869f234fb902712e1aaf5dc6c55d57bfe0c098caab92c";
+/// Its `rpm` is as old as the one of RHEL 7, and it has no `dnf`.
+pub const AMAZON_LINUX_2: &str = "docker.io/library/amazonlinux:2@sha256:9268e3d161a1ee7bf35cb2f0b28d4c45274032b85ba3df3791635580050dda07";
+/// RHEL 9 with the public part of its repositories.
+pub const RHEL: &str = "registry.access.redhat.com/ubi9/ubi:9.9@sha256:2d21cd0f4df65ece0483d3c4469887d09070077ebef20efb9f3da67016718096";
+pub const FEDORA: &str = "docker.io/library/fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5";
 /// Each Machine finds this computer with this name.
 pub const NAME_OF_INFRA: &str = "infra.test";
 const FULL_DISK: &str = "/full";
@@ -48,7 +56,7 @@ fn only_file(folder: &Path, ending: &str) -> TestResult<PathBuf> {
 }
 
 /// Builds the packages as a person does, and gives a copy of the one with this ending.
-fn package(ending: &str) -> TestResult<PathBuf> {
+pub fn package(ending: &str) -> TestResult<PathBuf> {
     // Each test is a process of its own, and two builds would write the same files.
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let lock = File::create(folder.join("package-agent.lock"))?;
@@ -136,10 +144,23 @@ impl Machine {
     pub fn install(&self, ending: &str, install: &[&str]) -> TestResult {
         let package = package(ending)?;
         let inside = format!("/package.{ending}");
-        let source = package.to_str().ok_or("the path is no text")?;
-        docker(&["cp", source, &format!("{}:{inside}", self.0)])?;
+        self.copy_in(&package, &inside)?;
         std::fs::remove_file(&package)?;
         self.say(&[install, &[&inside]].concat())?;
+        Ok(())
+    }
+
+    /// Copies a file or a folder of this computer into the Machine.
+    pub fn copy_in(&self, source: &Path, inside: &str) -> TestResult {
+        let source = source.to_str().ok_or("the path is no text")?;
+        docker(&["cp", source, &format!("{}:{inside}", self.0)])?;
+        Ok(())
+    }
+
+    /// Copies a file or a folder of the Machine to this computer.
+    pub fn copy_out(&self, inside: &str, target: &Path) -> TestResult {
+        let target = target.to_str().ok_or("the path is no text")?;
+        docker(&["cp", &format!("{}:{inside}", self.0), target])?;
         Ok(())
     }
 

@@ -14,16 +14,19 @@ fn report() -> Value {
         "machine_id": "an ID",
         "agent_version": "0.1.0",
         "facts": {
-            "system": {"id": "ubuntu", "version": "24.04", "name": "Ubuntu 24.04 LTS", "architecture": "x86_64"},
+            "system": {"id": "ubuntu", "version": "24.04", "name": "Ubuntu 24.04 LTS", "architecture": "x86_64",
+                "is_image_based": true},
             "boot_id": "a boot",
             "running_kernel": "6.8.0-1",
             "next_kernel": {"state": "known", "value": "6.8.0-2"},
             "virtual_machines": 2,
             "managed_node": "eks",
+            "repository_version": "2023.12.20261219",
             "services": {"state": "known", "value": [
                 {"name": "ssh.service", "state": "active", "sub_state": "running"}]},
             "packages": {"state": "known", "value": [
                 {"name": "bash", "version": "5.2", "architecture": "amd64", "source": "bash",
+                    "module_stream": "bash:5",
                     "origins": ["Ubuntu"], "other_origins": [""], "is_held": true}]},
             "updates": {"state": "known", "value": [
                 {"name": "bash", "architecture": "amd64", "version": "5.3"}]},
@@ -81,11 +84,13 @@ fn a_report_has_only_these_fields() {
         ".facts.packages.state",
         ".facts.packages.value[].architecture",
         ".facts.packages.value[].is_held",
+        ".facts.packages.value[].module_stream",
         ".facts.packages.value[].name",
         ".facts.packages.value[].origins[]",
         ".facts.packages.value[].other_origins[]",
         ".facts.packages.value[].source",
         ".facts.packages.value[].version",
+        ".facts.repository_version",
         ".facts.running_kernel",
         ".facts.services.state",
         ".facts.services.value[].name",
@@ -96,6 +101,7 @@ fn a_report_has_only_these_fields() {
         ".facts.snaps.value[].version",
         ".facts.system.architecture",
         ".facts.system.id",
+        ".facts.system.is_image_based",
         ".facts.system.name",
         ".facts.system.version",
         ".facts.updates.state",
@@ -166,6 +172,25 @@ fn a_report_without_a_field_or_with_a_wrong_type_is_refused() {
     }
 }
 
+/// The database keeps reports from before these fields, and an Agent of the version before sends none of them.
+#[test]
+fn a_report_of_an_older_agent_stays_readable() {
+    let mut older = report();
+    for (place, field) in [
+        ("/facts/system", "is_image_based"),
+        ("/facts", "repository_version"),
+        ("/facts/packages/value/0", "module_stream"),
+    ] {
+        let object = older.pointer_mut(place).unwrap().as_object_mut().unwrap();
+        assert!(object.remove(field).is_some());
+    }
+    let read = read_report(&older).unwrap();
+    assert!(read.is_permitted());
+    assert!(!read.facts.system.is_image_based);
+    assert_eq!(read.facts.repository_version, None);
+    assert_eq!(read.facts.packages.known().unwrap()[0].module_stream, None);
+}
+
 #[test]
 fn each_text_and_each_list_has_its_limits() {
     assert!(is_permitted(&report()));
@@ -183,6 +208,8 @@ fn each_text_and_each_list_has_its_limits() {
         "/facts/boot_id",
         "/facts/running_kernel",
         "/facts/next_kernel/value",
+        "/facts/repository_version",
+        "/facts/packages/value/0/module_stream",
         "/facts/packages/value/0/origins/0",
         "/facts/packages/value/0/other_origins/0",
     ] {
@@ -203,7 +230,7 @@ fn each_text_and_each_list_has_its_limits() {
         }
     }
     // Each text of the closed list, without the words of an enum.
-    assert_eq!(texts, 23);
+    assert_eq!(texts, 25);
 
     for part in ["services", "packages", "updates", "snaps"] {
         let place = format!("/facts/{part}/value");

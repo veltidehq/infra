@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+#MISE description="Tests named machine_*: the Agent on a real virtual machine of each distribution. Not part of the gate or of CI (D2)"
+# Usage: check/machines [nextest argument]...  (for example: check/machines machine_rocky_linux)
+set -euo pipefail
+profile=machines
+if [ -z "${INFRA_RHEL_IMAGE:-}" ]; then
+  profile=machines-without-rhel
+elif [ -f "$INFRA_RHEL_IMAGE" ]; then
+  # The tests start in another folder.
+  folder="$(cd "$(dirname "$INFRA_RHEL_IMAGE")" && pwd)"
+  INFRA_RHEL_IMAGE="$folder/$(basename "$INFRA_RHEL_IMAGE")"
+  export INFRA_RHEL_IMAGE
+else
+  echo "machines: NOT RUN, because INFRA_RHEL_IMAGE names no file" >&2
+  exit 1
+fi
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+if [ "$(uname -m)" != x86_64 ]; then
+  echo "machines: NOT RUN, because the images are for x86-64 and this computer has $(uname -m)" >&2
+  exit 1
+fi
+docker info > /dev/null 2>&1 || { echo "machines: NOT RUN, because the command 'docker' does not work. It can also be Podman" >&2; exit 1; }
+[ -e /dev/kvm ] || echo "machines: this computer has no KVM, so each machine is some 10 times slower"
+code=0
+cargo nextest run --package infra-server --locked --profile "$profile" --no-tests=fail "$@" || code=$?
+if [ -z "${INFRA_RHEL_IMAGE:-}" ]; then
+  echo "machines: RHEL did NOT run. Red Hat gives its image only to people with an account: set INFRA_RHEL_IMAGE to the path of the qcow2 file"
+fi
+exit "$code"

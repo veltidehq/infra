@@ -15,9 +15,16 @@ const MARKS: [(&str, ManagedNode); 3] = [
     ("/home/kubernetes/kube-env", ManagedNode::Gke),
 ];
 
+/// Each system that starts from one image has it, for example with `rpm-ostree` or `bootc`.
+const IMAGE_BASED: &str = "/run/ostree-booted";
+
 pub fn read() -> System {
     let text = OS_RELEASE.iter().find_map(|path| fs::read(path).ok());
-    system(&String::from_utf8_lossy(&text.unwrap_or_default()))
+    let text = text.unwrap_or_default();
+    system(
+        &String::from_utf8_lossy(&text),
+        Path::new(IMAGE_BASED).exists(),
+    )
 }
 
 pub fn managed_node() -> Option<ManagedNode> {
@@ -31,7 +38,7 @@ fn node_in(root: &Path) -> Option<ManagedNode> {
 }
 
 /// NOTE: only these three fields. A person can write other ones into the file, for example a secret.
-fn system(os_release: &str) -> System {
+fn system(os_release: &str, is_image_based: bool) -> System {
     let field = |name: &str| {
         // The last line counts, as in a shell.
         let mut lines = os_release.lines().rev();
@@ -44,6 +51,7 @@ fn system(os_release: &str) -> System {
         version: field("VERSION_ID").unwrap_or_default(),
         name: field("PRETTY_NAME").unwrap_or_else(|| "Linux".to_owned()),
         architecture: ARCH.to_owned(),
+        is_image_based,
     }
 }
 
@@ -75,7 +83,7 @@ mod tests {
         let read = |text: &str| {
             let System {
                 id, version, name, ..
-            } = system(text);
+            } = system(text, false);
             [id, version, name]
         };
         let ubuntu = "PRETTY_NAME=\"Ubuntu 24.04.3 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\n\
@@ -84,7 +92,7 @@ mod tests {
         let odd = "ID='rocky'\nVERSION_ID=9.6\nPRETTY_NAME=\"The \\\"best\\\" \u{1b}[31m\"\n";
         assert_eq!(read(odd), ["rocky", "9.6", "The \"best\" [31m"]);
         assert_eq!(read(""), ["linux", "", "Linux"]);
-        assert_eq!(system("").architecture, ARCH);
+        assert_eq!(system("", false).architecture, ARCH);
     }
 
     #[test]

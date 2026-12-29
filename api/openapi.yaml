@@ -509,7 +509,7 @@ components:
           type: [object, "null"]
           description: >-
             The last good report. `null` before the first one. Each text in it comes from the Machine: show it only as text.
-          required: [reported_at, agent_version, system, boot_id, running_kernel, next_kernel, virtual_machines, managed_node, services, packages, snaps, gaps, not_assessed]
+          required: [reported_at, agent_version, system, boot_id, running_kernel, next_kernel, virtual_machines, managed_node, repository_version, cannot_update, services, packages, snaps, gaps, not_assessed]
           properties:
             reported_at:
               type: string
@@ -519,7 +519,7 @@ components:
               type: string
             system:
               type: object
-              required: [id, version, name, architecture]
+              required: [id, version, name, architecture, is_image_based]
               properties:
                 id:
                   type: string
@@ -531,6 +531,9 @@ components:
                   type: string
                 architecture:
                   type: string
+                is_image_based:
+                  type: boolean
+                  description: The system is one image, for example of `rpm-ostree` or `bootc`.
             boot_id:
               type: string
               description: Another one after each start of the Machine.
@@ -547,6 +550,16 @@ components:
               type: [string, "null"]
               enum: [eks, aks, gke, other, null]
               description: The cloud that manages this Kubernetes node. `null` for each other Machine, and without an entry in `gaps`.
+            repository_version:
+              type: [string, "null"]
+              description: >-
+                The version to which the package repositories are locked: the one of Amazon Linux, for example `2023.12.20261219`,
+                or the one that a person chose for `dnf` on any system. `latest` is no lock. `null` for each other Machine, and
+                without an entry in `gaps`.
+            cannot_update:
+              type: [string, "null"]
+              enum: [image_based, unsupported_system, null]
+              description: Why Infra can read this system but cannot update it. `null` for a system that Infra supports.
             services:
               type: [array, "null"]
               items:
@@ -590,7 +603,7 @@ components:
           description: The `SubState` of systemd, for example `running`.
     Package:
       type: object
-      required: [name, version, architecture, source, origins, is_held, offered_version, not_assessed]
+      required: [name, version, architecture, source, module_stream, origins, is_held, offered_version, not_assessed]
       properties:
         name:
           type: string
@@ -600,14 +613,18 @@ components:
           type: string
         source:
           type: string
-          description: The name of the source package.
+          description: The name of the source package. Empty when the package does not say it.
+        module_stream:
+          type: [string, "null"]
+          description: The name and the stream of the module of the package, for example `nginx:1.24`. `null` without a module.
         origins:
           type: array
-          description: The origin of each release that offers the installed version. An empty text is a release that does not name its origin.
+          description: The origin of each release that offers the installed version. An empty text is a release that does not name its origin. For an `rpm`, the vendor in the package itself.
           items:
             type: string
         is_held:
           type: boolean
+          description: Somebody held, locked or excluded the package. When `gaps` has the part `updates`, an excluded `rpm` is not known.
         offered_version:
           type: [string, "null"]
           description: A higher version that the Machine can install, also for a held package. `null` without one, and when `gaps` has the part `updates`.
@@ -632,8 +649,9 @@ components:
           type: string
           enum: [failed, no_package_lists, no_systemd, unsupported_system, own_choice, no_boot_menu, other]
           description: >-
-            `failed`: a program on the Machine failed. `no_package_lists`: nobody ran `apt-get update`. `no_systemd`:
-            the Machine runs without systemd. `unsupported_system`: the Agent cannot read the packages of this system.
+            `failed`: a program on the Machine failed. `no_package_lists`: `apt` has no list of a
+            repository, or `dnf` does not have each one. `no_systemd`: the Machine runs without systemd.
+            `unsupported_system`: the Agent cannot read this part on this system.
             `own_choice`: somebody chose another entry of the boot menu. `no_boot_menu`: the Machine has no boot menu that the
             Agent can read. `other`: a reason of a newer Agent.
     NotAssessedReason:

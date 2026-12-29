@@ -124,6 +124,10 @@ const clouds: Record<NonNullable<Report['managed_node']>, true> = {
 	gke: true,
 	other: true
 };
+const cannotUpdate: Record<NonNullable<Report['cannot_update']>, true> = {
+	image_based: true,
+	unsupported_system: true
+};
 const parts: Record<Report['gaps'][number]['part'], true> = {
 	next_kernel: true,
 	services: true,
@@ -149,6 +153,7 @@ const notAssessed: Record<Report['not_assessed'][number]['reason'], true> = {
 
 const isPackage = (data: unknown) =>
 	hasTexts(data, 'name', 'version', 'architecture', 'source') &&
+	isTextOrNull(data.module_stream) &&
 	Array.isArray(data.origins) &&
 	data.origins.every((origin) => typeof origin === 'string') &&
 	typeof data.is_held === 'boolean' &&
@@ -159,9 +164,12 @@ const isReport = (data: unknown): data is Report =>
 	hasTexts(data, 'agent_version', 'boot_id', 'running_kernel') &&
 	isTime(data.reported_at) &&
 	hasTexts(data.system, 'id', 'version', 'name', 'architecture') &&
+	typeof data.system.is_image_based === 'boolean' &&
 	isTextOrNull(data.next_kernel) &&
 	Number.isInteger(data.virtual_machines) &&
 	(data.managed_node === null || isWordOf(clouds, data.managed_node)) &&
+	isTextOrNull(data.repository_version) &&
+	(data.cannot_update === null || isWordOf(cannotUpdate, data.cannot_update)) &&
 	isListOrNull((one) => hasTexts(one, 'name', 'state', 'sub_state'), data.services) &&
 	isListOrNull(isPackage, data.packages) &&
 	isListOrNull((one) => hasTexts(one, 'name', 'version'), data.snaps) &&

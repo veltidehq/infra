@@ -13,6 +13,7 @@ reason for each check.
 | `mise run check:<step>` | One step: `pins`, `workflows`, `structure`, `secrets`, `tasks`, `rust`, `web` |
 | `mise run check:agent` | Lint and build the static Agent, also on macOS. Its tests run only on Linux. Not part of the gate |
 | `mise run package:agent` | Build the `deb` and the `rpm` of the Agent for this architecture in `target/packages/`. Not part of the gate. Install them only in a container that you throw away |
+| `mise run check:machines` | The tests on real virtual machines, one for each distribution. Only on x86-64, with Docker or Podman under the name `docker`. Not part of the gate or of CI |
 | `mise run dev` | The dev loop: the Server on Okteto at `http://127.0.0.1:8082`, with each change of the Server and the interface |
 | `mise run e2e` | The end-to-end tests of `web/e2e/` against the dev loop |
 | `gh run view --log-failed` | Read a failed CI run |
@@ -25,6 +26,11 @@ reason for each check.
   `agent`, so give the Agent's crate such a name and no other crate. No Linux code in `protocol` or `server`.
 - **Container tests run only in CI.** Start the name of a Rust test with `container_` when it needs
   PostgreSQL, Docker or a Linux distribution. Locally, say that these tests did not run.
+- **Tests on virtual machines run only with `mise run check:machines`.** Start the name with `machine_`. Each one makes its own machine with QEMU in a
+  container and throws it away. Add a name to run one: `mise run check:machines machine_rocky_linux`. The first run loads about 5 GB into
+  `~/.cache/infra-machines`. A machine needs 2 GB of memory, and without `/dev/kvm` a test needs 4 to 25 minutes.
+  RHEL runs only with `INFRA_RHEL_IMAGE=<path of the qcow2 file>`, because Red Hat gives it only to people with an account. Run them after a change of
+  `agent/src/packages/`, `agent/src/facts/` or `deploy/agent/`.
 - `container_sign_in` also runs on this Mac with a PostgreSQL server that you can throw away:
   `INFRA_TEST_DATABASE_URL=postgres://<user>@<host>:<port>/<database> mise x -- cargo nextest run --workspace --exclude '*agent' --locked --profile containers -E 'binary(container_sign_in)'`.
   Each test makes its own database there. A test that fails keeps it.
@@ -58,10 +64,10 @@ reason for each check.
 - `server/src/secrets/`: the master key and the only encryption. It has no table. A new kind of secret needs its own `Purpose`.
 - `server/src/machines/`: the certificate authority of the Server, which `main.rs` opens before the listeners, the certificates that it signs, the proofs to join, the join and the list. `agents.rs` has the check of an identity and the renewal, `client_certificate.rs` what a certificate says and when it ends.
 - `server/src/agentapi/`: the Agent port with its own TLS. One function there, `respond`, decides about each request, and `work.rs` has the answers to an Agent that joined. `client_check.rs` checks the client certificate in the handshake and permits one that ended, `places.rs` has the limits.
-- `server/src/inventory/`: the last good report of each Machine: when the next one is due, `save`, and the answer for its page. `assessed.rs` is the only place that decides which packages Infra will not assess.
+- `server/src/inventory/`: the last good report of each Machine: when the next one is due, `save`, and the answer for its page. `systems.rs` is the only place that decides which systems Infra supports, and `assessed.rs` which packages Infra will not assess.
 - `server/src/history/`: the entries of the History, the limit of refusals and the list. `history::record` is the only function that writes an entry.
 - `agent/`: the program on each Machine, which runs as root. `join.rs` and `run.rs` are its two commands: `link/` is the connection and the check of the
-  Server, `identity.rs` the file with the key, `service.rs` the start of the systemd service. `facts/` and `packages/` read the Machine for a report, with a pure function for each text, and `program.rs` is the only way in which they start a program. `pretend_server.rs` is a Server with real TLS for its unit tests.
+  Server, `identity.rs` the file with the key, `service.rs` the start of the systemd service. `facts/` and `packages/` (`apt`, `rpm` with `dnf` and `version_lock`, `snap`) read the Machine for a report, with a pure function for each text, and `program.rs` is the only way in which they start a program. `pretend_server.rs` is a Server with real TLS for its unit tests.
 - `web/`: the SvelteKit interface. The server sends the static files of `web/build/`.
   `src/app.css` has the design tokens, `src/lib/text.ts` all UI text, `src/lib/shell/` the layout and the sign-in page, `src/lib/api/` the client and `src/lib/ui/` the shadcn components.
 - `okteto.yaml` and `deploy/dev/`: the dev loop and the deployment for the end-to-end tests, never for an install.

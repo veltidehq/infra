@@ -12,6 +12,7 @@ use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use super::assessed::{Gap, gaps};
+use super::systems::{CannotUpdate, cannot_update};
 use super::{ANSWER_LIMIT, Error, in_time};
 use crate::history::Scope;
 use crate::machines;
@@ -43,6 +44,9 @@ struct LastReport {
     next_kernel: Option<String>,
     virtual_machines: u32,
     managed_node: Option<ManagedNode>,
+    repository_version: Option<String>,
+    /// `None` for a system that Infra supports.
+    cannot_update: Option<CannotUpdate>,
     services: Option<Vec<Service>>,
     packages: Option<Vec<Package>>,
     snaps: Option<Vec<Snap>>,
@@ -57,6 +61,7 @@ struct Package {
     version: String,
     architecture: String,
     source: String,
+    module_stream: Option<String>,
     origins: Vec<String>,
     is_held: bool,
     offered_version: Option<String>,
@@ -110,17 +115,19 @@ impl From<Row> for LastReport {
         let gaps = missing.collect();
         let snaps = value_of(facts.snaps);
         let packages = value_of(facts.packages)
-            .map(|packages| with_updates(&facts.system.id, packages, value_of(facts.updates)));
+            .map(|packages| with_updates(&facts.system, packages, value_of(facts.updates)));
         let not_assessed = count(packages.as_deref(), snaps.as_ref().map_or(0, Vec::len));
         Self {
             reported_at: row.reported_at,
             agent_version: row.agent_version,
+            cannot_update: cannot_update(&facts.system),
             system: facts.system,
             boot_id: facts.boot_id,
             running_kernel: facts.running_kernel,
             next_kernel: value_of(facts.next_kernel),
             virtual_machines: facts.virtual_machines,
             managed_node: facts.managed_node,
+            repository_version: facts.repository_version,
             services: value_of(facts.services),
             packages,
             snaps,
@@ -138,24 +145,26 @@ fn value_of<T>(fact: Fact<T>) -> Option<T> {
 }
 
 fn with_updates(
-    system: &str,
+    system: &System,
     packages: Vec<infra_protocol::Package>,
     updates: Option<Vec<infra_protocol::Update>>,
 ) -> Vec<Package> {
     let gaps = gaps(system, &packages);
     let updates = updates.into_iter().flatten();
-    let mut offered: BTreeMap<_, _> = updates
+    let offered: BTreeMap<_, _> = updates
         .map(|one| ((one.name, one.architecture), one.version))
         .collect();
     let packages = packages.into_iter().zip(gaps).map(|(one, not_assessed)| {
         let key = (one.name, one.architecture);
-        let offered_version = offered.remove(&key);
+        // Not only the first one, because several versions of a package can be installed.
+        let offered_version = offered.get(&key).cloned();
         let (name, architecture) = key;
         Package {
             name,
             version: one.version,
             architecture,
             source: one.source,
+            module_stream: one.module_stream,
             origins: one.origins,
             is_held: one.is_held,
             offered_version,

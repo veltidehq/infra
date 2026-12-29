@@ -36,6 +36,10 @@ pub struct Facts {
     // NOTE: without its own reader, serde takes a missing field as `None` too.
     #[serde(deserialize_with = "Option::deserialize")]
     pub managed_node: Option<ManagedNode>,
+    /// The version of all package repositories that this Machine uses, for example `2023.12.20261219`, or `latest`. `None`
+    /// for a system whose repositories have no version.
+    #[serde(default)]
+    pub repository_version: Option<String>,
     pub services: Fact<Vec<Service>>,
     pub packages: Fact<Vec<Package>>,
     pub updates: Fact<Vec<Update>>,
@@ -55,7 +59,7 @@ pub enum Fact<T> {
 pub enum Reason {
     /// The program of this part failed, was too slow or said too much.
     Failed,
-    /// Nobody ran `apt-get update`.
+    /// Nobody ran `apt-get update` or `dnf makecache`.
     NoPackageLists,
     NoSystemd,
     /// This Agent cannot read the packages of this system.
@@ -79,6 +83,9 @@ pub struct System {
     pub name: String,
     /// For example `x86_64`.
     pub architecture: String,
+    /// The system is one image, for example of `rpm-ostree` or `bootc`, so no package gets an update alone.
+    #[serde(default)]
+    pub is_image_based: bool,
 }
 
 /// A Kubernetes node that a cloud manages.
@@ -105,12 +112,18 @@ pub struct Service {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Package {
     pub name: String,
+    /// As the package system prints it. The one of an `rpm` begins with its epoch when that is not 0, for example `1:1.24-5.el9`.
     pub version: String,
     pub architecture: String,
+    /// The name of the source package. Empty when the package does not say it.
     pub source: String,
+    /// The name and the stream of the module that has this package, for example `nginx:1.24`.
+    #[serde(default)]
+    pub module_stream: Option<String>,
     /// The `Origin` of each release that offers this version. An empty text is a release that does not name its origin.
+    /// For an `rpm` it is the `Vendor` in the package itself, or nothing.
     pub origins: Vec<String>,
-    /// The same for each other version of this package.
+    /// The same for each other version of this package. Always empty for an `rpm`.
     pub other_origins: Vec<String>,
     pub is_held: bool,
 }
@@ -183,9 +196,13 @@ impl Report {
             &facts.boot_id,
             &facts.running_kernel,
         ];
-        let mut texts = own.into_iter().chain(facts.next_kernel.known());
-        let packages = facts.packages.known().into_iter().flatten();
-        let mut origins = packages.flat_map(|one| [&one.origins, &one.other_origins]);
+        let packages = || facts.packages.known().into_iter().flatten();
+        let mut texts = own
+            .into_iter()
+            .chain(facts.next_kernel.known())
+            .chain(&facts.repository_version)
+            .chain(packages().filter_map(|one| one.module_stream.as_ref()));
+        let mut origins = packages().flat_map(|one| [&one.origins, &one.other_origins]);
         let is_permitted = |origins: &Vec<String>| {
             origins.len() <= ORIGINS_LIMIT && origins.iter().all(|text| is_text(text))
         };

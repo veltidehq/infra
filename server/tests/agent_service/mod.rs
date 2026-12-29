@@ -4,6 +4,7 @@ mod answers;
 mod connection;
 mod process;
 mod report;
+mod report_rpm;
 mod scripted_server;
 mod start;
 mod systemd;

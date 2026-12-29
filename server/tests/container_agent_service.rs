@@ -7,6 +7,7 @@ mod contract;
 mod machine_container;
 #[expect(dead_code, reason = "the other test program uses the rest")]
 mod pretend_agent;
+mod rpm_packages;
 #[expect(
     dead_code,
     unused_imports,

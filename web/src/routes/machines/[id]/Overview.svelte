@@ -56,12 +56,14 @@
 	/** Why this part is missing, or nothing when it is there. */
 	function missing(report: Report, part: Report['gaps'][number]['part']): string | undefined {
 		const gap = report.gaps.find((gap) => gap.part === part);
-		return gap && words.missing(part, gap.reason);
+		if (!gap) return undefined;
+		const isOriginKnown = report.packages?.some((one) => one.origins.length);
+		return words.missing(part === 'updates' && isOriginKnown ? 'onlyUpdates' : part, gap.reason);
 	}
 
 	const facts = $derived.by(() => {
 		if (!report) return [];
-		const { system, managed_node } = report;
+		const { system, managed_node, repository_version } = report;
 		const facts = [
 			{ name: words.system, value: `${system.name} (${system.architecture})` },
 			{ name: words.kernel, value: report.running_kernel },
@@ -74,6 +76,9 @@
 			{ name: words.agentVersion, value: report.agent_version },
 			{ name: words.virtualMachines, value: words.running(report.virtual_machines) }
 		];
+		if (repository_version) {
+			facts.push({ name: words.repositoryVersion, value: words.lockedTo(repository_version) });
+		}
 		if (managed_node) facts.push({ name: words.managedNode, value: words.clouds[managed_node] });
 		return facts;
 	});
@@ -90,7 +95,11 @@
 			one.architecture,
 			one.source,
 			one.origins.map((origin) => origin || words.unnamedOrigin).join(', ') || words.noOrigin,
-			[one.is_held && words.held, one.not_assessed && words.gaps[one.not_assessed]]
+			[
+				one.is_held && words.held,
+				one.module_stream && words.moduleStream(one.module_stream),
+				one.not_assessed && words.gaps[one.not_assessed]
+			]
 				.filter(Boolean)
 				.join('. ')
 		]);
@@ -120,6 +129,9 @@
 
 <div aria-busy={isAsking && !inventory}>
 	{#if report}
+		{#if report.cannot_update}
+			<p class="mt-5 max-w-[58ch]">{words.cannotUpdate[report.cannot_update]}</p>
+		{/if}
 		<dl class="mt-5 grid sm:grid-cols-[max-content_1fr]">
 			{#each facts as { name, value, time } (name)}
 				<dt class="border-rule pt-3 text-text-2 sm:border-t sm:pr-8 sm:pb-3">{name}</dt>
