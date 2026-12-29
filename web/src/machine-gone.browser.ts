@@ -1,6 +1,6 @@
 // Browser tests: another person revokes or removes a Machine while its row, its page or a confirmation is open.
 import type { Page } from '@playwright/test';
-import { type Server, answers, expect, expectSeen, test } from './built-interface';
+import { type Server, answers, expect, expectSeen, hold, test } from './built-interface';
 import { NOW } from './join-proofs';
 import { letTimePass, machine, report, reportedAgo, revoked, stopAsking } from './machines';
 
@@ -93,6 +93,32 @@ test('a confirmation does not go on to the next Machine that the person opens', 
 	await expectSeen(detail(page).getByRole('heading', { level: 2, name: 'web-02' }));
 	await expectSeen(detail(page).getByRole('button', { name: /^More\b.*web-02/ }));
 	await expect(detail(page).getByRole('button', { name: 'Confirm' })).toHaveCount(0);
+});
+
+test('a slow list after an own revocation takes no focus on the page that the person opened since', async ({
+	page,
+	server
+}) => {
+	const [first] = plant(server);
+	await open(page, `/machines/${first}`, false);
+	await choose(page, 'Revoke the Agent');
+	// Then only the question after Confirm is on its way.
+	await stopAsking(page);
+	const slow = hold(server.machines.list);
+	server.machines.answer = slow.answer;
+	const { asked } = server.machines;
+	await detail(page).getByRole('button', { name: 'Confirm' }).click();
+	await expect.poll(() => server.machines.asked).toBe(asked + 1);
+	expect(server.machines.revocations).toEqual([first]);
+	await page.clock.resume();
+	await rows(page).nth(1).getByRole('link').click();
+	await expectSeen(detail(page).getByRole('heading', { level: 2, name: 'web-02' }));
+	const search = list(page).getByRole('searchbox');
+	await search.focus();
+	slow.release();
+	await expect(rows(page).first()).toContainText('Agent revoked on');
+	await page.evaluate(() => new Promise(requestAnimationFrame));
+	await expect(search).toBeFocused();
 });
 
 test('an own removal moves no other row, also when another Machine changed its group', async ({

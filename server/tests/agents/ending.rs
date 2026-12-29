@@ -116,6 +116,27 @@ async fn container_two_ends_at_the_same_time_are_one_change() -> TestResult {
     site.stop().await
 }
 
+/// Each of the two has a row that the other one needs, so a wrong lock lets PostgreSQL stop one of them.
+#[tokio::test]
+async fn container_a_removal_during_a_revocation_stops_neither() -> TestResult {
+    let mut site = Site::start("revoke_and_remove").await?;
+    let agent = site.join("web-01").await?;
+    let machine = agent.machine_id.to_string();
+    let mut other = browser_with(&site.infra, &session_secret(&site.browser)?);
+    let own = site.infra.url.clone();
+    let own = [own.as_str()];
+    delay(&site.infra, End::Revoke.write(), 1.0).await?;
+    let (revoke, remove) = (End::Revoke.address(&machine), End::Remove.address(&machine));
+    let revocation = site.browser.send("DELETE", &revoke, &own);
+    let (revocation, removal) = tokio::join!(revocation, async {
+        wait_for_delayed_write(&site.infra).await?;
+        other.send("DELETE", &remove, &own).await
+    });
+    assert_eq!((revocation?.status, removal?.status), (204, 204));
+    assert_eq!(site.entries_of(&agent).await?, [JOINED, REVOKED, REMOVED]);
+    site.stop().await
+}
+
 #[tokio::test]
 async fn container_only_a_machine_of_the_list_can_end() -> TestResult {
     let mut site = Site::start("unknown_end").await?;

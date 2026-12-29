@@ -513,6 +513,8 @@ components:
         Each type of change that Infra records. `password_set` is the command `infra-server set-password`,
         `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an
         Agent at the Agent port. So no operation has these three.
+        `machine_removed` also revokes the Agent, without an entry
+        `agent_revoked`.
     HistoryEntry:
       type: object
       required: [id, occurred_at, action, person, result, refusal, is_limit_reached]

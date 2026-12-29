@@ -222,7 +222,7 @@ export interface components {
             is_recent: boolean;
         };
         /**
-         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an Agent at the Agent port. So no operation has these three.
+         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an Agent at the Agent port. So no operation has these three. `machine_removed` also revokes the Agent, without an entry `agent_revoked`.
          * @enum {string}
          */
         HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created" | "machine_joined" | "agent_revoked" | "machine_removed";

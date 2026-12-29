@@ -1,6 +1,6 @@
 <!-- The menu of a Machine with Revoke and Remove, and the confirmation that takes its place. -->
 <script lang="ts">
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { type Machine, removeMachine, revokeAgent } from '#lib/api/client.js';
 	import { getMachineStatus } from '#lib/machines.svelte.js';
 	import { getSessionStatus } from '#lib/session.svelte.js';
@@ -22,6 +22,7 @@
 	let choice = $state<'revoke' | 'remove'>();
 	let button = $state<HTMLElement | null>(null);
 	let said = $state('');
+	let isAlive = true;
 
 	$effect.pre(() => {
 		const found = machines.latest?.find((machine) => machine.id === id);
@@ -45,6 +46,8 @@
 
 	async function finishRevocation() {
 		await machines.askAnew();
+		// The person can open another page before the new list comes.
+		if (!isAlive) return;
 		if (!(await showRevocation())) said = words.revocation.done;
 	}
 
@@ -70,6 +73,8 @@
 		said = '';
 		choice = next;
 	}
+
+	onDestroy(() => (isAlive = false));
 </script>
 
 <!-- Visible while the list on this page does not have the date yet, because nothing else then says that it worked. -->
