@@ -270,6 +270,13 @@ export const test = base.extend<{ server: Server }>({
 			await context.addCookies([{ ...SESSION_COOKIE, url: ORIGIN, ...attributes }]);
 			const problems = collectProblems(page);
 			await page.route('**/*', (route) => server.handle(route));
+			// NOTE: `goto` and `reload` wait for the event `load`, and this makes it wait for the font. With the font of the
+			// computer, a button can be wider than a window of 320px for a moment.
+			await page.addInitScript(() =>
+				document.addEventListener('DOMContentLoaded', () => {
+					void document.fonts.load('1em "IBM Plex Sans Variable"');
+				})
+			);
 			try {
 				await use(server);
 				expect(problems).toEqual([]);
