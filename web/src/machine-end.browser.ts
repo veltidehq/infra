@@ -194,6 +194,27 @@ test('Confirm ignores a key press that began in the menu', async ({ page, server
 	expect(server.machines.removals).toEqual([one.id]);
 });
 
+test('an Enter that a person holds on Cancel does not open the menu again', async ({
+	page,
+	server
+}) => {
+	await open(page, server);
+	await choose(page, REMOVE);
+	await cancel(page).focus();
+	await page.keyboard.down('Enter');
+	await expect(more(page)).toBeFocused();
+	// The person still holds the key, and the keyboard repeats the press on the button that has the focus now.
+	await page.keyboard.down('Enter');
+	await page.keyboard.up('Enter');
+	// A menu that opens takes the focus some moments later.
+	await page.clock.runFor(500);
+	await expect(page.getByRole('menu').or(cancel(page))).toHaveCount(0);
+	await expect(more(page)).toBeFocused();
+	// A press that begins on the button opens it.
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('menuitem')).toHaveText([REVOKE, REMOVE]);
+});
+
 test('a revoked Machine has the date on its page and in its row, and can only be removed', async ({
 	page,
 	server
@@ -344,6 +365,33 @@ test('after the last Machine there are the steps to add one', async ({ page, ser
 	await expectSeen(list(page).getByText('No Machines yet.'));
 	await expectSeen(detail(page).getByRole('heading', { level: 2, name: 'Add a Machine' }));
 	await expect(polite(page, 'web-01 was removed')).toHaveCount(1);
+});
+
+test('a list from before the removal of the last Machine does not bring it back', async ({
+	page,
+	server
+}) => {
+	const one = await open(page, server);
+	server.machines.all = [one];
+	await page.reload();
+	await expect(rows(page)).toHaveCount(1);
+	await choose(page, REMOVE);
+	const old = hold((route) => route.fulfill({ json: { machines: [one] } }));
+	server.machines.answer = old.answer;
+	const { asked } = server.machines;
+	await expect.poll(() => server.machines.asked).toBe(asked + 1);
+	server.machines.answer = undefined;
+	await confirm(page).click();
+	await expectSeen(list(page).getByText('No Machines yet.'));
+	// Else the next list repairs what the old one did.
+	await stopAsking(page);
+	const answered = page.waitForResponse(/\/machines$/);
+	old.release();
+	await (await answered).finished();
+	await page.clock.runFor(100);
+	await expectSeen(list(page).getByText('No Machines yet.'));
+	await expect(rows(page)).toHaveCount(0);
+	await expect(polite(page, 'joined')).toHaveCount(0);
 });
 
 test('without the right there is no menu', async ({ page, server }) => {

@@ -6,6 +6,8 @@ import {
 	getJoinProofs,
 	getSession,
 	getSignInMethods,
+	removeMachine,
+	revokeAgent,
 	signIn,
 	signOut,
 	withdrawJoinProof
@@ -23,6 +25,8 @@ test.each([
 	['the proofs to join', getJoinProofs],
 	['a new proof', () => createJoinProof('2026-03-17T09:12:00.000Z')],
 	['a withdrawal', () => withdrawJoinProof('an-id')],
+	['a revocation', () => revokeAgent('an-id')],
+	['a removal', () => removeMachine('an-id')],
 	['the state of the server', () => new ServerStatus().ask()]
 ])('%s has 5 s for its answer', async (_, ask) => {
 	const limit = vi.spyOn(AbortSignal, 'timeout');

@@ -83,6 +83,23 @@ test('a page that is open says that the Machine is gone, without a reload', asyn
 	await expect(page).toHaveTitle('Machine not found - Infra');
 });
 
+test('a Machine that is gone takes no focus from a person who is in the sidebar', async ({
+	page,
+	server
+}) => {
+	const [first] = plant(server);
+	await open(page, `/machines/${first}`);
+	await expect(detail(page).locator('dl')).toBeVisible();
+	const history = page
+		.getByRole('navigation', { name: 'Main' })
+		.getByRole('link', { name: 'History' });
+	await history.focus();
+	server.machines.remove(first);
+	await letTimePass(page);
+	await expectSeen(notFound(page));
+	await expect(history).toBeFocused();
+});
+
 test('a page without facts says that the Machine is gone, and has the focus too', async ({
 	page,
 	server

@@ -9,6 +9,7 @@
 	import { text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
 	import * as DropdownMenu from '#lib/ui/dropdown-menu/index.js';
+	import { ignoreHeldEnter } from '../../settings/joining/held-enter';
 	import { getOpenMachine } from '../open-machine.svelte.js';
 
 	let { id }: { id: string } = $props();
@@ -95,7 +96,8 @@
 		/>
 	{:else}
 		<DropdownMenu.Root>
-			<DropdownMenu.Trigger>
+			<!-- Cancel gives the focus back to this button, also while the person still holds the key. -->
+			<DropdownMenu.Trigger onkeydown={ignoreHeldEnter}>
 				{#snippet child({ props })}
 					<Button
 						{...props}
