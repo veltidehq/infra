@@ -11,10 +11,26 @@ export type Machine = components['schemas']['Machine'];
 export type Report = NonNullable<components['schemas']['Inventory']['report']>;
 type Package = components['schemas']['Package'];
 
-/** A Machine that joined at `joined_at`, which is in UTC with microseconds, as the real server gives it. */
+/** A Machine without a report that joined at `joined_at`, which is in UTC with microseconds, as the real server gives it. */
 export function machine(name: string, joined_at = '2026-03-09T14:30:00.123456Z'): Machine {
-	return { id: crypto.randomUUID(), name, joined_at };
+	return {
+		id: crypto.randomUUID(),
+		name,
+		joined_at,
+		last_reported_at: null,
+		seconds_since_report: null,
+		is_reporting: true
+	};
 }
+
+const HOUR = 3600;
+/** The same Machine with a last report so many hours ago. After 3 h, it is "Not reporting", as the real server decides. */
+export const reportedAgo = (one: Machine, hours: number): Machine => ({
+	...one,
+	last_reported_at: '2026-03-10T06:12:00.123456Z',
+	seconds_since_report: Math.floor(hours * HOUR),
+	is_reporting: hours < 3
+});
 
 export function installed(name: string, change: Partial<Package> = {}): Package {
 	return {
@@ -103,7 +119,7 @@ export class Machines {
 	readonly list: Answer = (route) =>
 		route.fulfill({
 			status: done['GET /api/v1/machines'],
-			json: { machines: this.all },
+			json: { machines: this.all.map((one) => this.#withReport(one)) },
 			headers: { 'cache-control': 'no-store' }
 		});
 
@@ -124,6 +140,17 @@ export class Machines {
 		const answer: Answer = (route) =>
 			route.fulfill({ status, json, headers: { 'cache-control': 'no-store' } });
 		return (this.inventoryAnswer ?? refusal ?? answer)(route);
+	}
+
+	/** The list has the time of the same report as the Inventory. */
+	#withReport(one: Machine): Machine {
+		const reported_at = this.reports.get(one.id)?.reported_at;
+		if (!reported_at) return one;
+		return {
+			...one,
+			last_reported_at: reported_at,
+			seconds_since_report: one.seconds_since_report ?? 0
+		};
 	}
 
 	/** Why the real server does not give the list to this session. */

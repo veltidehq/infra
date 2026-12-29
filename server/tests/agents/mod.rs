@@ -1,11 +1,12 @@
 //! Agents that joined: what the Agent port answers to a certificate, when it asks for a report and what it does with one, how
-//! long it holds a request, and its limits.
+//! long it holds a request, its limits, and which Machines do not report.
 
 mod certificate;
 mod identity;
 mod limits;
 mod renewal;
 mod report;
+mod reporting;
 mod unreadable;
 mod work;
 

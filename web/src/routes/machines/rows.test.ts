@@ -1,0 +1,72 @@
+// Tests of the groups, the filter, its address and the changes of the list of Machines.
+import { expect, test } from 'vitest';
+import type { Machine } from '#lib/api/client.js';
+import { type Filter, changesOf, fits, groupsOf, queryOf, readFilter } from './rows';
+
+const all: Filter = { state: 'all', search: '' };
+const machine = (name: string, is_reporting = true): Machine => ({
+	id: name,
+	name,
+	joined_at: '2026-03-09T14:30:00.123456Z',
+	last_reported_at: null,
+	seconds_since_report: null,
+	is_reporting
+});
+const list = [machine('web-01'), machine('DB-01', false), machine('web-02', false), machine('app')];
+const names = (filter: Filter) =>
+	groupsOf(list, filter).map(({ group, rows }) => [group, ...rows.map(({ name }) => name)]);
+
+test('To check is before Reporting, and an empty group is hidden', () => {
+	const toCheck = ['toCheck', 'DB-01', 'web-02'];
+	const reporting = ['reporting', 'web-01', 'app'];
+	expect(names(all)).toEqual([toCheck, reporting]);
+	expect(names({ ...all, state: 'to-check' })).toEqual([toCheck]);
+	expect(names({ ...all, state: 'not-reporting' })).toEqual([toCheck]);
+	expect(names({ ...all, state: 'reporting' })).toEqual([reporting]);
+	expect(names({ ...all, search: 'app' })).toEqual([['reporting', 'app']]);
+	expect(names({ ...all, search: 'nothing' })).toEqual([]);
+});
+
+test('a search finds a part of a name, without capitals and spaces around it', () => {
+	const found = (search: string) => list.filter((one) => fits(one, { ...all, search }));
+	expect(found(' WEB ')).toHaveLength(2);
+	expect(found('db-')).toHaveLength(1);
+	expect(found('  ')).toHaveLength(4);
+	expect(found('.')).toHaveLength(0);
+});
+
+test('the filter goes through its address, and an unknown state means All', () => {
+	const read = (query: string) => readFilter(new URLSearchParams(query));
+	expect(queryOf(all)).toBe('');
+	for (const state of ['to-check', 'reporting', 'not-reporting'] as const) {
+		expect(queryOf({ state, search: '' })).toBe(`state=${state}`);
+		expect(read(`state=${state}`)).toEqual({ state, search: '' });
+	}
+	const search = 'a&b=c #1';
+	expect(read(queryOf({ state: 'reporting', search: ` ${search} ` }))).toEqual({
+		state: 'reporting',
+		search
+	});
+	for (const query of ['', 'state=', 'state=all', 'state=other', 'state=toString', 'q=']) {
+		expect(read(query), query).toEqual(all);
+	}
+});
+
+test('only a change that an update would show counts', () => {
+	const latest = [
+		machine('web-01', false),
+		machine('DB-01', false),
+		machine('web-02'),
+		machine('app'),
+		machine('web-03')
+	];
+	const changes = (filter: Filter) => changesOf(list, latest, filter);
+	expect(changesOf(list, list, all)).toEqual({ joined: 0, moved: 0 });
+	expect(changes(all)).toEqual({ joined: 1, moved: 2 });
+	// A Machine that leaves the filter counts as well as one that comes into it.
+	expect(changes({ ...all, state: 'to-check' })).toEqual({ joined: 0, moved: 2 });
+	expect(changes({ ...all, search: 'app' })).toEqual({ joined: 0, moved: 0 });
+	expect(changes({ ...all, search: '03' })).toEqual({ joined: 1, moved: 0 });
+	// A Machine that is gone has no change to show.
+	expect(changesOf(list, [], all)).toEqual({ joined: 0, moved: 0 });
+});

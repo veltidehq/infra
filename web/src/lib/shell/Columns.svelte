@@ -12,7 +12,7 @@
 		summary: string;
 		detailTitle: string;
 		/** Only on the address of a detail: a narrow window then shows the detail in place of the list. */
-		back?: { path: Path; label: string };
+		back?: { path: Path; query?: string; label: string };
 		list?: Snippet;
 		/** The rows open nothing, so a narrow window shows the list and then the detail. */
 		hasClosedRows?: boolean;
@@ -64,7 +64,7 @@
 	>
 		{#if back}
 			<a
-				href={resolve(back.path)}
+				href="{resolve(back.path)}{back.query && `?${back.query}`}"
 				class="mx-detail-cell-x mt-6 inline-flex min-h-6 items-center gap-1.5 rounded-sm text-second-line text-forest-ink underline-offset-3 hover:underline lg:hidden"
 			>
 				<Icon name="back" class="size-4" />{back.label}

@@ -100,10 +100,23 @@ test('the page refuses a list that is no list, and a new proof without itself or
 	expect(await createJoinProof(proof.expires_at)).toBeUndefined();
 });
 
-const machine = { id: proof.id, name: 'web-01', joined_at: '2026-03-10T09:12:00.000000Z' };
+const machine = {
+	id: proof.id,
+	name: 'web-01',
+	joined_at: '2026-03-10T09:12:00.000000Z',
+	last_reported_at: null,
+	seconds_since_report: null,
+	is_reporting: true
+};
+const silent = {
+	...machine,
+	last_reported_at: '2026-03-10T09:12:01.000000Z',
+	seconds_since_report: 18_000,
+	is_reporting: false
+};
 
 test('the page takes a list of Machines, also an empty one', async () => {
-	for (const machines of [[], [machine]]) {
+	for (const machines of [[], [machine, silent]]) {
 		page = { machines };
 		expect(await getMachines()).toEqual({ data: page });
 	}
@@ -113,6 +126,9 @@ test.each([
 	['id', { machines: [machine, { ...machine, id: undefined }] }],
 	['name', { machines: [machine, { ...machine, name: 1 }] }],
 	['joined_at', { machines: [machine, { ...machine, joined_at: 'no time' }] }],
+	['last_reported_at', { machines: [{ ...machine, last_reported_at: 'no time' }] }],
+	['seconds_since_report', { machines: [{ ...machine, seconds_since_report: 1.5 }] }],
+	['is_reporting', { machines: [{ ...machine, is_reporting: undefined }] }],
 	['list', { machines: machine }]
 ])('the page refuses Machines with a wrong %s', async (_, answer) => {
 	page = answer;

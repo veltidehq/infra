@@ -31,6 +31,31 @@ export const text = {
 			names.length === 1 ? `${names[0]} joined` : `${names.length} Machines joined`,
 		newOnes: (count: number) =>
 			count === 1 ? '1 new Machine joined' : `${count} new Machines joined`,
+		moved: (count: number) =>
+			count === 1 ? '1 Machine changed group' : `${count} Machines changed group`,
+		/** New ones and changed ones together. */
+		changes: (count: number) => `${count} changes in the list`,
+		groups: { toCheck: 'To check', reporting: 'Reporting' },
+		lastReport: (ago: string) => `Last report ${ago}`,
+		notReporting: (ago: string) => `Not reporting. Last report ${ago}`,
+		neverReported: 'Not reporting. No report since it joined',
+		/** A part of the name of the item in the sidebar, after "Machines, ". */
+		toCheck: (count: number) => (count === 1 ? '1 needs a check' : `${count} need a check`),
+		/** For a screen reader, after a change of the filters. */
+		count: (count: number) => (count === 1 ? '1 Machine' : `${count} Machines`),
+		filters: {
+			state: 'State',
+			states: {
+				all: 'All',
+				'to-check': 'To check',
+				reporting: 'Reporting',
+				'not-reporting': 'Not reporting'
+			},
+			search: 'Search',
+			noMatch: (search: string) => `No Machines match “${search}”.`,
+			clear: 'Clear search',
+			noneInState: 'No Machine has this state.'
+		},
 		update: 'Update the list',
 		failed: 'Infra cannot show the Machines.',
 		tryAgain: 'Try again',
@@ -69,6 +94,10 @@ export const text = {
 		kernel: 'Kernel in use',
 		nextKernel: 'Kernel after a reboot',
 		lastReport: 'Last report',
+		joined: 'Joined',
+		joinedOn: (time: string) => `It joined on ${time}.`,
+		stale: (time: string) => `Last report ${time}. What you see is from then.`,
+		neverReported: 'Not reporting. This Machine never sent a report.',
 		agentVersion: 'Agent version',
 		virtualMachines: 'Virtual machines',
 		running: (count: number) => (count === 0 ? 'None' : `${count} running on this Machine`),
@@ -332,6 +361,15 @@ function waitInWords(seconds: number): string {
 	const [number, unit] =
 		seconds < 60 ? [Math.ceil(seconds), 'second'] : [Math.ceil(seconds / 60), 'minute'];
 	return `${number} ${unit}${number === 1 ? '' : 's'}`;
+}
+
+/** "12 min ago" or "5 h ago". Rounds down, so that no report looks older than it is. */
+export function agoInWords(seconds: number): string {
+	const minutes = Math.floor(seconds / 60);
+	if (minutes < 1) return 'less than 1 min ago';
+	if (minutes < 60) return `${minutes} min ago`;
+	const hours = Math.floor(minutes / 60);
+	return hours < 48 ? `${hours} h ago` : `${Math.floor(hours / 24)} days ago`;
 }
 
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });

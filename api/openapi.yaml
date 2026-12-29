@@ -479,7 +479,7 @@ components:
           description: The `cursor` of the next page. `null` on the last page.
     Machine:
       type: object
-      required: [id, name, joined_at]
+      required: [id, name, joined_at, last_reported_at, seconds_since_report, is_reporting]
       properties:
         id:
           type: string
@@ -493,6 +493,19 @@ components:
           type: string
           format: date-time
           description: In UTC with microseconds, by the clock of the database.
+        last_reported_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the last good report arrived, in UTC with microseconds, by the clock of the database. `null` before the first one.
+        seconds_since_report:
+          type: [integer, "null"]
+          minimum: 0
+          description: Whole seconds since `last_reported_at`, never below 0. `null` before the first report.
+        is_reporting:
+          type: boolean
+          description: >-
+            `false` when 3 hours passed since the last good report, or since the join when there is none. A time in which the Server did not
+            run or could not use its database does not count.
     MachineList:
       type: object
       required: [machines]

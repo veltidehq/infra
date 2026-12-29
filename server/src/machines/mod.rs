@@ -1,4 +1,5 @@
-//! The Machines: the identity of the Server that each Agent trusts, the proofs to join, the join, the Agents and the list.
+//! The Machines: the identity of the Server that each Agent trusts, the proofs to join, the join, the Agents, the list, and
+//! when the Server ran.
 
 mod agents;
 mod certificates;
@@ -6,6 +7,7 @@ mod client_certificate;
 mod identity;
 mod join;
 mod list;
+mod presence;
 mod proofs;
 
 use std::fmt;
@@ -28,7 +30,8 @@ pub use certificates::OpenAuthority;
 pub use client_certificate::{AgentName, ClientCertificate};
 pub use identity::ensure_identity;
 pub use join::join;
-pub use list::is_known;
+pub use list::{is_known, record_report};
+pub use presence::{keep as keep_presence, record as record_presence};
 
 /// For the tests of the Agent port, which need a join too.
 #[cfg(test)]

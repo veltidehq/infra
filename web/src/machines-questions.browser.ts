@@ -118,13 +118,17 @@ for (const { name, answer } of [
 	});
 }
 
-test('another page does not ask for the Machines', async ({ page, server }) => {
+test('another page asks for the Machines every 30 s', async ({ page, server }) => {
 	await open(page);
 	// A page change needs a clock that goes on.
 	await page.clock.resume();
 	await page.getByRole('link', { name: 'History' }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'History' })).toBeVisible();
+	// The question after the page change.
+	await expect.poll(() => server.machines.asked).toBeGreaterThan(1);
 	const { asked } = server.machines;
-	await letTimePass(page, 30_000);
-	expect(server.machines.asked).toBe(asked);
+	await letTimePass(page, 60_000);
+	const more = server.machines.asked - asked;
+	expect(more, 'in 60 s').toBeGreaterThanOrEqual(1);
+	expect(more, 'in 60 s').toBeLessThanOrEqual(3);
 });

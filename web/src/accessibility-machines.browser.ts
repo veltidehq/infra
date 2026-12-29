@@ -11,7 +11,7 @@ import {
 	test
 } from './built-interface';
 import { NOW } from './join-proofs';
-import { type Report, installed, letTimePass, machine, report } from './machines';
+import { type Report, installed, letTimePass, machine, report, reportedAgo } from './machines';
 
 const longest = 'a'.repeat(64);
 const start = [
@@ -90,7 +90,8 @@ for (const theme of ['light', 'dark']) {
 				const stops = size.width < 1024 ? start.filter((name) => !/detail/.test(name)) : start;
 				const joined = 'Joined on 9 March 2026, 14:30';
 				const links = [`web-01 ${joined}`, `${longest} ${joined}`];
-				expect(await tabThrough(page)).toEqual([...stops, ...links, 'Add a Machine']);
+				const fields = ['State', 'Search'];
+				expect(await tabThrough(page)).toEqual([...stops, ...fields, ...links, 'Add a Machine']);
 				await join(page, server, 'web-02');
 				await expect(button(page, 'Update the list')).toBeVisible();
 				await expectState(page, 'the line for a new Machine', 0);
@@ -99,7 +100,7 @@ for (const theme of ['light', 'dark']) {
 				await join(page, server, 'web-03');
 				await expect(button(page, 'Update the list')).toBeVisible();
 				links.push(`web-02 ${joined}`);
-				const withLine = [...stops, 'Update the list', ...links, 'Add a Machine'];
+				const withLine = [...stops, ...fields, 'Update the list', ...links, 'Add a Machine'];
 				expect(await tabThrough(page)).toEqual(withLine);
 
 				await press(page, 'Add a Machine');
@@ -111,6 +112,25 @@ for (const theme of ['light', 'dark']) {
 				await press(page, 'Create a proof to join');
 				await expect(page.getByLabel('Password')).toBeVisible();
 				await expectState(page, 'an old sign-in', 1);
+			});
+
+			test('WCAG 2.2 AA: Machines that do not report', async ({ page, server }) => {
+				const silent = reportedAgo(machine('web-01'), 5);
+				const never = { ...machine(longest), is_reporting: false };
+				server.machines.all = [silent, never, reportedAgo(machine('web-03'), 1)];
+				server.machines.reports.set(silent.id, report());
+				await page.goto('/machines');
+				await expect(rows(page)).toHaveCount(3);
+				await expectState(page, 'both groups and the badge', 0);
+				await page.goto(`/machines/${silent.id}`);
+				await expect(page.getByText('What you see is from then.')).toBeVisible();
+				await expectState(page, 'the page of a Machine that does not report', 0);
+				await page.goto(`/machines/${never.id}?q=aaa`);
+				await expect(page.getByText('This Machine never sent a report.')).toBeVisible();
+				await expectState(page, 'a Machine that never reported', 0);
+				await page.goto('/machines?q=nothing');
+				await expect(button(page, 'Clear search')).toBeVisible();
+				await expectState(page, 'no match', 0);
 			});
 
 			test('WCAG 2.2 AA: the page of a Machine', async ({ page, server }) => {

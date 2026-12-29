@@ -73,7 +73,8 @@ export async function describeFocus(page: Page) {
 			box.right <= innerWidth &&
 			box.bottom > 0 &&
 			box.top < innerHeight;
-		const label = focused instanceof HTMLInputElement ? focused.labels?.[0] : undefined;
+		const isField = focused instanceof HTMLInputElement || focused instanceof HTMLSelectElement;
+		const label = isField ? focused.labels?.[0] : undefined;
 		const name = ((label ?? focused).textContent ?? '').replace(/\s+/g, ' ').trim();
 		const contrast = (Math.max(ring, under) + 0.05) / (Math.min(ring, under) + 0.05);
 		return { name, contrast: isDrawn ? contrast : 0, size: Math.min(box.width, box.height) };

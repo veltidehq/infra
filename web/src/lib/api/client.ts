@@ -108,7 +108,10 @@ const isMachine = (data: unknown): data is Machine =>
 	isObject(data) &&
 	typeof data.id === 'string' &&
 	typeof data.name === 'string' &&
-	isTime(data.joined_at);
+	isTime(data.joined_at) &&
+	(data.last_reported_at === null || isTime(data.last_reported_at)) &&
+	(data.seconds_since_report === null || Number.isInteger(data.seconds_since_report)) &&
+	typeof data.is_reporting === 'boolean';
 
 const isMachineList = (data: unknown): data is MachineList =>
 	isObject(data) && Array.isArray(data.machines) && data.machines.every(isMachine);

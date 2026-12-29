@@ -142,6 +142,10 @@ async fn run() -> Result<()> {
     let changes = TaskTracker::new();
     let agents = AgentPort::new(pool.clone(), authority, changes.clone())
         .context("cannot make the certificate of this Server")?;
+    // NOTE: not before both ports are open. Else a Server that fails at each start counts as present, and no Agent can report.
+    in_database_limit(machines::record_presence(&pool))
+        .await
+        .context("cannot record the presence of this Server")?;
     let (address, agent_listen) = (listener.local_addr()?, agent_listener.local_addr()?);
     tracing::info!(%address, %agent_listen, "Infra listens");
     let (begin_stop, stop_begins) = oneshot::channel::<()>();
@@ -162,6 +166,7 @@ async fn run() -> Result<()> {
         ended = &mut server => return Ok(ended?),
         error = &mut lock_lost => return Err(error),
         never = agents.serve(agent_listener) => match never {},
+        never = machines::keep_presence(&pool) => match never {},
         () = stop_signal(&mut terminate, &mut interrupt) => {}
     }
     drop(begin_stop);
@@ -200,15 +205,19 @@ async fn open_database(
     key: &MasterKey,
 ) -> Result<(PgConnection, OpenAuthority)> {
     let mut connection = lock_and_migrate(options).await?;
-    let authority = timeout(
-        DATABASE_LIMIT,
-        machines::ensure_identity(&mut connection, key),
-    )
-    .await
-    .map_err(|_| anyhow!("no answer in {} s", DATABASE_LIMIT.as_secs()))
-    .and_then(|answer| Ok(answer?))
-    .context("cannot open the identity of this Server")?;
+    let authority = in_database_limit(machines::ensure_identity(&mut connection, key))
+        .await
+        .context("cannot open the identity of this Server")?;
     Ok((connection, authority))
+}
+
+async fn in_database_limit<T>(
+    answer: impl Future<Output = Result<T, machines::Error>>,
+) -> Result<T> {
+    timeout(DATABASE_LIMIT, answer)
+        .await
+        .map_err(|_| anyhow!("no answer in {} s", DATABASE_LIMIT.as_secs()))
+        .and_then(|answer| Ok(answer?))
 }
 
 async fn stop_signal(terminate: &mut Signal, interrupt: &mut Signal) {

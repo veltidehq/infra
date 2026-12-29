@@ -63,13 +63,15 @@ reason for each check.
   tests of the whole program. `src/main/` has the settings and the database lock, which are a part of `main.rs`. `access` has the local account, sessions and permissions. `httpapi` has the routes and the access list.
 - `server/src/secrets/`: the master key and the only encryption. It has no table. A new kind of secret needs its own `Purpose`.
 - `server/src/machines/`: the certificate authority of the Server, which `main.rs` opens before the listeners, the certificates that it signs, the proofs to join, the join and the list. `agents.rs` has the check of an identity and the renewal, `client_certificate.rs` what a certificate says and when it ends.
+  `presence.rs` records when the Server ran, and `list.rs` decides with it which Machines do not report. Only `inventory::save` sets the last report, with `machines::record_report`.
 - `server/src/agentapi/`: the Agent port with its own TLS. One function there, `respond`, decides about each request, and `work.rs` has the answers to an Agent that joined. `client_check.rs` checks the client certificate in the handshake and permits one that ended, `places.rs` has the limits.
 - `server/src/inventory/`: the last good report of each Machine: when the next one is due, `save`, and the answer for its page. `systems.rs` is the only place that decides which systems Infra supports, and `assessed.rs` which packages Infra will not assess.
 - `server/src/history/`: the entries of the History, the limit of refusals and the list. `history::record` is the only function that writes an entry.
 - `agent/`: the program on each Machine, which runs as root. `join.rs` and `run.rs` are its two commands: `link/` is the connection and the check of the
   Server, `identity.rs` the file with the key, `service.rs` the start of the systemd service. `facts/` and `packages/` (`apt`, `rpm` with `dnf` and `version_lock`, `snap`) read the Machine for a report, with a pure function for each text, and `program.rs` is the only way in which they start a program. `pretend_server.rs` is a Server with real TLS for its unit tests.
 - `web/`: the SvelteKit interface. The server sends the static files of `web/build/`.
-  `src/app.css` has the design tokens, `src/lib/text.ts` all UI text, `src/lib/shell/` the layout and the sign-in page, `src/lib/api/` the client and `src/lib/ui/` the shadcn components.
+  `src/app.css` has the design tokens, `src/lib/text.ts` all UI text, `src/lib/shell/` the layout and the sign-in page, `src/lib/machines.svelte.ts` the one list of Machines for the badge and the page Machines, `src/lib/api/` the client and `src/lib/ui/` the shadcn components.
+  `src/routes/machines/rows.ts` has the groups, the filter and what changed in an open list. A row has its place from the list that the person opened, and its text from the newest one.
 - `okteto.yaml` and `deploy/dev/`: the dev loop and the deployment for the end-to-end tests, never for an install.
 - `deploy/`: the Dockerfile, the Compose file, and in `agent/` the packages of the Agent with its service and their two scripts. `README.md` says how to start Infra and lists the settings.
 - Planned: `talos-reader/`, and charts in `deploy/`.

@@ -27,7 +27,7 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 #[derive(Debug)]
 pub enum Error {
     NoMachine,
-    /// The question about the Machine failed.
+    /// The question about the Machine failed, or the time of its report.
     Machines(machines::Error),
     /// The cause for the log, without data of a report.
     Database(String),
@@ -92,12 +92,13 @@ impl IntoResponse for Error {
     }
 }
 
-async fn in_time<T>(
+async fn in_time<T, E: Into<Error>>(
     limit: Duration,
-    answer: impl Future<Output = Result<T, sqlx::Error>>,
+    answer: impl Future<Output = Result<T, E>>,
 ) -> Result<T, Error> {
     let answer = timeout(limit, answer).await;
-    Ok(answer.map_err(|_| Error::Database("no answer in time".to_owned()))??)
+    let answer = answer.map_err(|_| Error::Database("no answer in time".to_owned()))?;
+    answer.map_err(Into::into)
 }
 
 /// The operations of this module below `/api/v1`. `httpapi` closes each one that its list does not open.

@@ -225,6 +225,15 @@ export interface components {
              * @description In UTC with microseconds, by the clock of the database.
              */
             joined_at: string;
+            /**
+             * Format: date-time
+             * @description When the last good report arrived, in UTC with microseconds, by the clock of the database. `null` before the first one.
+             */
+            last_reported_at: string | null;
+            /** @description Whole seconds since `last_reported_at`, never below 0. `null` before the first report. */
+            seconds_since_report: number | null;
+            /** @description `false` when 3 hours passed since the last good report, or since the join when there is none. A time in which the Server did not run or could not use its database does not count. */
+            is_reporting: boolean;
         };
         MachineList: {
             machines: components["schemas"]["Machine"][];

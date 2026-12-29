@@ -1,10 +1,12 @@
 <!-- The Overview of a Machine: its facts, what Infra will not assess, its services and its packages. -->
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { type Inventory, type Report, getInventory, refusalOf } from '#lib/api/client.js';
+	import { getMachineStatus } from '#lib/machines.svelte.js';
 	import { getSessionStatus } from '#lib/session.svelte.js';
+	import StaleText from '#lib/shell/StaleText.svelte';
 	import { DETAIL_TITLE, focusTitle } from '#lib/shell/titles.js';
-	import { momentInWords, text } from '#lib/text.js';
+	import { agoInWords, momentInWords, text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
 	import { getOpenMachine } from '../open-machine.svelte.js';
 	import FactTable from './FactTable.svelte';
@@ -17,6 +19,7 @@
 
 	const session = getSessionStatus();
 	const opened = getOpenMachine();
+	const machines = getMachineStatus();
 	const words = text.machine;
 	let inventory = $state.raw<Inventory>();
 	let isAsking = $state(false);
@@ -26,6 +29,18 @@
 	let isAlive = true;
 
 	const report = $derived(inventory?.report);
+	/** This Machine in the last list, which knows a new report some seconds before this page has it. */
+	const machine = $derived(machines.latest?.find((machine) => machine.id === id));
+	/** NOTE: both times are from the Server in one form, so their texts have the order of the times. */
+	const isBehind = $derived((machine?.last_reported_at ?? '') > (report?.reported_at ?? ''));
+	/** The page can also have a new report before the list. */
+	const isAhead = $derived(
+		Boolean(machine?.last_reported_at && report) &&
+			!isBehind &&
+			machine?.last_reported_at !== report?.reported_at
+	);
+	/** Says that the facts are old. */
+	let stale = $state<string>();
 
 	async function ask() {
 		if (isAsking) return;
@@ -49,7 +64,7 @@
 
 	/** After a first answer that failed, only a person asks again. */
 	function askAgain() {
-		const isDue = !report || Date.now() - askedAt >= ASK_AGAIN_MS;
+		const isDue = !report || isBehind || Date.now() - askedAt >= ASK_AGAIN_MS;
 		if (inventory && isDue && document.visibilityState === 'visible') ask();
 	}
 
@@ -73,6 +88,9 @@
 				value: momentInWords(report.reported_at),
 				time: report.reported_at
 			},
+			...(machine
+				? [{ name: words.joined, value: momentInWords(machine.joined_at), time: machine.joined_at }]
+				: []),
 			{ name: words.agentVersion, value: report.agent_version },
 			{ name: words.virtualMachines, value: words.running(report.virtual_machines) }
 		];
@@ -115,6 +133,23 @@
 		return [...(rows ?? []), ...(snapRows ?? [])];
 	});
 
+	$effect.pre(() => {
+		if (!machine) return;
+		const { is_reporting, seconds_since_report } = machine;
+		if (is_reporting || isAhead) {
+			// The line goes away together with the old facts.
+			if (!isBehind) stale = undefined;
+		} else if (seconds_since_report !== null) {
+			stale = words.stale(agoInWords(seconds_since_report));
+		} else {
+			// The list does not know a report from before the upgrade that added its time.
+			stale = report ? words.stale(momentInWords(report.reported_at)) : words.neverReported;
+		}
+	});
+	$effect(() => {
+		if (isBehind) untrack(askAgain);
+	});
+
 	onMount(() => {
 		ask();
 		const timer = setInterval(askAgain, ASK_EVERY_MS);
@@ -128,6 +163,9 @@
 <svelte:document onvisibilitychange={askAgain} />
 
 <div aria-busy={isAsking && !inventory}>
+	{#if inventory && stale}
+		<p class="mt-5 max-w-[58ch]"><StaleText words={stale} /></p>
+	{/if}
 	{#if report}
 		{#if report.cannot_update}
 			<p class="mt-5 max-w-[58ch]">{words.cannotUpdate[report.cannot_update]}</p>
@@ -163,7 +201,11 @@
 			none={words.noPackages}
 		/>
 	{:else if inventory}
-		<p class="mt-2.5 max-w-[58ch] text-text-2">{words.noReport}</p>
+		{#if !stale}
+			<p class="mt-2.5 max-w-[58ch] text-text-2">{words.noReport}</p>
+		{:else if machine}
+			<p class="mt-2.5 text-text-2">{words.joinedOn(momentInWords(machine.joined_at))}</p>
+		{/if}
 	{:else if failures}
 		<div
 			bind:this={failure}

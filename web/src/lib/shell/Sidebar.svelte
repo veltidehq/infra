@@ -12,9 +12,11 @@
 	interface Props {
 		/** Without an answer about the session, there is no user menu. */
 		session: Session | undefined;
+		/** How many Machines need a check. */
+		machinesToCheck: number;
 		onsignout: () => void;
 	}
-	let { session, onsignout }: Props = $props();
+	let { session, machinesToCheck, onsignout }: Props = $props();
 
 	const items = [
 		{ path: '/', icon: 'home', label: text.home.title },
@@ -22,6 +24,9 @@
 		{ path: '/history', icon: 'clock', label: text.history.title },
 		{ path: '/settings', icon: 'settings', label: text.settings.title }
 	] as const;
+
+	/** The only item with a badge now. */
+	const badgeOf = (path: string) => (path === '/machines' ? machinesToCheck : 0);
 
 	function current(path: string): 'page' | 'true' | undefined {
 		if (page.url.pathname === path) return 'page';
@@ -39,6 +44,10 @@
 	<Tooltip.Provider>
 		<ul>
 			{#each items as item (item.path)}
+				{const badge = $derived(badgeOf(item.path))}
+				{const name = $derived(
+					badge ? `${item.label}, ${text.machines.toCheck(badge)}` : item.label
+				)}
 				<li
 					class={item.path === '/settings'
 						? 'mt-3 pt-3 before:mx-5 before:mb-3 before:block before:border-t before:border-ink-line xl:before:mx-7'
@@ -52,17 +61,27 @@
 									{...props}
 									type={undefined}
 									aria-describedby={undefined}
-									href={resolve(item.path)}
+									href="{resolve(item.path)}{badge ? '?state=to-check' : ''}"
+									aria-label={badge ? name : undefined}
 									aria-current={current(item.path)}
-									class="flex min-h-nav-item items-center gap-3.5 px-[26px] -outline-offset-2 outline-lime duration-160 hover:bg-ink-2 hover:text-on-ink aria-[current]:bg-lime aria-[current]:font-semibold aria-[current]:text-ink aria-[current]:outline-ink motion-safe:transition-colors xl:px-7"
+									class="relative flex min-h-nav-item items-center gap-3.5 px-[26px] -outline-offset-2 outline-lime duration-160 hover:bg-ink-2 hover:text-on-ink aria-[current]:bg-lime aria-[current]:font-semibold aria-[current]:text-ink aria-[current]:outline-ink motion-safe:transition-colors xl:px-7"
 								>
 									<Icon name={item.icon} />
 									<span class="max-xl:sr-only">{item.label}</span>
+									{#if badge}
+										<!-- High contrast mode replaces the colour of the words here and not the one behind them. -->
+										<span
+											aria-hidden="true"
+											class="min-w-5 rounded-pill bg-ink-2 px-1.5 text-center text-meta font-semibold text-lime max-xl:absolute max-xl:top-1.5 max-xl:right-3 xl:ml-auto forced-colors:border forced-colors:bg-transparent"
+										>
+											{badge}
+										</span>
+									{/if}
 								</a>
 							{/snippet}
 						</Tooltip.Trigger>
 						<Tooltip.Content side="right" sideOffset={8} class="xl:hidden">
-							{item.label}
+							{name}
 						</Tooltip.Content>
 					</Tooltip.Root>
 				</li>

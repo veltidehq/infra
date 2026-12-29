@@ -1,8 +1,10 @@
 <!-- The frame of every page: sidebar, server band and content. -->
 <script lang="ts">
 	import '../app.css';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
+	import { page } from '$app/state';
+	import { MachineStatus, setMachineStatus } from '#lib/machines.svelte.js';
 	import { ServerStatus } from '#lib/server-status.svelte.js';
 	import { SessionStatus, setSessionStatus } from '#lib/session.svelte.js';
 	import ServerBand from '#lib/shell/ServerBand.svelte';
@@ -17,6 +19,8 @@
 	const server = new ServerStatus();
 	const session = new SessionStatus();
 	setSessionStatus(session);
+	const machines = new MachineStatus();
+	setMachineStatus(machines);
 	let hasShownShell = $state(false);
 	let signOutFailures = $state(0);
 	const skipLinks = [
@@ -25,7 +29,18 @@
 	];
 
 	function askWhenVisible() {
-		if (document.visibilityState === 'visible') server.ask();
+		if (document.visibilityState !== 'visible') return;
+		server.ask();
+		askForMachines();
+	}
+
+	/**
+	 * For the badge. The page Machines asks for itself, and more often.
+	 * NOTE: a refusal does not ask for the session, because the sign-in page would take the place of a proof that Infra shows only one time.
+	 */
+	function askForMachines() {
+		const asksItself = page.route.id?.startsWith('/machines');
+		if (session.current && !asksItself && document.visibilityState === 'visible') machines.ask();
 	}
 
 	async function signIn(password: string) {
@@ -45,11 +60,17 @@
 		signOutFailures = 0;
 		server.ask();
 		session.ask();
+		askForMachines();
 		// A row that opened still has the focus, unless a narrow window hides the list.
 		if (type !== 'enter' && !isControlFocused()) focusTitle(PAGE_TITLE, DETAIL_TITLE);
 	});
 	$effect(() => {
 		if (session.isKnown && !session.closed) hasShownShell = true;
+	});
+	const isOpen = $derived(Boolean(session.current));
+	$effect(() => {
+		if (isOpen) untrack(askForMachines);
+		else machines.forget();
 	});
 	$effect(() => {
 		const timer = setInterval(askWhenVisible, ASK_EVERY_MS);
@@ -71,7 +92,7 @@
 		</a>
 	{/each}
 	<div class="flex min-h-dvh">
-		<Sidebar session={session.current} onsignout={signOut} />
+		<Sidebar session={session.current} machinesToCheck={machines.toCheck} onsignout={signOut} />
 		<div class="flex min-w-0 flex-1 flex-col">
 			<p role="status" class="sr-only">
 				{server.hasReturned && !session.cause ? text.server.returned : ''}

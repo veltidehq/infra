@@ -9,6 +9,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use super::{ANSWER_LIMIT, Error, in_time};
+use crate::machines;
 
 /// A report can have 4 MiB, and no page waits for this.
 const SAVE_LIMIT: Duration = Duration::from_secs(10);
@@ -24,7 +25,8 @@ const SAVE: &str =
     VALUES ($1, clock_timestamp() - $2, $3, $4)
     ON CONFLICT (machine_id) DO UPDATE SET reported_at = excluded.reported_at,
         agent_version = excluded.agent_version, facts = excluded.facts
-    WHERE kept.reported_at < excluded.reported_at OR kept.reported_at > clock_timestamp()";
+    WHERE kept.reported_at < excluded.reported_at OR kept.reported_at > clock_timestamp()
+    RETURNING reported_at::text";
 
 /// By the clock of the database, so a new start of the Agent or of the Server asks for no report.
 pub async fn is_report_due(pool: &PgPool, machine: Uuid) -> Result<bool, Error> {
@@ -32,7 +34,8 @@ pub async fn is_report_due(pool: &PgPool, machine: Uuid) -> Result<bool, Error> 
     in_time(ANSWER_LIMIT, is_due.fetch_one(pool)).await
 }
 
-/// `machine` comes from the certificate, and `arrived` is when the request came.
+/// Also tells `machines` the time, in the same transaction. `machine` comes from the certificate, and `arrived` is when the
+/// request came.
 pub async fn save(
     pool: &PgPool,
     machine: Uuid,
@@ -46,11 +49,21 @@ pub async fn save(
         days: 0,
         microseconds: age,
     };
-    let save = sqlx::query(SAVE)
-        .bind(machine)
-        .bind(age)
-        .bind(&report.agent_version)
-        .bind(Json(&report.facts));
-    in_time(SAVE_LIMIT, save.execute(pool)).await?;
-    Ok(())
+    let save = async {
+        let mut transaction = pool.begin().await?;
+        let kept: Option<String> = sqlx::query_scalar(SAVE)
+            .bind(machine)
+            .bind(age)
+            .bind(&report.agent_version)
+            .bind(Json(&report.facts))
+            .fetch_optional(&mut *transaction)
+            .await?;
+        // Without a row, a newer report is there already.
+        if let Some(reported_at) = kept {
+            machines::record_report(&mut transaction, machine, &reported_at).await?;
+        }
+        transaction.commit().await?;
+        Ok::<_, Error>(())
+    };
+    in_time(SAVE_LIMIT, save).await
 }
