@@ -30,6 +30,8 @@ impl Drop for DatabaseServer {
 }
 
 fn docker(arguments: &[&str]) -> TestResult<String> {
+    // NOTE: only the first word, because the others have the password.
+    println!("docker {:?} for the database", arguments.first());
     let output = Command::new("docker").args(arguments).output()?;
     let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     if !output.status.success() {

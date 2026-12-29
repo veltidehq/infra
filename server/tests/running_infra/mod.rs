@@ -51,6 +51,7 @@ fn free_addresses() -> TestResult<[String; 2]> {
 /// Runs `infra-server <arguments>` with the database setting only, as an Administrator does on the host.
 /// NOTE: without the master key, which the command does not need.
 pub fn command(database_url: &str, arguments: &[&str]) -> std::io::Result<Output> {
+    println!("infra-server {arguments:?}");
     Command::new(env!("CARGO_BIN_EXE_infra-server"))
         .args(arguments)
         .env_clear()
@@ -201,7 +202,9 @@ impl Infra {
 
     /// Waits for the end of a program that has the stop signal, and gives its log.
     pub fn wait_for_end(&mut self) -> TestResult<String> {
+        println!("wait for the end of the Server");
         self.program.wait()?;
+        println!("the Server ended");
         let log = std::fs::read_to_string(&self.log)?;
         assert!(log.contains("Infra listens"), "the log is not complete");
         Ok(log)

@@ -24,7 +24,9 @@ pub const ROCKY_LINUX: &str = "docker.io/rockylinux/rockylinux:9.9@sha256:bb5755
 pub const NAME_OF_INFRA: &str = "infra.test";
 const FULL_DISK: &str = "/full";
 
+/// NOTE: each step prints its name before it waits, so the output of a test that hangs ends with the cause.
 pub fn docker(arguments: &[&str]) -> TestResult<String> {
+    println!("docker {arguments:?}");
     let output = Command::new("docker").args(arguments).output()?;
     let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     if !output.status.success() {
@@ -50,7 +52,9 @@ fn package(ending: &str) -> TestResult<PathBuf> {
     // Each test is a process of its own, and two builds would write the same files.
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let lock = File::create(folder.join("package-agent.lock"))?;
+    println!("wait for the lock of package:agent");
     lock.lock()?;
+    println!("mise run package:agent");
     let built = Command::new("mise")
         .args(["run", "package:agent"])
         .current_dir(ROOT)
@@ -143,6 +147,8 @@ impl Machine {
     /// exceptions of this computer into a container, and with them the proxy would prove nothing.
     fn run(&self, user: &str, command: &[&str], input: &str) -> TestResult<Output> {
         let proxy = ["HTTPS_PROXY=http://127.0.0.1:1", "NO_PROXY=", "no_proxy="];
+        // NOTE: never with `input`, which can be a proof.
+        println!("in the container: {command:?}");
         let mut run = Command::new("docker")
             .args(["exec", "--interactive", "--user", user])
             .args(proxy.iter().flat_map(|one| ["--env", one]))
