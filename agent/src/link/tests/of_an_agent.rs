@@ -75,8 +75,14 @@ async fn an_agent_refuses_each_other_answer() {
             http(403, &refusal("identity_conflict")),
             "Two Agents use this identity, so Infra accepts nothing from them. The README of Infra says how to join again.",
         ),
-        (http(409, &refusal("session_unknown")), "session"),
-        (http(409, &refusal("session_replaced")), "session"),
+        (
+            http(409, &refusal("session_unknown")),
+            "Infra does not know the session of this Agent, so the Agent opens a new one.",
+        ),
+        (
+            http(409, &refusal("session_replaced")),
+            "Infra has a newer session with the identity of this Agent.",
+        ),
         (http(403, &refusal("other_machine")), "another Machine"),
         (http(503, &refusal("not_ready")), "database"),
         (

@@ -7,7 +7,7 @@ use tokio::io::AsyncWriteExt;
 
 use super::report::good;
 use super::saving::wait_for_lock;
-use super::session::{Session, conflict, done, outcome, replaced};
+use super::session::{Session, conflict, done, outcome, replaced, unknown};
 use super::{
     AT_ONCE, Agent, HOLD, RENEWAL, REPORT, ROWS_WITHOUT_SESSIONS, SESSION, Site, WORK, assert_held,
     assert_no_work, said,
@@ -34,6 +34,8 @@ const BOTH_WAIT: &str = "
 enum Other {
     MakesAConflict,
     OpensASession,
+    /// No Agent, but a person who restores the database from before the session.
+    LosesTheSession,
 }
 
 impl Other {
@@ -47,9 +49,36 @@ impl Other {
                 site.newer_session(agent).await?;
                 Ok(replaced())
             }
+            Self::LosesTheSession => {
+                let lose = "DELETE FROM machines.agent_sessions";
+                site.infra.database.change(lose).await?;
+                Ok(unknown())
+            }
         }
     }
+
+    /// What the log of the Server says about the request that was there first.
+    fn words(self) -> &'static str {
+        match self {
+            Self::MakesAConflict => "Infra refused an Agent whose identity two Agents use",
+            Self::OpensASession => "an Agent opened a newer session during this request",
+            Self::LosesTheSession => "Infra lost the session of an Agent during this request",
+        }
+    }
+
+    fn assert_logged(self, site: &Site, agent: &Agent) -> TestResult {
+        let (log, machine) = (site.infra.log()?, agent.machine_id.to_string());
+        let is_logged = |line: &str| line.contains(&machine) && line.contains(self.words());
+        assert!(log.lines().any(is_logged), "{self:?}: {log}");
+        Ok(())
+    }
 }
+
+const OTHERS: [Other; 3] = [
+    Other::MakesAConflict,
+    Other::OpensASession,
+    Other::LosesTheSession,
+];
 
 #[tokio::test]
 async fn container_a_request_that_waits_for_work_ends_with_the_conflict() -> TestResult {
@@ -122,7 +151,7 @@ async fn container_a_request_with_a_slow_body_gets_nothing_after_the_conflict() 
 #[tokio::test]
 async fn container_no_work_after_a_second_agent_during_the_last_question() -> TestResult {
     let mut site = Site::start("conflict_and_asking").await?;
-    for other in [Other::MakesAConflict, Other::OpensASession] {
+    for other in OTHERS {
         let agent = site.join_only("web-01").await?;
         let mut lock = site.infra.database.pool.begin().await?;
         sqlx::raw_sql("LOCK TABLE inventory.inventories IN ACCESS EXCLUSIVE MODE")
@@ -134,6 +163,7 @@ async fn container_no_work_after_a_second_agent_during_the_last_question() -> Te
         lock.rollback().await?;
         let answer = Answer::read(&said(stream).await?)?;
         assert_eq!(outcome(&answer), expected, "{other:?}");
+        other.assert_logged(&site, &agent)?;
     }
     site.stop().await
 }
@@ -142,7 +172,7 @@ async fn container_no_work_after_a_second_agent_during_the_last_question() -> Te
 #[tokio::test]
 async fn container_no_report_is_saved_after_a_second_agent() -> TestResult {
     let mut site = Site::start("conflict_and_saving").await?;
-    for other in [Other::MakesAConflict, Other::OpensASession] {
+    for other in OTHERS {
         for write in [
             "INSERT ON inventory.inventories",
             // Now the report also has the row of the Machine, which the entry of the conflict names.
@@ -159,6 +189,7 @@ async fn container_no_report_is_saved_after_a_second_agent() -> TestResult {
             assert!(is_saving, "{other:?} waited for the report: {write}");
             let answer = Answer::read(&said(stream).await?)?;
             assert_eq!(outcome(&answer), expected, "{other:?}: {write}");
+            other.assert_logged(&site, &agent)?;
             let saved = site.infra.database.number(REPORTS).await?;
             assert_eq!(saved, 0, "{other:?}: {write}");
             remove_delay(&site.infra).await?;

@@ -11,7 +11,7 @@ const SINCE = '2026-12-24T09:12:00.123456Z';
 const ROW = 'Two Agents use this identity';
 const HOW = 'To join the correct one again:';
 const STEPS = [
-	/^\s*Stop the Agent there: sudo systemctl stop infra-agent\.?\s*$/,
+	/^\s*Stop the Agent there: sudo systemctl stop infra-agent\.\s*$/,
 	/^\s*Delete \/var\/lib\/infra-agent\/identity\.json there\.\s*$/,
 	/^\s*Add a Machine here, and run its command there\. Infra then has it as a new Machine\.\s*$/,
 	/^\s*Do the same on the copy, or delete the copy\.\s*$/,

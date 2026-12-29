@@ -138,9 +138,9 @@ A copy of a Machine has the same private key as its original, and so has somebod
   4. Do the same on the copy, or delete the copy.
   5. Remove the old Machine in Infra.
 - **When nobody copied the Machine,** somebody else has its key. Find out how that person could read the file before you join the Machine again.
-- **The conflict stays** until somebody revokes the Agent or removes the Machine. A new start of the Agent or of Infra does not end it.
+- **The conflict stays** until somebody revokes the Agent or removes the Machine. A new start of the Agent or of Infra does not end it. After a restore of the database from a backup that is older than the conflict, Infra accepts both Agents again until it finds them again. Revoke the Agent or remove the Machine then.
 - **A snapshot with memory looks like a copy:** when somebody sets a virtual machine back to one, its Agent sends the same numbers again. It must then join again too.
-- **What Infra cannot see:** while the true Machine is off, nobody sees that somebody else uses its key.
+- **What Infra cannot see:** while the true Machine is off or cannot connect to Infra, nobody sees that somebody else uses its key.
 - **Upgrade Infra before the Agents.** An older Agent without sessions gets the answer 400 from this version of Infra until somebody upgrades the package on the Machine. A new Agent gets 404 from an older Infra and goes on trying.
 
 ### What a report has

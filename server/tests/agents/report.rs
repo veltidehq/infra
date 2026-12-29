@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
-use super::session::{Session, Shown};
+use super::session::{Session, Shown, conflict};
 use super::{AT_ONCE, Agent, REPORT, ROWS_WITHOUT_SESSIONS, Site, assert_held, head, said};
 use crate::history::entries;
 use crate::running_infra::{Answer, Infra};
@@ -261,6 +261,9 @@ async fn container_a_refused_report_keeps_the_last_inventory() -> TestResult {
         .send_report(&shown, &padded(&new(&good), LIMIT)?)
         .await?;
     assert_eq!(answer.status, 200, "{answer:?}");
+    // The number of a report counts as used, also when Infra refused what the report says.
+    let answer = site.send_report(&shown, &of_nobody.to_string()).await?;
+    assert_eq!(refusal(&answer), conflict());
     site.secrets.push(MARK.to_owned());
     site.stop().await
 }

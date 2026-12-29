@@ -21,8 +21,7 @@ const LOCKED_IDENTITY: &str =
 const IS_NEWEST: &str = "SELECT replaced_at IS NULL FROM machines.agent_sessions
     WHERE identity_id = $1 AND id = $2";
 
-/// Gives the Machine of this certificate. The ID, the generation and the key must be those of one row, and it must have no end
-/// and no conflict.
+/// Gives the Machine of this certificate. Its ID, generation and key must be those of one row without an end or a conflict.
 /// NOTE: it holds no database connection after its answer, because a request for work then waits for a minute.
 pub async fn identify(pool: &PgPool, shown: &ClientCertificate) -> Result<Uuid, Error> {
     let (machine, _) = in_time(find(pool, IDENTITY, shown)).await?;
@@ -78,7 +77,10 @@ async fn check_newest(
             tracing::info!(%machine, "an Agent opened a newer session during this request");
             Err(Error::SessionReplaced)
         }
-        None => Err(Error::SessionUnknown),
+        None => {
+            tracing::info!(%machine, "Infra lost the session of an Agent during this request");
+            Err(Error::SessionUnknown)
+        }
     }
 }
 

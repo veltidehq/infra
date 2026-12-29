@@ -158,6 +158,25 @@ impl Site {
         ))
     }
 
+    /// The same, and the log of the Server has exactly one new line for it, with the Machine and these words.
+    pub async fn logged_outcome(
+        &self,
+        agent: &Agent,
+        session: &Session,
+        path: &str,
+        words: &str,
+    ) -> TestResult<(u16, String)> {
+        let before = self.infra.log()?;
+        let outcome = self.outcome(agent, session, path).await?;
+        let log = self.infra.log()?;
+        let new = log.strip_prefix(&before).ok_or("a new log")?;
+        assert_eq!(new.lines().count(), 1, "{path}: {new}");
+        let machine = agent.machine_id.to_string();
+        let has_both = new.contains(&machine) && new.contains(words);
+        assert!(has_both, "{path}: {new}");
+        Ok(outcome)
+    }
+
     /// A new session of this Agent, which is the newest one now.
     pub async fn newer_session(&self, agent: &Agent) -> TestResult<Session> {
         let newer = Session::new();

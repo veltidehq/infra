@@ -121,8 +121,9 @@ async fn container_an_unknown_session_is_no_conflict() -> TestResult {
     let new = Session::new();
     let rows = site.infra.database.text(ROWS).await?;
     for path in [WORK, RENEWAL, REPORT] {
-        let outcome = site.outcome(&agent, &new, path).await?;
-        assert_eq!(outcome, unknown(), "{path}");
+        let words = "Infra does not know the session of an Agent";
+        let outcome = site.logged_outcome(&agent, &new, path, words);
+        assert_eq!(outcome.await?, unknown(), "{path}");
     }
     let is_same = site.infra.database.text(ROWS).await? == rows;
     assert!(is_same, "a request of an unknown session changed a row");
@@ -199,8 +200,9 @@ async fn container_an_older_session_is_a_conflict_after_60_s() -> TestResult {
     for path in PATHS {
         let agent = site.join_only("web-01").await?;
         let newer = site.newer_session(&agent).await?;
-        let older = site.outcome(&agent, &agent.session, path).await?;
-        assert_eq!(older, replaced(), "{path} at once");
+        let words = "Infra refused a request of an older session of an Agent";
+        let older = site.logged_outcome(&agent, &agent.session, path, words);
+        assert_eq!(older.await?, replaced(), "{path} at once");
         site.set_replaced(&agent.session, 55).await?;
         let older = site.outcome(&agent, &agent.session, path).await?;
         assert_eq!(older, replaced(), "{path} after 55 s");
