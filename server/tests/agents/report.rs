@@ -2,15 +2,15 @@
 
 use std::time::Instant;
 
-use rustls::sign::CertifiedKey;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
-use super::{AT_ONCE, Agent, REPORT, Site, assert_held, head, said};
+use super::session::{Session, Shown};
+use super::{AT_ONCE, Agent, REPORT, ROWS_WITHOUT_SESSIONS, Site, assert_held, head, said};
 use crate::history::entries;
 use crate::running_infra::{Answer, Infra};
-use crate::{ROWS, TestResult, refusal, refused};
+use crate::{TestResult, refusal, refused};
 
 const LIMIT: usize = 4 * 1024 * 1024;
 const LONGEST_LIST: usize = 20_000;
@@ -27,10 +27,16 @@ fn package(name: &str) -> Value {
     })
 }
 
-/// The report of a small Machine with Ubuntu.
+/// The report of a small Machine with Ubuntu, as a new request in the session of this Agent.
 pub fn good(agent: &Agent) -> Value {
+    good_in(agent, &agent.session)
+}
+
+pub fn good_in(agent: &Agent, session: &Session) -> Value {
     json!({
         "protocol_version": 1,
+        "session_id": session.id.to_string(),
+        "request_number": session.next_number(),
         "machine_id": agent.machine_id.to_string(),
         "agent_version": "0.1.0",
         "facts": {
@@ -54,6 +60,13 @@ fn with(report: &Value, place: &str, value: Value) -> TestResult<Value> {
     Ok(changed)
 }
 
+/// The same report as another request.
+fn again(report: &Value, agent: &Agent) -> Value {
+    let mut report = report.clone();
+    report["request_number"] = json!(agent.session.next_number());
+    report
+}
+
 /// The same report with this length. The Server ignores the field that it does not know.
 fn padded(report: &Value, length: usize) -> TestResult<String> {
     let mut report = report.clone();
@@ -75,7 +88,7 @@ pub async fn age(infra: &Infra, machine: Uuid, minutes: i32, seconds: i32) -> Te
 }
 
 impl Site {
-    async fn send_report(&self, shown: &CertifiedKey, report: &str) -> TestResult<Answer> {
+    async fn send_report(&self, shown: &Shown, report: &str) -> TestResult<Answer> {
         self.ask(Some(shown), ["POST", REPORT], report).await
     }
 
@@ -85,7 +98,7 @@ impl Site {
     }
 
     /// The last report as the page gets it.
-    async fn last_report(&mut self, agent: &Agent) -> TestResult<Value> {
+    pub async fn last_report(&mut self, agent: &Agent) -> TestResult<Value> {
         let answer = self.inventory(&agent.machine_id.to_string()).await?;
         assert_eq!(answer.status, 200, "{answer:?}");
         assert_eq!(answer.header("cache-control"), Some("no-store"));
@@ -93,7 +106,7 @@ impl Site {
     }
 
     /// The Server asks for a report at once.
-    async fn assert_report_is_due(&self, shown: &CertifiedKey) -> TestResult {
+    async fn assert_report_is_due(&self, shown: &Shown) -> TestResult {
         let begin = Instant::now();
         let answer = Answer::read(&said(self.begin_work(shown).await?).await?)?;
         let expected = json!({"operation": "report", "is_renewal_due": false});
@@ -102,7 +115,7 @@ impl Site {
         Ok(())
     }
 
-    async fn assert_report_is_not_due(&self, shown: &CertifiedKey) -> TestResult {
+    async fn assert_report_is_not_due(&self, shown: &Shown) -> TestResult {
         let mut held = self.begin_work(shown).await?;
         assert_held([&mut held], AT_ONCE / 2).await
     }
@@ -119,8 +132,8 @@ async fn container_a_report_is_due_at_first_and_after_55_minutes() -> TestResult
     for _ in 0..2 {
         site.assert_report_is_due(&shown).await?;
     }
-    let report = good(&agent).to_string();
-    let answer = site.send_report(&shown, &report).await?;
+    let report = good(&agent);
+    let answer = site.send_report(&shown, &report.to_string()).await?;
     assert_eq!((answer.status, answer.json()?), (200, json!({})));
     site.assert_report_is_not_due(&shown).await?;
     let seen = site.last_report(&agent).await?;
@@ -140,6 +153,7 @@ async fn container_a_report_is_due_at_first_and_after_55_minutes() -> TestResult
     age(&site.infra, agent.machine_id, -600, 0).await?;
     let ahead = site.last_report(&agent).await?;
     site.assert_report_is_due(&shown).await?;
+    let report = again(&report, &agent).to_string();
     let answer = site.send_report(&shown, &report).await?;
     assert_eq!(answer.status, 200, "{answer:?}");
     assert_ne!(site.last_report(&agent).await?, ahead);
@@ -160,39 +174,45 @@ async fn container_a_refused_report_keeps_the_last_inventory() -> TestResult {
     age(&site.infra, agent.machine_id, 7, 0).await?;
     let good = good(&agent);
     let marked = with(&good, "/facts/boot_id", json!(MARK))?;
-    let rows = site.infra.database.text(ROWS).await?;
+    // Each one is a request of its own, because a number that comes a second time is another refusal.
+    let new = |report: &Value| again(report, &agent);
+    let rows = site.infra.database.text(ROWS_WITHOUT_SESSIONS).await?;
 
     let mut short = marked.clone();
     let facts = short["facts"].as_object_mut().ok_or("no facts")?;
     facts.remove("snaps");
     let too_many = vec![package(MARK); LONGEST_LIST + 1];
     let packages = "/facts/packages/value";
-    let too_many = with(&marked, packages, json!(too_many))?.to_string();
+    let too_many = with(&new(&marked), packages, json!(too_many))?.to_string();
     assert!(too_many.len() < LIMIT, "refused because of its length");
     let long = json!(MARK.repeat(20));
     let invalid = [
         ("no JSON", format!("{MARK}=1")),
         ("no body", String::new()),
         ("only a version", json!({"protocol_version": 1}).to_string()),
-        ("no snaps", short.to_string()),
-        ("a list", json!([marked]).to_string()),
+        ("no snaps", new(&short).to_string()),
+        ("a list", json!([new(&marked)]).to_string()),
         (
             "a wrong type",
-            with(&marked, "/facts/virtual_machines", json!(MARK))?.to_string(),
+            with(&new(&marked), "/facts/virtual_machines", json!(MARK))?.to_string(),
         ),
         (
             "a control character",
-            with(&marked, "/facts/running_kernel", json!("6.8\u{0}"))?.to_string(),
+            with(&new(&marked), "/facts/running_kernel", json!("6.8\u{0}"))?.to_string(),
         ),
         (
             "a long text",
-            with(&marked, &format!("{packages}/0/name"), long)?.to_string(),
+            with(&new(&marked), &format!("{packages}/0/name"), long)?.to_string(),
         ),
         ("20,001 packages", too_many),
-        ("above 4 MiB", padded(&marked, LIMIT + 1)?),
+        ("above 4 MiB", padded(&new(&marked), LIMIT + 1)?),
     ];
-    let of_another = with(&marked, "/machine_id", json!(other.machine_id.to_string()))?;
-    let of_nobody = with(&marked, "/machine_id", json!(MARK))?;
+    let of_another = with(
+        &new(&marked),
+        "/machine_id",
+        json!(other.machine_id.to_string()),
+    )?;
+    let of_nobody = with(&new(&marked), "/machine_id", json!(MARK))?;
     let others = [
         ("the ID of another Machine", of_another.to_string()),
         ("no ID", of_nobody.to_string()),
@@ -205,7 +225,7 @@ async fn container_a_refused_report_keeps_the_last_inventory() -> TestResult {
         let answer = site.send_report(&shown, &body).await?;
         assert_eq!(refusal(&answer), refused(status, code), "{name}");
         assert!(!answer.body.contains(MARK), "{name}");
-        let is_same = site.infra.database.text(ROWS).await? == rows;
+        let is_same = site.infra.database.text(ROWS_WITHOUT_SESSIONS).await? == rows;
         assert!(is_same, "{name}: a row changed");
         let log = site.infra.log()?;
         let new: Vec<_> = log
@@ -220,7 +240,7 @@ async fn container_a_refused_report_keeps_the_last_inventory() -> TestResult {
 
     // The limits from the good side, and a newer Agent that says more.
     let longest = vec![package("bash"); LONGEST_LIST];
-    let mut newer = with(&good, packages, json!(longest))?;
+    let mut newer = with(&new(&good), packages, json!(longest))?;
     newer["protocol_version"] = json!(2);
     newer["facts"]["load"] = json!([0.5]);
     newer["facts"]["services"] = json!({"state": "unknown", "value": "too_many"});
@@ -237,7 +257,9 @@ async fn container_a_refused_report_keeps_the_last_inventory() -> TestResult {
             .as_array()
             .is_some_and(|gaps| gaps.contains(&gap))
     );
-    let answer = site.send_report(&shown, &padded(&good, LIMIT)?).await?;
+    let answer = site
+        .send_report(&shown, &padded(&new(&good), LIMIT)?)
+        .await?;
     assert_eq!(answer.status, 200, "{answer:?}");
     site.secrets.push(MARK.to_owned());
     site.stop().await
@@ -272,6 +294,7 @@ async fn container_an_older_report_never_replaces_a_newer_one() -> TestResult {
     assert_eq!(answer.status, 200, "{answer:?}");
     assert_eq!(site.last_report(&agent).await?, newer);
     // The control: the same report as a request of its own.
+    let older = report("the older one")?;
     let answer = site.send_report(&shown, &older).await?;
     assert_eq!(answer.status, 200, "{answer:?}");
     let last = site.last_report(&agent).await?;

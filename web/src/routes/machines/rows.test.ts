@@ -11,7 +11,8 @@ const machine = (name: string, is_reporting = true): Machine => ({
 	last_reported_at: null,
 	seconds_since_report: null,
 	is_reporting,
-	revoked_at: null
+	revoked_at: null,
+	conflict_since: null
 });
 const list = [machine('web-01'), machine('DB-01', false), machine('web-02', false), machine('app')];
 const names = (filter: Filter) =>
@@ -33,6 +34,20 @@ test('a revoked Machine is in To check and in Not reporting', () => {
 	const statesOf = STATES.filter((state) => fits(revoked, { ...all, state }));
 	expect(statesOf).toEqual(['all', 'to-check', 'not-reporting']);
 	expect(groupsOf([revoked], all)).toEqual([{ group: 'toCheck', rows: [revoked] }]);
+});
+
+test('a Machine in conflict is in To check, also while it still counts as reporting', () => {
+	for (const is_reporting of [true, false]) {
+		const conflict_since = '2026-03-10T09:12:00.123456Z';
+		const one = { ...machine('web-03', is_reporting), conflict_since };
+		const statesOf = STATES.filter((state) => fits(one, { ...all, state }));
+		// There is no state of its own for a conflict.
+		expect(statesOf).toEqual(['all', 'to-check', is_reporting ? 'reporting' : 'not-reporting']);
+		expect(groupsOf([one], all)).toEqual([{ group: 'toCheck', rows: [one] }]);
+		const moved = is_reporting ? 1 : 0;
+		const before = [machine('web-03', is_reporting)];
+		expect(changesOf(before, [one], all)).toEqual({ joined: 0, moved, removed: 0 });
+	}
 });
 
 test('a search finds a part of a name, without capitals and spaces around it', () => {

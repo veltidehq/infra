@@ -55,6 +55,12 @@ async fn an_agent_refuses_each_other_answer() {
             http(403, &refusal("identity_revoked")),
             "Somebody revoked this Agent in Infra. The README of Infra says how to join again.",
         ),
+        (
+            http(403, &refusal("identity_conflict")),
+            "Two Agents use this identity, so Infra accepts nothing from them. The README of Infra says how to join again.",
+        ),
+        (http(409, &refusal("session_unknown")), "session"),
+        (http(409, &refusal("session_replaced")), "session"),
         (http(403, &refusal("other_machine")), "another Machine"),
         (http(503, &refusal("not_ready")), "database"),
         (

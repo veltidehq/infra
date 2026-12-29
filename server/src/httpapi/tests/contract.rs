@@ -110,8 +110,8 @@ fn each_change_declares_its_action() {
     ] {
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
-    // The command on the host sets the password, the first start makes the identity, and an Agent joins at its own port.
-    // So no operation has these three.
+    // The command on the host sets the password, the first start makes the identity, an Agent joins at its own port, and the
+    // Server itself finds a conflict there. So no operation has these four.
     let actions = openapi::history_actions(&contract).unwrap();
     let expected = [
         "sign_in",
@@ -123,9 +123,10 @@ fn each_change_declares_its_action() {
         "machine_joined",
         "agent_revoked",
         "machine_removed",
+        "identity_conflict",
     ];
     assert_eq!(actions, expected);
-    // `infra` is the Server itself, which makes its identity with nobody there. `agent` is the Agent of a Machine.
+    // `infra` is the Server itself, which makes its identity and finds a conflict with nobody there. `agent` is the Agent of a Machine.
     let persons = openapi::history_persons(&contract).unwrap();
     let expected = [
         "local_account",

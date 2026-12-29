@@ -107,7 +107,8 @@ const machine = {
 	last_reported_at: null,
 	seconds_since_report: null,
 	is_reporting: true,
-	revoked_at: null
+	revoked_at: null,
+	conflict_since: null
 };
 const silent = {
 	...machine,
@@ -116,9 +117,10 @@ const silent = {
 	is_reporting: false
 };
 const revoked = { ...silent, revoked_at: '2026-03-10T09:12:02.000000Z' };
+const inConflict = { ...machine, conflict_since: '2026-03-10T09:12:02.000000Z' };
 
 test('the page takes a list of Machines, also an empty one', async () => {
-	for (const machines of [[], [machine, silent, revoked]]) {
+	for (const machines of [[], [machine, silent, revoked, inConflict]]) {
 		page = { machines };
 		expect(await getMachines()).toEqual({ data: page });
 	}
@@ -133,6 +135,8 @@ test.each([
 	['is_reporting', { machines: [{ ...machine, is_reporting: undefined }] }],
 	['revoked_at', { machines: [{ ...machine, revoked_at: 'no time' }] }],
 	['revoked_at (missing)', { machines: [{ ...machine, revoked_at: undefined }] }],
+	['conflict_since', { machines: [{ ...machine, conflict_since: 'no time' }] }],
+	['conflict_since (missing)', { machines: [{ ...machine, conflict_since: undefined }] }],
 	['list', { machines: machine }]
 ])('the page refuses Machines with a wrong %s', async (_, answer) => {
 	page = answer;

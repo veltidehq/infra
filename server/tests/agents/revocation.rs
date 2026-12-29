@@ -2,16 +2,16 @@
 
 use std::time::Instant;
 
-use rustls::sign::CertifiedKey;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
 use super::ending::End;
 use super::report::good;
 use super::saving::wait_for_lock;
+use super::session::Shown;
 use super::{
     AT_ONCE, Agent, Connection, HOLD, RENEWAL, REPORT, Site, UNKNOWN, WORK, assert_held,
-    assert_no_work, body, head, renewed, said,
+    assert_no_work, head, renewed, said,
 };
 use crate::history::entries;
 use crate::running_infra::Answer;
@@ -22,15 +22,18 @@ const NOW: &str = "SELECT clock_timestamp()::text";
 /// In the form of the API, and only when the clock of the database gave it after `$2`.
 const REVOKED_SINCE: &str = "SELECT to_char(revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
     FROM machines.identities WHERE id = $1 AND revoked_at BETWEEN $2::timestamptz AND clock_timestamp()";
+/// The clock of the database was an hour ahead at the revocation, and somebody corrected it since.
+const REVOKED_AHEAD: &str = "UPDATE machines.identities SET revoked_at = now() + interval '1 hour'
+    WHERE revoked_at IS NOT NULL";
 pub fn revoked() -> (u16, String) {
     refused(403, "identity_revoked")
 }
 
 impl Site {
     /// Sends the head and the first half of the body, which the Server then waits for. Gives the other half.
-    async fn begin_slowly<'a>(
+    pub async fn begin_slowly<'a>(
         &self,
-        shown: &CertifiedKey,
+        shown: &Shown,
         path: &str,
         body: &'a str,
     ) -> TestResult<(Connection, &'a str)> {
@@ -44,7 +47,7 @@ impl Site {
     }
 
     /// The Machine of this Agent, as the page gets it.
-    async fn listed_of(&mut self, agent: &Agent) -> TestResult<Value> {
+    pub async fn listed_of(&mut self, agent: &Agent) -> TestResult<Value> {
         let list = self.browser.get("/api/v1/machines").await?.json()?;
         let mut machines = list["machines"].as_array().into_iter().flatten();
         let id = agent.machine_id.to_string();
@@ -69,9 +72,13 @@ async fn container_a_revoked_agent_is_refused_at_each_address() -> TestResult {
     for (name, shown) in [("valid", &agent.shown()?), ("expired", &expired)] {
         for path in [WORK, RENEWAL, REPORT, UNKNOWN] {
             let before = site.infra.log()?;
-            let body = if path == REPORT { &report } else { &body() };
+            let body = if path == REPORT {
+                report.clone()
+            } else {
+                shown.body()
+            };
             let begin = Instant::now();
-            let answer = site.ask(Some(shown), ["POST", path], body).await?;
+            let answer = site.ask(Some(shown), ["POST", path], &body).await?;
             assert_eq!(refusal(&answer), revoked(), "{name}: {path}");
             let time = begin.elapsed();
             assert!(time < AT_ONCE, "{name}: {path} waited for {time:?}");
@@ -113,7 +120,9 @@ async fn container_a_revoked_agent_is_refused_at_each_address() -> TestResult {
 
     for other in &others {
         let shown = other.shown()?;
-        let answer = site.ask(Some(&shown), ["POST", RENEWAL], &body()).await?;
+        let answer = site
+            .ask(Some(&shown), ["POST", RENEWAL], &shown.body())
+            .await?;
         renewed(&answer)?;
         let report = good(other).to_string();
         let answer = site.ask(Some(&shown), ["POST", REPORT], &report).await?;
@@ -131,6 +140,15 @@ async fn container_a_revoked_agent_is_refused_at_each_address() -> TestResult {
     for path in [WORK, RENEWAL] {
         let refusal = site.refusal(&agent.shown()?, path).await?;
         assert_eq!(refusal, revoked(), "{path} after a new start");
+    }
+    site.infra.database.change(REVOKED_AHEAD).await?;
+    for path in [WORK, RENEWAL, REPORT] {
+        let refusal = site.refusal(&agent.shown()?, path).await?;
+        assert_eq!(
+            refusal,
+            revoked(),
+            "{path} with an end that is still to come"
+        );
     }
     site.stop().await
 }
@@ -158,7 +176,7 @@ async fn container_a_request_that_waits_for_work_ends_with_the_refusal() -> Test
 async fn container_a_request_with_a_slow_body_gets_nothing_after_the_revocation() -> TestResult {
     let mut site = Site::start("revoked_and_slow").await?;
     let own = Signer::of(&site.infra).await?;
-    let small: fn(&Agent) -> String = |_| body();
+    let small: fn(&Agent) -> String = |agent| agent.session.body();
     let report: fn(&Agent) -> String = |agent| good(agent).to_string();
     let unreadable: fn(&Agent) -> String = |_| "{}".to_owned();
     let cases = [

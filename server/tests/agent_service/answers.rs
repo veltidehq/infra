@@ -15,6 +15,7 @@ use crate::machine_container::{FOLDER, IDENTITY};
 use crate::running_infra::{Database, guard};
 use crate::signer::{DAY, Fields, HOUR, Signer};
 
+const SESSION: &str = "/agent/v1/session";
 const WORK: &str = "/agent/v1/work";
 const NOT_RENEWED: &str = "the Agent has no new certificate";
 const RENEWED: &str = "the Agent has a new certificate";
@@ -26,6 +27,20 @@ const SLACK: Duration = Duration::from_millis(1500);
 fn work(is_renewal_due: bool) -> Answer {
     let body = json!({"operation": null, "is_renewal_due": is_renewal_due});
     (200, body.to_string())
+}
+
+/// The good answer to the first request of each start.
+fn opened() -> Answer {
+    (200, "{}".to_owned())
+}
+
+/// The session and the number of a request, which has no other field but its version.
+fn session_and_number(asked: &Asked) -> TestResult<(String, u64)> {
+    let session = asked.body["session_id"].as_str().ok_or("no session")?;
+    let number = asked.body["request_number"].as_u64().ok_or("no number")?;
+    let expected = json!({"protocol_version": 1, "session_id": session, "request_number": number});
+    assert_eq!(asked.body, expected, "{}", asked.path);
+    Ok((session.to_owned(), number))
 }
 
 async fn authority(database: &Database) -> TestResult<Vec<u8>> {
@@ -56,7 +71,10 @@ async fn container_an_agent_refuses_an_unknown_operation_or_field() -> TestResul
     // After one good answer, one more that the Agent refuses.
     let again = good + bad + 1;
     let mut number = 0;
-    let answer = move |_: &Asked| {
+    let answer = move |asked: &Asked| {
+        if asked.path == SESSION {
+            return opened();
+        }
         let place = if number == again { good } else { number };
         number += 1;
         match refused.get(place.wrapping_sub(good)) {
@@ -66,11 +84,17 @@ async fn container_an_agent_refuses_an_unknown_operation_or_field() -> TestResul
     };
     let mut server = ScriptedServer::start(&infra.agent_port, &signer, authority, answer).await?;
     let agent = Running::start(&machine)?;
+    let first = server.next().await?;
+    assert_eq!(first.path, SESSION);
+    let (session, mut last_number) = session_and_number(&first)?;
     let mut times = Vec::new();
     for number in 0..again + 2 {
         let asked = server.next().await?;
         assert_eq!(asked.path, WORK, "request {number}");
-        assert_eq!(asked.body, json!({"protocol_version": 1}), "{number}");
+        let (same, next_number) = session_and_number(&asked)?;
+        assert_eq!(same, session, "request {number}");
+        assert!(next_number > last_number, "{number}: {next_number}");
+        last_number = next_number;
         let is_own = asked.certificate == identity.certificate()?;
         assert!(is_own, "request {number} with another certificate");
         times.push(asked.at);
@@ -131,7 +155,9 @@ async fn container_an_agent_renews_when_its_server_says_so() -> TestResult {
     let (gives_a_good_one, says_expired) = (is_good.clone(), is_expired.clone());
     let renewed = old.with(&new);
     let answer = move |asked: &Asked| {
-        if asked.path == RENEWAL {
+        if asked.path == SESSION {
+            opened()
+        } else if asked.path == RENEWAL {
             let is_good = is_good.load(Ordering::Relaxed);
             let certificate = if is_good { &new } else { &of_another_key };
             (200, json!({"certificate": pem(certificate)}).to_string())
@@ -146,10 +172,16 @@ async fn container_an_agent_renews_when_its_server_says_so() -> TestResult {
     let mut server = ScriptedServer::start(&infra.agent_port, &signer, authority, answer).await?;
     let agent = Running::start(&machine)?;
 
-    let first = server.next().await?;
-    let second = server.next().await?;
-    assert_eq!((&*first.path, &*second.path), (WORK, RENEWAL));
-    assert_eq!(second.body, json!({"protocol_version": 1}));
+    let mut paths = Vec::new();
+    let mut sessions = Vec::new();
+    for _ in 0..3 {
+        let asked = server.next().await?;
+        sessions.push(session_and_number(&asked)?.0);
+        paths.push(asked.path);
+    }
+    assert_eq!(paths, [SESSION, WORK, RENEWAL]);
+    sessions.dedup();
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
     // This request comes after the certificate of another key, which changes nothing, in the file and in the memory.
     let old_certificate = old.certificate()?;
     let third = server.next().await?;

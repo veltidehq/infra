@@ -1,7 +1,10 @@
 //! Agents that joined: what the Agent port answers to a certificate, when it asks for a report and what it does with one, how
-//! long it holds a request, its limits, which Machines do not report, and what stays of one that somebody revoked or removed.
+//! long it holds a request, its limits, their sessions, two Agents with one identity, which Machines do not report, and what
+//! stays of one that somebody revoked or removed.
 
 mod certificate;
+mod conflict;
+mod conflict_meanwhile;
 mod ending;
 mod identity;
 mod limits;
@@ -11,6 +14,8 @@ mod report;
 mod reporting;
 mod revocation;
 mod saving;
+mod session;
+mod sessions;
 mod unreadable;
 mod work;
 
@@ -19,7 +24,6 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use rcgen::KeyPair;
-use rustls::sign::CertifiedKey;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -29,11 +33,12 @@ use uuid::Uuid;
 
 use crate::joining::{NewProof, new_proof};
 use crate::machines;
-use crate::pretend_agent::{PretendAgent, SERVER_NAME, settings, shake_hands_with, shown};
+use crate::pretend_agent::{PretendAgent, SERVER_NAME, settings, shake_hands_with};
 use crate::running_infra::{Answer, Browser, Infra, forms_in_a_log};
-use crate::signer::{Fields, Signer};
 use crate::{TestResult, refusal, secrets, signed_in_browser};
+use session::{Session, Shown};
 
+const SESSION: &str = "/agent/v1/session";
 const WORK: &str = "/agent/v1/work";
 const RENEWAL: &str = "/agent/v1/renewal";
 const REPORT: &str = "/agent/v1/report";
@@ -47,12 +52,14 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(100);
 const AT_ONCE: Duration = Duration::from_secs(5);
 const IDENTITY: &str = "SELECT id FROM machines.identities WHERE machine_id = $1";
 
-type Connection = TlsStream<TcpStream>;
+/// The rows of `crate::ROWS` without the sessions: a request that Infra refuses can still note its number there.
+const ROWS_WITHOUT_SESSIONS: &str = "SELECT coalesce(string_agg(query_to_xml(\
+        format('SELECT xmin, * FROM %I.%I', schemaname, tablename), true, false, '')::text, \
+        '' ORDER BY schemaname, tablename), '') \
+    FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') \
+        AND tablename NOT IN ('server_presence', 'agent_sessions')";
 
-/// The body that an Agent of version 1 sends with each request.
-fn body() -> String {
-    json!({"protocol_version": 1}).to_string()
-}
+type Connection = TlsStream<TcpStream>;
 
 /// An Agent that joined, with all that its Machine keeps.
 struct Agent {
@@ -61,17 +68,7 @@ struct Agent {
     key: KeyPair,
     /// X.509 in DER.
     certificate: Vec<u8>,
-}
-
-impl Agent {
-    fn shown(&self) -> TestResult<CertifiedKey> {
-        shown(&[&self.certificate], &self.key)
-    }
-
-    /// The key of this Agent with another certificate.
-    fn shown_with(&self, signer: &Signer, fields: &Fields) -> TestResult<CertifiedKey> {
-        shown(&[&signer.sign(fields, &self.key)?], &self.key)
-    }
+    session: Session,
 }
 
 /// A running Server with a proof, the Agents that joined it, and each secret that its log must not have.
@@ -110,18 +107,23 @@ impl Site {
         Ok(agent)
     }
 
+    /// An Agent that joined and opened its session.
     async fn join_only(&mut self, name: &str) -> TestResult<Agent> {
         let (agent, joined) = machines::join(&self.infra, &self.proof.token, name).await?;
         self.secrets.extend(agent.secrets());
         self.keep_secret(&joined.certificate);
         let PretendAgent { key, .. } = agent;
         let identity = sqlx::query_scalar(IDENTITY).bind(joined.machine_id);
-        Ok(Agent {
+        let agent = Agent {
             machine_id: joined.machine_id,
             identity: identity.fetch_one(&self.infra.database.pool).await?,
             key,
             certificate: joined.certificate,
-        })
+            session: Session::new(),
+        };
+        // NOTE: `sessions.rs` checks this answer. Without the session, each later request here fails with `session_unknown`.
+        self.open(&agent.shown()?).await?;
+        Ok(agent)
     }
 
     /// The log must not have this certificate, also not a whole line of its PEM text.
@@ -133,15 +135,16 @@ impl Site {
         self.secrets.extend(forms_in_a_log(certificate));
     }
 
-    async fn connect(&self, shown: Option<&CertifiedKey>) -> TestResult<Connection> {
+    async fn connect(&self, shown: Option<&Shown>) -> TestResult<Connection> {
         let stream = TcpStream::connect(&self.infra.agent_port).await?;
+        let shown = shown.map(|shown| &shown.certificate);
         shake_hands_with(stream, settings(&self.authority, shown)?).await
     }
 
     /// Sends a request and does not wait for its answer.
     async fn begin(
         &self,
-        shown: Option<&CertifiedKey>,
+        shown: Option<&Shown>,
         [method, path]: [&str; 2],
         body: &str,
     ) -> TestResult<Connection> {
@@ -154,14 +157,14 @@ impl Site {
     }
 
     /// Asks for work as an Agent of version 1 does.
-    async fn begin_work(&self, shown: &CertifiedKey) -> TestResult<Connection> {
-        self.begin(Some(shown), ["POST", WORK], &body()).await
+    async fn begin_work(&self, shown: &Shown) -> TestResult<Connection> {
+        self.begin(Some(shown), ["POST", WORK], &shown.body()).await
     }
 
     /// The whole text that came for this request, which is empty when the Server ended the connection without one.
     async fn say(
         &self,
-        shown: Option<&CertifiedKey>,
+        shown: Option<&Shown>,
         request: [&str; 2],
         body: &str,
     ) -> TestResult<String> {
@@ -170,7 +173,7 @@ impl Site {
 
     async fn ask(
         &self,
-        shown: Option<&CertifiedKey>,
+        shown: Option<&Shown>,
         request: [&str; 2],
         body: &str,
     ) -> TestResult<Answer> {
@@ -178,7 +181,7 @@ impl Site {
     }
 
     /// The answer to a request whose body never comes. It must come at once.
-    async fn ask_without_body(&self, shown: &CertifiedKey, path: &str) -> TestResult<Answer> {
+    async fn ask_without_body(&self, shown: &Shown, path: &str) -> TestResult<Answer> {
         let begin = Instant::now();
         let mut stream = self.connect(Some(shown)).await?;
         let head = head("POST", path, 1000);
@@ -190,8 +193,8 @@ impl Site {
     }
 
     /// The status and the code of a request in version 1 that the Server refuses.
-    async fn refusal(&self, shown: &CertifiedKey, path: &str) -> TestResult<(u16, String)> {
-        let answer = self.ask(Some(shown), ["POST", path], &body()).await?;
+    async fn refusal(&self, shown: &Shown, path: &str) -> TestResult<(u16, String)> {
+        let answer = self.ask(Some(shown), ["POST", path], &shown.body()).await?;
         Ok(refusal(&answer))
     }
 

@@ -1,6 +1,14 @@
 // Browser tests: another person revokes or removes a Machine while its row, its page or a confirmation is open.
 import type { Page } from '@playwright/test';
-import { type Server, answers, expect, expectSeen, hold, test } from './built-interface';
+import {
+	type Server,
+	administrator,
+	answers,
+	expect,
+	expectSeen,
+	hold,
+	test
+} from './built-interface';
 import { NOW } from './join-proofs';
 import { letTimePass, machine, report, reportedAgo, revoked, stopAsking } from './machines';
 
@@ -82,6 +90,52 @@ test('the date is the one of the revocation, and not of the last report', async 
 	await expect(rows(page).first()).toHaveText(/^\s*web-01\s*Agent revoked on 12 March 2026\s*$/);
 });
 
+test('a Machine that never reported has the date of its revocation too', async ({
+	page,
+	server
+}) => {
+	server.machines.all = [revoked(machine('web-01'))];
+	await open(page, '/machines');
+	await expect(rows(page)).toHaveText([/^\s*web-01\s*Agent revoked on 10 March 2026\s*$/]);
+});
+
+test.describe('in a time zone that is behind UTC', () => {
+	test.use({ timezoneId: 'America/New_York' });
+
+	test('the page and the row have the same day of the revocation', async ({ page, server }) => {
+		const [first] = plant(server);
+		server.machines.revoke(first);
+		await open(page, `/machines/${first}`);
+		await expectSeen(detail(page).getByText(REVOKED, { exact: true }));
+		await expect(rows(page).first()).toContainText('Agent revoked on 10 March 2026');
+	});
+});
+
+test('an old sign-in is sufficient to revoke and to remove', async ({ page, server }) => {
+	server.session = { ...administrator, is_recent: false };
+	const [first] = plant(server);
+	await open(page, `/machines/${first}`, false);
+	await choose(page, 'Revoke the Agent');
+	await detail(page).getByRole('button', { name: 'Confirm' }).click();
+	await expect(detail(page).getByText(REVOKED, { exact: true })).toBeFocused();
+	await choose(page, 'Remove the Machine');
+	await detail(page).getByRole('button', { name: 'Confirm' }).click();
+	await expect(rows(page)).toHaveCount(2);
+});
+
+test('an own removal leaves the row of another Machine with the same name', async ({
+	page,
+	server
+}) => {
+	const [first] = plant(server);
+	server.machines.all.push(machine('web-01'));
+	await open(page, `/machines/${first}`, false);
+	await choose(page, 'Remove the Machine');
+	await detail(page).getByRole('button', { name: 'Confirm' }).click();
+	await expect(rows(page)).toHaveCount(3);
+	await expect(rows(page)).toContainText(['web-02', 'web-03', 'web-01']);
+});
+
 test('a confirmation does not go on to the next Machine that the person opens', async ({
 	page,
 	server
@@ -110,11 +164,17 @@ test('a slow list after an own revocation takes no focus on the page that the pe
 	await detail(page).getByRole('button', { name: 'Confirm' }).click();
 	await expect.poll(() => server.machines.asked).toBe(asked + 1);
 	expect(server.machines.revocations).toEqual([first]);
+	// Until the new list is there, nothing looks as before the revocation.
+	await expect(detail(page).getByRole('button', { name: 'Confirm' })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(detail(page).getByRole('button', { name: /^More/ })).toHaveCount(0);
 	await page.clock.resume();
 	await rows(page).nth(1).getByRole('link').click();
 	await expectSeen(detail(page).getByRole('heading', { level: 2, name: 'web-02' }));
 	const search = list(page).getByRole('searchbox');
 	await search.focus();
+	// The page asks again only after the slow question ended.
+	expect(server.machines.asked).toBe(asked + 1);
 	slow.release();
 	await expect(rows(page).first()).toContainText('Agent revoked on');
 	await page.evaluate(() => new Promise(requestAnimationFrame));

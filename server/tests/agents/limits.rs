@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use tokio::io::AsyncWriteExt;
 
-use super::{AT_ONCE, RENEWAL, Site, WORK, assert_held, body, head, renewed, said};
+use super::{AT_ONCE, RENEWAL, Site, WORK, assert_held, head, renewed, said};
 use crate::TestResult;
 
 /// The places for all connections that showed no certificate yet.
@@ -50,12 +50,16 @@ async fn container_one_agent_has_at_most_10_connections() -> TestResult {
     assert_held(&mut waiting, Duration::from_secs(1)).await?;
     for path in [WORK, RENEWAL] {
         let begin = Instant::now();
-        let said = site.say(Some(&shown), ["POST", path], &body()).await?;
+        let said = site
+            .say(Some(&shown), ["POST", path], &shown.body())
+            .await?;
         assert_eq!(said, "", "connection 11 has an answer: {path}");
         let time = begin.elapsed();
         assert!(time < AT_ONCE, "connection 11 ended after {time:?}");
     }
-    let answer = site.ask(Some(&other), ["POST", RENEWAL], &body()).await?;
+    let answer = site
+        .ask(Some(&other), ["POST", RENEWAL], &other.body())
+        .await?;
     renewed(&answer)?;
     assert_held(&mut waiting, Duration::from_millis(20)).await?;
 
@@ -63,7 +67,11 @@ async fn container_one_agent_has_at_most_10_connections() -> TestResult {
     drop(waiting.pop());
     let begin = Instant::now();
     let renewal = ["POST", RENEWAL];
-    while site.say(Some(&shown), renewal, &body()).await?.is_empty() {
+    while site
+        .say(Some(&shown), renewal, &shown.body())
+        .await?
+        .is_empty()
+    {
         let time = begin.elapsed();
         assert!(time < AT_ONCE, "the place is still taken after {time:?}");
     }

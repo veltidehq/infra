@@ -22,7 +22,7 @@ pub struct Exception {
 }
 
 /// NOTE: a table for data that is no change by a person, for example the reports of an Agent, needs a row here.
-const EXCEPTIONS: [Exception; 8] = [
+const EXCEPTIONS: [Exception; 11] = [
     Exception {
         table: "access.local_accounts",
         change: "UPDATE",
@@ -46,6 +46,24 @@ const EXCEPTIONS: [Exception; 8] = [
         change: "UPDATE",
         columns: &["last_reported_at"],
         reason: "the time of a report of an Agent",
+    },
+    Exception {
+        table: "machines.agent_sessions",
+        change: "INSERT",
+        columns: &[],
+        reason: "a start of an Agent, which is no change by a person",
+    },
+    Exception {
+        table: "machines.agent_sessions",
+        change: "UPDATE",
+        columns: &["replaced_at", "used_numbers"],
+        reason: "the number of each request of an Agent, and the end of a session after the next start",
+    },
+    Exception {
+        table: "machines.agent_sessions",
+        change: "DELETE",
+        columns: &[],
+        reason: "a session that another one replaced long ago",
     },
     Exception {
         table: "machines.server_presence",

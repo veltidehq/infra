@@ -11,7 +11,15 @@ import {
 	test
 } from './built-interface';
 import { NOW } from './join-proofs';
-import { type Report, installed, letTimePass, machine, report, reportedAgo } from './machines';
+import {
+	type Report,
+	inConflict,
+	installed,
+	letTimePass,
+	machine,
+	report,
+	reportedAgo
+} from './machines';
 
 const longest = 'a'.repeat(64);
 const start = [
@@ -223,6 +231,23 @@ for (const theme of ['light', 'dark']) {
 				await letTimePass(page);
 				await expect(rows(page).last()).toContainText('Removed');
 				await expectState(page, 'a revoked and a removed Machine in the list', 0);
+			});
+
+			test('WCAG 2.2 AA: a Machine whose identity two Agents use', async ({ page, server }) => {
+				const [first, second] = [reportedAgo(machine(longest), 5), machine('web-02')];
+				server.machines.all = [inConflict(first), inConflict(second)];
+				server.machines.reports.set(first.id, report());
+				await page.goto('/machines');
+				await expect(rows(page).getByText('Two Agents use this identity')).toHaveCount(2);
+				await expectState(page, 'two Machines in conflict in the list', 0);
+				// On a wide window, the open row has another background.
+				await page.goto(`/machines/${first.id}`);
+				await expect(page.locator('main ol')).toBeVisible();
+				await expect(page.getByText('What you see is from then.')).toBeVisible();
+				await expectState(page, 'the page of a Machine in conflict with old facts', 0);
+				await page.goto(`/machines/${second.id}`);
+				await expect(page.locator('main ol')).toBeVisible();
+				await expectState(page, 'the page of a Machine in conflict without a report', 0);
 			});
 
 			test('WCAG 2.2 AA: no right, no answer yet and a failure', async ({ page, server }) => {

@@ -11,6 +11,8 @@ use crate::read;
 fn report() -> Value {
     json!({
         "protocol_version": 1,
+        "session_id": "another ID",
+        "request_number": 7,
         "machine_id": "an ID",
         "agent_version": "0.1.0",
         "facts": {
@@ -111,6 +113,8 @@ fn a_report_has_only_these_fields() {
         ".facts.virtual_machines",
         ".machine_id",
         ".protocol_version",
+        ".request_number",
+        ".session_id",
     ];
     let found: Vec<_> = found.iter().map(String::as_str).collect();
     assert_eq!(found, expected);
@@ -146,6 +150,8 @@ fn a_report_without_a_field_or_with_a_wrong_type_is_refused() {
     assert!(is_permitted(&with("/facts/managed_node", json!(null))));
     for (place, field) in [
         ("", "machine_id"),
+        ("", "session_id"),
+        ("", "request_number"),
         ("", "facts"),
         ("/facts", "managed_node"),
         ("/facts", "snaps"),
@@ -160,6 +166,9 @@ fn a_report_without_a_field_or_with_a_wrong_type_is_refused() {
     }
     for (place, value) in [
         ("/protocol_version", json!(0)),
+        ("/session_id", json!(7)),
+        ("/request_number", json!(-1)),
+        ("/request_number", json!("7")),
         ("/facts/virtual_machines", json!(-1)),
         ("/facts/virtual_machines", json!("2")),
         ("/facts/boot_id", json!(null)),

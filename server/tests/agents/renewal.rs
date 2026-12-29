@@ -6,15 +6,15 @@ use serde_json::json;
 use x509_parser::parse_x509_certificate;
 
 use super::{
-    AT_ONCE, HOLD, RENEWAL, REPORT, Site, UNKNOWN, WORK, assert_held, assert_no_work, body,
-    renewed, said,
+    AT_ONCE, HOLD, RENEWAL, REPORT, ROWS_WITHOUT_SESSIONS, SESSION, Site, UNKNOWN, WORK,
+    assert_held, assert_no_work, renewed, said,
 };
 use crate::history::entries;
 use crate::machines::assert_set_by_the_server;
-use crate::pretend_agent::{JOIN, Joined, shown};
+use crate::pretend_agent::{JOIN, Joined};
 use crate::running_infra::Answer;
 use crate::signer::{DAY, Fields, Signer};
-use crate::{ROWS, TestResult, refusal, refused};
+use crate::{TestResult, refusal, refused};
 
 #[tokio::test]
 async fn container_an_expired_certificate_opens_only_the_renewal() -> TestResult {
@@ -38,6 +38,7 @@ async fn container_an_expired_certificate_opens_only_the_renewal() -> TestResult
         for request in [
             ["POST", WORK],
             ["GET", WORK],
+            ["POST", SESSION],
             ["GET", RENEWAL],
             ["POST", with_a_query.as_str()],
             ["GET", JOIN],
@@ -45,7 +46,7 @@ async fn container_an_expired_certificate_opens_only_the_renewal() -> TestResult
             ["GET", "/healthz"],
         ] {
             let begin = Instant::now();
-            let answer = site.ask(Some(&expired), request, &body()).await?;
+            let answer = site.ask(Some(&expired), request, &expired.body()).await?;
             let expected = refused(401, "certificate_expired");
             assert_eq!(refusal(&answer), expected, "{request:?}");
             let time = begin.elapsed();
@@ -53,8 +54,10 @@ async fn container_an_expired_certificate_opens_only_the_renewal() -> TestResult
         }
         let answer = site.ask_without_body(&expired, WORK).await?;
         assert_eq!(refusal(&answer), refused(401, "certificate_expired"));
-        let answer = site.ask(Some(&expired), ["POST", RENEWAL], &body()).await?;
-        let new = shown(&[&renewed(&answer)?], &agent.key)?;
+        let answer = site
+            .ask(Some(&expired), ["POST", RENEWAL], &expired.body())
+            .await?;
+        let new = agent.shown_as(&[&renewed(&answer)?], &agent.key)?;
         let mut waiting = site.begin_work(&new).await?;
         assert_held([&mut waiting], AT_ONCE / 5).await?;
         // The other requests are the ones of a good certificate again.
@@ -82,7 +85,7 @@ async fn container_a_renewal_changes_only_the_end_date() -> TestResult {
     let agent = site.join("web-01").await?;
     let other = site.join("web-02").await?;
     let own = Signer::of(&site.infra).await?;
-    let rows = site.infra.database.text(ROWS).await?;
+    let rows = site.infra.database.text(ROWS_WITHOUT_SESSIONS).await?;
     let written = entries(&site.infra).await?;
     let machine = agent.machine_id.to_string();
     let lines_with_the_machine = |log: &str| log.matches(&machine).count();
@@ -90,6 +93,8 @@ async fn container_a_renewal_changes_only_the_end_date() -> TestResult {
     // The message names another Machine, and nothing in it counts.
     let greedy = json!({
         "protocol_version": 1,
+        "session_id": agent.session.id.to_string(),
+        "request_number": agent.session.next_number(),
         "machine_id": other.machine_id.to_string(),
         "identity_id": other.identity.to_string(),
         "generation": 7,
@@ -98,7 +103,10 @@ async fn container_a_renewal_changes_only_the_end_date() -> TestResult {
     });
     let mut serials = vec![dates(&agent.certificate)?.2];
     // The second one is what an Agent does that lost the first answer.
-    for (number, body) in [greedy.to_string(), body()].iter().enumerate() {
+    for (number, body) in [greedy.to_string(), agent.session.body()]
+        .iter()
+        .enumerate()
+    {
         let before = site.infra.log()?;
         let shown = agent.shown()?;
         let answer = site.ask(Some(&shown), ["POST", RENEWAL], body).await?;
@@ -123,15 +131,17 @@ async fn container_a_renewal_changes_only_the_end_date() -> TestResult {
 
     // An old begin date stays too. A Server clock that was ahead must not give each Agent one in the future.
     let old = own.sign(&Fields::of_an_expired_agent(agent.identity, 1)?, &agent.key)?;
-    let shown = shown(&[&old], &agent.key)?;
-    let answer = site.ask(Some(&shown), ["POST", RENEWAL], &body()).await?;
+    let shown = agent.shown_as(&[&old], &agent.key)?;
+    let answer = site
+        .ask(Some(&shown), ["POST", RENEWAL], &shown.body())
+        .await?;
     let (begin, end, _) = dates(&renewed(&answer)?)?;
     let (old_begin, old_end, _) = dates(&old)?;
     assert_eq!(begin, old_begin);
     let gained = end - old_end - 91 * DAY;
     assert!(gained.abs() <= 60, "{gained} s beside 90 days from now");
 
-    let is_same = site.infra.database.text(ROWS).await? == rows;
+    let is_same = site.infra.database.text(ROWS_WITHOUT_SESSIONS).await? == rows;
     assert!(is_same, "a renewal changed a row");
     assert_eq!(entries(&site.infra).await?, written, "a renewal");
     site.stop().await

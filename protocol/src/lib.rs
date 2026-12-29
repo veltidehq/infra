@@ -110,7 +110,7 @@ mod tests {
         AgentRequest, JoinAnswer, JoinRequest, PROTOCOL_VERSION, RenewalAnswer, WorkAnswer,
         is_machine_name, read,
     };
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn the_five_operations_keep_their_names() {
@@ -161,15 +161,31 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_says_only_its_version() {
-        let request = AgentRequest {
-            protocol_version: PROTOCOL_VERSION,
-        };
-        assert_eq!(json!(request), json!({"protocol_version": 1}));
-        let is_read = |text: &str| read::<AgentRequest>(text.as_bytes()).is_some();
-        assert!(is_read(r#" {"protocol_version": 2, "later": {}}"#));
-        for text in ["", "{}", "[1]", "1", r#"{"protocol_version": 0}"#] {
-            assert!(!is_read(text), "{text}");
+    fn an_agent_says_only_its_version_its_session_and_a_number() {
+        let sent = json!({"protocol_version": 1, "session_id": "an ID", "request_number": 7});
+        let read = |request: &Value| read::<AgentRequest>(request.to_string().as_bytes());
+        let request = read(&sent).unwrap();
+        assert_eq!(json!(request), sent);
+        let mut newer = sent.clone();
+        newer["protocol_version"] = json!(2);
+        newer["later"] = json!({});
+        assert!(read(&newer).is_some());
+        for (field, wrong) in [
+            ("protocol_version", json!(0)),
+            ("session_id", json!(7)),
+            ("session_id", json!(null)),
+            ("request_number", json!(-1)),
+            ("request_number", json!("7")),
+            ("request_number", json!(null)),
+        ] {
+            let mut request = sent.clone();
+            request[field] = wrong.clone();
+            assert!(read(&request).is_none(), "{field}: {wrong}");
+            request.as_object_mut().unwrap().remove(field);
+            assert!(read(&request).is_none(), "without {field}");
+        }
+        for other in [json!({}), json!([1, "an ID", 7]), json!(1)] {
+            assert!(read(&other).is_none(), "{other}");
         }
     }
 

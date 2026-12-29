@@ -6,17 +6,17 @@ use infra_protocol::Report;
 
 use super::*;
 
-fn report_is_due(is_renewal_due: bool) -> Answer {
+pub fn report_is_due(is_renewal_due: bool) -> Answer {
     let body = json!({"operation": "report", "is_renewal_due": is_renewal_due});
     Answer::Text(http(200, &body.to_string()))
 }
 
-fn arrived() -> Answer {
+pub fn arrived() -> Answer {
     Answer::Text(http(200, "{}"))
 }
 
 /// The path and the body of a request.
-fn request(heard: &Heard) -> (String, String) {
+pub fn request(heard: &Heard) -> (String, String) {
     let said = String::from_utf8(heard.said.clone()).unwrap();
     let (head, body) = said.split_once("\r\n\r\n").unwrap();
     let path = head.split(' ').nth(1).unwrap();
@@ -27,9 +27,9 @@ fn paths(heard: &[Heard]) -> Vec<String> {
     heard.iter().map(|heard| request(heard).0).collect()
 }
 
-const WORK: &str = "/agent/v1/work";
-const REPORT: &str = "/agent/v1/report";
-const RENEWAL: &str = "/agent/v1/renewal";
+pub const WORK: &str = "/agent/v1/work";
+pub const REPORT: &str = "/agent/v1/report";
+pub const RENEWAL: &str = "/agent/v1/renewal";
 
 #[tokio::test]
 async fn the_agent_reports_at_once_and_then_asks_for_work_again() {
@@ -41,8 +41,8 @@ async fn the_agent_reports_at_once_and_then_asks_for_work_again() {
         report_is_due(false),
         arrived(),
     ];
-    let server = ServerOfAgents::start(&authority, answers);
-    let mut agent = agent(&place, &authority, &key, &server.address);
+    let server = start_server(&authority, answers);
+    let mut agent = agent(&place, &authority, &key, &server.address).await;
     let (mut log, lines) = (Log::default(), Lines::default());
     let _follows = lines.follow();
     let mut waits = Vec::new();
@@ -57,8 +57,8 @@ async fn the_agent_reports_at_once_and_then_asks_for_work_again() {
     lines.assert_has_no_secret(&agent);
 
     let heard = server.heard.await.unwrap();
-    assert_eq!(paths(&heard), [WORK, REPORT, WORK, WORK, REPORT]);
-    let (_, body) = request(&heard[1]);
+    assert_eq!(paths(&heard[1..]), [WORK, REPORT, WORK, WORK, REPORT]);
+    let (_, body) = request(&heard[2]);
     let report: Report = infra_protocol::read(body.as_bytes()).unwrap();
     assert!(report.is_permitted());
     assert_eq!(report.machine_id, agent.identity.machine_id);
@@ -84,8 +84,8 @@ async fn the_waits_grow_until_a_report_arrives() {
         work(false),
     ];
     let count = answers.len();
-    let server = ServerOfAgents::start(&authority, answers);
-    let mut agent = agent(&place, &authority, &key, &server.address);
+    let server = start_server(&authority, answers);
+    let mut agent = agent(&place, &authority, &key, &server.address).await;
     let (mut log, lines) = (Log::default(), Lines::default());
     let _follows = lines.follow();
     let mut states = Vec::new();
@@ -123,8 +123,8 @@ async fn a_report_and_a_renewal_do_not_wait_for_each_other() {
         renewal(&new),
     ];
     let count = answers.len();
-    let server = ServerOfAgents::start(&authority, answers);
-    let mut agent = agent(&place, &authority, &key, &server.address);
+    let server = start_server(&authority, answers);
+    let mut agent = agent(&place, &authority, &key, &server.address).await;
     for _ in 0..count {
         agent.step(&mut Log::default()).await;
     }
@@ -132,7 +132,7 @@ async fn a_report_and_a_renewal_do_not_wait_for_each_other() {
     assert_eq!(agent.next, Next::Work);
     let heard = server.heard.await.unwrap();
     let round = [WORK, REPORT, RENEWAL];
-    assert_eq!(paths(&heard), [round, round].concat());
+    assert_eq!(paths(&heard[1..]), [round, round].concat());
 }
 
 /// This version can only report. It knows the words of the other operations and does none of them.
@@ -142,8 +142,8 @@ async fn another_operation_than_a_report_is_refused() {
         let (place, authority, key) = (Place::new(), Authority::new(), new_key());
         let answer = json!({"operation": operation, "is_renewal_due": true});
         let answer = Answer::Text(http(200, &answer.to_string()));
-        let server = ServerOfAgents::start(&authority, vec![answer]);
-        let mut agent = agent(&place, &authority, &key, &server.address);
+        let server = start_server(&authority, vec![answer]);
+        let mut agent = agent(&place, &authority, &key, &server.address).await;
         let wait = agent.step(&mut Log::default()).await;
         assert!(wait >= HALF_A_SECOND && agent.failures == 1, "{operation}");
         // The Agent does nothing with a refused answer, also not with the rest of it.

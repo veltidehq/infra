@@ -6,10 +6,9 @@ use rcgen::{KeyPair, PKCS_ECDSA_P384_SHA384};
 use uuid::Uuid;
 
 use super::{
-    AT_ONCE, HOLD, RENEWAL, REPORT, Site, UNKNOWN, WORK, assert_held, body, renewed, said,
+    AT_ONCE, HOLD, RENEWAL, REPORT, SESSION, Site, UNKNOWN, WORK, assert_held, renewed, said,
 };
 use crate::history::entries;
-use crate::pretend_agent::shown;
 use crate::running_infra::Answer;
 use crate::signer::{Fields, Signer};
 use crate::{TestResult, refusal, refused};
@@ -66,13 +65,13 @@ async fn container_another_id_generation_or_key_is_refused() -> TestResult {
         ),
         (
             "a new key",
-            shown(&[&own.sign(&good, &new_key)?], &new_key)?,
+            agent.shown_as(&[&own.sign(&good, &new_key)?], &new_key)?,
             name_of(agent.identity, 1),
         ),
         // The check of the identity comes before the one of the end date.
         (
             "a new key, expired",
-            shown(&[&own.sign(&expired, &new_key)?], &new_key)?,
+            agent.shown_as(&[&own.sign(&expired, &new_key)?], &new_key)?,
             name_of(agent.identity, 1),
         ),
         (
@@ -84,7 +83,7 @@ async fn container_another_id_generation_or_key_is_refused() -> TestResult {
     let before = entries(&site.infra).await?;
     for (name, shown, in_the_log) in &unknown {
         // The last one is no request of the port, and the identity comes before that too.
-        for path in [WORK, RENEWAL, REPORT, UNKNOWN] {
+        for path in [SESSION, WORK, RENEWAL, REPORT, UNKNOWN] {
             let begin = Instant::now();
             let lines = log_lines(&site)?;
             let refusal = site.refusal(shown, path).await?;
@@ -100,14 +99,16 @@ async fn container_another_id_generation_or_key_is_refused() -> TestResult {
             assert!(line.contains(&expected), "{name}: {path}: {line}");
         }
     }
-    for path in [WORK, RENEWAL, REPORT] {
+    for path in [SESSION, WORK, RENEWAL, REPORT] {
         let answer = site.ask_without_body(&unknown[0].1, path).await?;
         assert_eq!(refusal(&answer), refused(403, "identity_unknown"), "{path}");
     }
     assert_eq!(entries(&site.infra).await?, before, "a refusal");
     // The control: the same signer with the true values.
     let shown = agent.shown_with(&own, &good)?;
-    let answer = site.ask(Some(&shown), ["POST", RENEWAL], &body()).await?;
+    let answer = site
+        .ask(Some(&shown), ["POST", RENEWAL], &shown.body())
+        .await?;
     renewed(&answer)?;
     site.stop().await
 }
@@ -143,7 +144,7 @@ async fn container_a_late_database_gives_not_ready_in_time() -> TestResult {
 
     let mut late = site.infra.database.pool.begin().await?;
     sqlx::query(LOCK).execute(&mut *late).await?;
-    for path in [WORK, RENEWAL] {
+    for path in [SESSION, WORK, RENEWAL] {
         let begin = Instant::now();
         assert_eq!(site.refusal(&shown, path).await?, not_ready, "{path}");
         let time = begin.elapsed();
@@ -156,7 +157,9 @@ async fn container_a_late_database_gives_not_ready_in_time() -> TestResult {
     let is_after_the_wait = time >= HOLD && time < HOLD + AT_ONCE;
     assert!(is_after_the_wait, "after the wait: {time:?}");
     late.rollback().await?;
-    let answer = site.ask(Some(&shown), ["POST", RENEWAL], &body()).await?;
+    let answer = site
+        .ask(Some(&shown), ["POST", RENEWAL], &shown.body())
+        .await?;
     renewed(&answer)?;
     site.stop().await
 }

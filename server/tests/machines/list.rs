@@ -16,7 +16,8 @@ const WITHOUT_INDEX: &str = "DROP INDEX machines.machines_order";
 /// None of them reported yet.
 const LISTED: &str = "SELECT jsonb_agg(jsonb_build_object('id', id, 'name', name, 'joined_at',
         to_char(joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
-        'last_reported_at', NULL, 'seconds_since_report', NULL, 'is_reporting', true, 'revoked_at', NULL)
+        'last_reported_at', NULL, 'seconds_since_report', NULL, 'is_reporting', true, 'revoked_at', NULL,
+        'conflict_since', NULL)
         ORDER BY joined_at, id)::text FROM machines.machines";
 const JOINED_AFTER: &str =
     "SELECT (extract(epoch FROM now() - min(joined_at)) * 1000000)::bigint FROM machines.machines";

@@ -158,6 +158,7 @@ test('each action and each person has its words', async ({ page, server }) => {
 			'Not signed in',
 			REASONS.signed_out
 		],
+		'identity_conflict infra': ['Identity conflict found', 'Infra'],
 		'join_proof_created not_signed_in signed_out': ['New proof to join refused', 'Not signed in'],
 		'join_proof_withdrawn local_account sign_in_too_old': [
 			'Withdrawal of a proof to join refused',

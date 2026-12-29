@@ -23,6 +23,7 @@ const COMMIT_WAITS: &str = "CREATE FUNCTION inventory.wait() RETURNS trigger LAN
 const LOCK_WAITS: &str = "SELECT count(*) FROM pg_stat_activity
     WHERE datname = current_database() AND wait_event_type = 'Lock'";
 const HOLD_MACHINE: &str = "SELECT FROM machines.machines WHERE id = $1 FOR NO KEY UPDATE";
+const REVOKE: &str = "UPDATE machines.identities SET revoked_at = now() WHERE machine_id = $1";
 const TAKE_IDENTITY: &str =
     "SELECT FROM machines.identities WHERE machine_id = $1 FOR UPDATE NOWAIT";
 
@@ -89,6 +90,28 @@ async fn container_a_revocation_waits_for_a_report_that_is_almost_saved() -> Tes
     let answer = Answer::read(&said(stream).await?)?;
     assert_eq!((answer.status, answer.json()?), (200, json!({})));
     assert_eq!(site.refusal(&shown, WORK).await?, revoked());
+    site.stop().await
+}
+
+/// The report passed each check but the last one. A revocation that is not saved yet has the identity, so the last check
+/// waits for it, and then sees it.
+#[tokio::test]
+async fn container_a_report_waits_for_a_revocation_that_is_almost_saved() -> TestResult {
+    let mut site = Site::start("almost_revoked").await?;
+    let agent = site.join_only("web-01").await?;
+    delay(&site.infra, "INSERT ON inventory.inventories", 0.5).await?;
+    let report = good(&agent).to_string();
+    let shown = agent.shown()?;
+    let stream = site.begin(Some(&shown), ["POST", REPORT], &report).await?;
+    wait_for_delayed_write(&site.infra).await?;
+    let mut revocation = site.infra.database.pool.begin().await?;
+    let revoke = sqlx::query(REVOKE).bind(agent.machine_id);
+    revoke.execute(&mut *revocation).await?;
+    wait_for_lock(&site.infra).await?;
+    revocation.commit().await?;
+    let answer = Answer::read(&said(stream).await?)?;
+    assert_eq!(refusal(&answer), revoked());
+    assert_eq!(site.infra.database.number(REPORTS).await?, 0);
     site.stop().await
 }
 

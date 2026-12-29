@@ -10,12 +10,16 @@ mod unreadable;
 
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::AssertSqlSafe;
+use tokio::net::TcpStream;
 use tokio::time::sleep;
+use uuid::Uuid;
 
 use crate::history::entries;
-use crate::pretend_agent::{JOIN, Joined, PretendAgent, ask};
+use crate::pretend_agent::{
+    JOIN, Joined, PretendAgent, ask, send, settings, shake_hands_with, shown,
+};
 use crate::running_infra::{Answer, Infra};
 use crate::{TestResult, refusal};
 
@@ -52,6 +56,29 @@ pub async fn join(infra: &Infra, proof: &str, name: &str) -> TestResult<(Pretend
     let agent = PretendAgent::new()?;
     let answer = ask_to_join(infra, &agent.body(proof, name)).await?;
     Ok((agent, Joined::read(&answer)?))
+}
+
+/// The same request two times, so the Server finds a second Agent with this identity.
+pub async fn open_one_session_two_times(
+    infra: &Infra,
+    agent: &PretendAgent,
+    joined: &Joined,
+) -> TestResult {
+    let own = shown(&[&joined.certificate], &agent.key)?;
+    let id = Uuid::now_v7().to_string();
+    let body = json!({"protocol_version": 1, "session_id": id, "request_number": 1}).to_string();
+    for expected in [200, 403] {
+        let stream = TcpStream::connect(&infra.agent_port).await?;
+        let settings = settings(&joined.authority, Some(&own))?;
+        let mut stream = shake_hands_with(stream, settings).await?;
+        let head = format!(
+            "POST /agent/v1/session HTTP/1.1\r\nContent-Length: {}",
+            body.len()
+        );
+        let answer = send(&mut stream, &head, &body).await?;
+        assert_eq!(answer.status, expected, "{answer:?}");
+    }
+    Ok(())
 }
 
 /// The four places that a join changes, and that must always say the same number.

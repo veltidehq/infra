@@ -20,7 +20,8 @@ export function machine(name: string, joined_at = '2026-03-09T14:30:00.123456Z')
 		last_reported_at: null,
 		seconds_since_report: null,
 		is_reporting: true,
-		revoked_at: null
+		revoked_at: null,
+		conflict_since: null
 	};
 }
 
@@ -37,8 +38,15 @@ export const reportedAgo = (one: Machine, hours: number): Machine => ({
 export const revoked = (one: Machine, revoked_at = '2026-03-10T09:12:00.123456Z'): Machine => ({
 	...one,
 	revoked_at: one.revoked_at ?? revoked_at,
-	is_reporting: false
+	is_reporting: false,
+	conflict_since: null
 });
+
+/** The same Machine after Infra found a second Agent with its identity. It still counts as reporting until 3 h passed. */
+export const inConflict = (
+	one: Machine,
+	conflict_since = '2026-03-10T09:12:00.123456Z'
+): Machine => ({ ...one, conflict_since });
 
 export function installed(name: string, change: Partial<Package> = {}): Package {
 	return {
