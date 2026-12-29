@@ -118,7 +118,7 @@ The Agent is the systemd service `infra-agent`. It connects to Infra and asks fo
 The page of a Machine has the menu "More" for people who can manage Machines. Both actions ask for a confirmation, are for good and have an entry in the History.
 
 - **Revoke the Agent** ends the access of the Agent at once, for example when somebody has a copy of its key. Infra accepts nothing from it any more, also no renewal. A request for work that waits ends with the refusal after at most 60 seconds. The Machine stays in the list as one that does not report, with its last facts, until somebody removes it. A proof to join still works after this, so withdraw each one that somebody else can have.
-- **Remove the Machine** also revokes its Agent, and takes the Machine out of all lists. Its entries in the History and its last report stay in the database.
+- **Remove the Machine** also revokes its Agent, with one entry for both, and takes the Machine out of all lists. Its entries in the History and its last report stay in the database.
 - **On the Machine, nothing changes.** Infra sends it no command and uninstalls nothing. To stop the Agent there, run `sudo systemctl disable --now infra-agent`. To remove it for good, remove the package and then delete the folder `/var/lib/infra-agent`.
 - **To join again,** stop the Agent, delete `/var/lib/infra-agent/identity.json` on the Machine and run a new command, as in [Joining](#joining). This is a new Machine for Infra. Nothing blocks its name, address or hardware.
 - **After a restore of the database** from a backup that is older than the revocation, the Agent has its access again, and a removed Machine is in the list again. Revoke or remove it again.
@@ -171,7 +171,7 @@ What the History does not show:
 - **A sign-in that Infra could not finish:** when the database fails after the count of the attempt, the attempt counts, but it has no entry.
 - **A question of the browser before a request:** when a page of another address wants to send a sign-out or a sign-in in JSON, the browser asks first. Infra refuses, and the request itself never comes.
 - **A request that Infra cannot read:** for example one of more than 16 KiB. Infra checks no password then, and it counts no attempt.
-- **A change that Infra can read and does not do:** a new proof to join with an end date that is not permitted, or the withdrawal of a proof that does not exist.
+- **A change that Infra can read and does not do:** a new proof to join with an end date that is not permitted, the withdrawal of a proof that does not exist, or the end of a Machine that Infra does not have or that ended before.
 - **Which proof to join an entry is for:** an entry says only that a person created or withdrew one, and when.
 - **Which Machine joined, was revoked or was removed:** the entry says, for example, "Machine joined" and "Agent of a Machine". The database has the Machine of the entry, and a later version shows it.
 - **The renewal of a certificate:** it gives no new right and changes no row. The log of the Server has a line with the ID of the Machine.

@@ -8,6 +8,7 @@ use tokio::io::AsyncWriteExt;
 
 use super::ending::End;
 use super::report::good;
+use super::saving::wait_for_lock;
 use super::{
     AT_ONCE, Agent, Connection, HOLD, RENEWAL, REPORT, Site, UNKNOWN, WORK, assert_held,
     assert_no_work, body, head, renewed, said,
@@ -147,7 +148,8 @@ async fn container_a_request_that_waits_for_work_ends_with_the_refusal() -> Test
     let answer = Answer::read(&said(waiting).await?)?;
     assert_eq!(refusal(&answer), revoked());
     let time = sent.elapsed();
-    assert!(time < HOLD + AT_ONCE, "the refusal came after {time:?}");
+    let is_after_the_wait = (HOLD..HOLD + AT_ONCE).contains(&time);
+    assert!(is_after_the_wait, "the refusal came after {time:?}");
     assert_no_work(&Answer::read(&said(of_the_other).await?)?, false)?;
     site.stop().await
 }
@@ -158,6 +160,7 @@ async fn container_a_request_with_a_slow_body_gets_nothing_after_the_revocation(
     let own = Signer::of(&site.infra).await?;
     let small: fn(&Agent) -> String = |_| body();
     let report: fn(&Agent) -> String = |agent| good(agent).to_string();
+    let unreadable: fn(&Agent) -> String = |_| "{}".to_owned();
     let cases = [
         ("a report is due", WORK, small, false, true),
         ("no work", WORK, small, false, false),
@@ -165,8 +168,10 @@ async fn container_a_request_with_a_slow_body_gets_nothing_after_the_revocation(
         ("a renewal after the end", RENEWAL, small, true, false),
         ("the first report", REPORT, report, false, true),
         ("another report", REPORT, report, false, false),
-        // Its body has no facts, so without the revocation the answer is 400.
+        // Without the revocation, the answer to each of these bodies is 400.
         ("no good report", REPORT, small, false, false),
+        ("no good request for work", WORK, unreadable, false, false),
+        ("no good renewal", RENEWAL, unreadable, false, false),
     ];
     for (name, path, body_of, is_expired, is_report_due) in cases {
         let agent = if is_report_due {
@@ -195,6 +200,24 @@ async fn container_a_request_with_a_slow_body_gets_nothing_after_the_revocation(
         let is_same = site.infra.database.text(ROWS).await? == rows;
         assert!(is_same, "{name}: a row changed");
     }
+    site.stop().await
+}
+
+/// The revocation comes while the Server looks whether a report is due, so after the body and before the answer.
+#[tokio::test]
+async fn container_no_work_after_a_revocation_during_the_last_question() -> TestResult {
+    let mut site = Site::start("revoked_and_asking").await?;
+    let agent = site.join_only("web-01").await?;
+    let mut lock = site.infra.database.pool.begin().await?;
+    sqlx::raw_sql("LOCK TABLE inventory.inventories IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await?;
+    let stream = site.begin_work(&agent.shown()?).await?;
+    wait_for_lock(&site.infra).await?;
+    site.end(End::Revoke, &agent).await?;
+    lock.rollback().await?;
+    let answer = Answer::read(&said(stream).await?)?;
+    assert_eq!(refusal(&answer), revoked());
     site.stop().await
 }
 

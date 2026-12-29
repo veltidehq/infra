@@ -50,11 +50,11 @@ async fn container_a_revoked_agent_says_so_one_time_and_tries_again() -> TestRes
         }
         sleep(Duration::from_millis(20)).await;
     }
-    // A real wait is a random time between half of the longest one and all of it. Some milliseconds are the clock.
+    // A real wait is a random time between half of the longest one and all of it. The test can see a refusal some time later.
     let mut half = Duration::from_millis(500);
     for (number, pair) in times.windows(2).enumerate() {
         let wait = pair[1] - pair[0];
-        let is_long_enough = wait + Duration::from_millis(100) >= half;
+        let is_long_enough = wait + Duration::from_millis(250) >= half;
         assert!(is_long_enough, "wait {number} is only {wait:?}");
         half *= 2;
     }

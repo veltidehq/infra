@@ -1,13 +1,16 @@
 //! Revoke or Remove while the Server saves a report: the one that comes second sees the first one, and none waits for ever.
 
+use std::time::{Duration, Instant};
+
 use serde_json::json;
+use tokio::time::sleep;
 
 use super::ending::End;
 use super::report::{age, good};
 use super::revocation::revoked;
 use super::{REPORT, Site, WORK, said};
 use crate::machines::{delay, is_write_delayed, remove_delay, wait_for_delayed_write};
-use crate::running_infra::Answer;
+use crate::running_infra::{Answer, Infra};
 use crate::{ROWS, TestResult, refusal};
 
 const REPORTS: &str = "SELECT count(*) FROM inventory.inventories";
@@ -16,6 +19,24 @@ const COMMIT_WAITS: &str = "CREATE FUNCTION inventory.wait() RETURNS trigger LAN
         $$ BEGIN PERFORM pg_sleep(1); RETURN NULL; END $$;
     CREATE CONSTRAINT TRIGGER wait AFTER INSERT ON inventory.inventories
         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION inventory.wait()";
+
+const LOCK_WAITS: &str = "SELECT count(*) FROM pg_stat_activity
+    WHERE datname = current_database() AND wait_event_type = 'Lock'";
+const HOLD_MACHINE: &str = "SELECT FROM machines.machines WHERE id = $1 FOR NO KEY UPDATE";
+const TAKE_IDENTITY: &str =
+    "SELECT FROM machines.identities WHERE machine_id = $1 FOR UPDATE NOWAIT";
+
+/// Waits until a question of the Server waits for a lock of the test.
+pub async fn wait_for_lock(infra: &Infra) -> TestResult {
+    let begin = Instant::now();
+    while infra.database.number(LOCK_WAITS).await? == 0 {
+        if begin.elapsed() > Duration::from_secs(5) {
+            return Err("nothing waits for a lock".into());
+        }
+        sleep(Duration::from_millis(5)).await;
+    }
+    Ok(())
+}
 
 /// The report passed its first check. The revocation comes while the Server saves it, and does not wait for it.
 #[tokio::test]
@@ -89,5 +110,26 @@ async fn container_a_removal_and_a_report_do_not_stop_each_other() -> TestResult
     assert_eq!((answer.status, answer.json()?), (200, json!({})));
     assert_eq!(site.infra.database.number(REPORTS).await?, 1);
     assert_eq!(site.refusal(&shown, WORK).await?, revoked());
+    site.stop().await
+}
+
+/// The same order from the other side: a report that waits for the row of the Machine does not have the one of the identity.
+#[tokio::test]
+async fn container_a_report_takes_the_identity_last() -> TestResult {
+    let mut site = Site::start("identity_last").await?;
+    let agent = site.join_only("web-01").await?;
+    let report = good(&agent).to_string();
+    let shown = agent.shown()?;
+    let mut removal = site.infra.database.pool.begin().await?;
+    let hold = sqlx::query(HOLD_MACHINE).bind(agent.machine_id);
+    hold.execute(&mut *removal).await?;
+    let stream = site.begin(Some(&shown), ["POST", REPORT], &report).await?;
+    wait_for_lock(&site.infra).await?;
+    let take = sqlx::query(TAKE_IDENTITY).bind(agent.machine_id);
+    let taken = take.execute(&mut *removal).await;
+    assert!(taken.is_ok(), "the report has the identity: {taken:?}");
+    removal.rollback().await?;
+    let answer = Answer::read(&said(stream).await?)?;
+    assert_eq!((answer.status, answer.json()?), (200, json!({})));
     site.stop().await
 }

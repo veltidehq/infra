@@ -69,6 +69,7 @@ export const answers = {
 	otherProgram: (route) => route.fulfill({ status: 503, json: { error: { code: 'busy' } } }),
 	badGateway: (route) =>
 		route.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Bad Gateway</h1>' }),
+	emptyBadGateway: (route) => route.fulfill({ status: 502, headers: { 'content-length': '0' } }),
 	proxyPage: (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Sign in</h1>' }),
 	networkError: (route) => route.abort('connectionrefused'),
 	/** A proxy with a sign-in of its own. Its 401 says nothing about the session of Infra. */

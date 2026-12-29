@@ -2,7 +2,7 @@
 import type { Page } from '@playwright/test';
 import { type Server, answers, expect, expectSeen, test } from './built-interface';
 import { NOW } from './join-proofs';
-import { letTimePass, machine, report, reportedAgo, stopAsking } from './machines';
+import { letTimePass, machine, report, reportedAgo, revoked, stopAsking } from './machines';
 
 const REVOKED = 'This Agent was revoked on 10 March 2026. Infra accepts nothing from it.';
 const list = (page: Page) => page.locator('section#list');
@@ -69,6 +69,77 @@ for (const width of [1440, 1023, 320]) {
 	});
 }
 
+test('the date is the one of the revocation, and not of the last report', async ({
+	page,
+	server
+}) => {
+	const [first] = plant(server);
+	const [one, ...others] = server.machines.all;
+	server.machines.all = [revoked(one!, '2026-03-12T09:12:00.123456Z'), ...others];
+	await open(page, `/machines/${first}`);
+	const line = detail(page).getByText(REVOKED.replace('10 March', '12 March'), { exact: true });
+	await expectSeen(line);
+	await expect(rows(page).first()).toHaveText(/^\s*web-01\s*Agent revoked on 12 March 2026\s*$/);
+});
+
+test('a confirmation does not go on to the next Machine that the person opens', async ({
+	page,
+	server
+}) => {
+	const [first] = plant(server);
+	await open(page, `/machines/${first}`, false);
+	await choose(page, 'Remove the Machine');
+	await rows(page).nth(1).getByRole('link').click();
+	await expectSeen(detail(page).getByRole('heading', { level: 2, name: 'web-02' }));
+	await expectSeen(detail(page).getByRole('button', { name: /^More\b.*web-02/ }));
+	await expect(detail(page).getByRole('button', { name: 'Confirm' })).toHaveCount(0);
+});
+
+test('an own removal moves no other row, also when another Machine changed its group', async ({
+	page,
+	server
+}) => {
+	const [first, , third] = plant(server);
+	await open(page, `/machines/${first}`, false);
+	await choose(page, 'Remove the Machine');
+	server.machines.revoke(third);
+	await letTimePass(page);
+	await expect(rows(page).last()).toContainText('Agent revoked on');
+	await detail(page).getByRole('button', { name: 'Confirm' }).click();
+	await expect(rows(page)).toHaveCount(2);
+	await expectSeen(line(page, '1 Machine changed group'));
+	await expect(list(page).getByRole('heading', { level: 2 })).toHaveText(['Reporting 2']);
+});
+
+test('a revoked Machine that another person removes has the word Removed in its row', async ({
+	page,
+	server
+}) => {
+	const [first] = plant(server);
+	server.machines.revoke(first);
+	await open(page, '/machines');
+	await expect(rows(page).first()).toContainText('Agent revoked on');
+	server.machines.remove(first);
+	await letTimePass(page);
+	await expect(rows(page).first()).toHaveText(/^\s*web-01\s*Removed\s*$/);
+});
+
+test('a row with the word Removed opens a page that says so and has the focus', async ({
+	page,
+	server
+}) => {
+	const [first] = plant(server);
+	await open(page, '/machines');
+	await expect(rows(page)).toHaveCount(3);
+	server.machines.remove(first);
+	await letTimePass(page);
+	await expect(rows(page).first()).toContainText('Removed');
+	await page.clock.resume();
+	await rows(page).first().getByRole('link').click();
+	await expectSeen(notFound(page));
+	await expect(notFound(page)).toBeFocused();
+});
+
 test('a page that is open says that the Machine is gone, without a reload', async ({
 	page,
 	server
@@ -81,6 +152,13 @@ test('a page that is open says that the Machine is gone, without a reload', asyn
 	await expectSeen(notFound(page));
 	await expect(notFound(page)).toBeFocused();
 	await expect(page).toHaveTitle('Machine not found - Infra');
+	// Only this Machine is gone. The page needs its clock to go on to another address.
+	await page.clock.resume();
+	const navigation = page.getByRole('navigation', { name: 'Main' });
+	await navigation.getByRole('link', { name: /^Machines/ }).click();
+	await rows(page).nth(1).getByRole('link').click();
+	await expect(detail(page).locator('dl')).toBeVisible();
+	await expect(notFound(page)).toHaveCount(0);
 });
 
 test('a Machine that is gone takes no focus from a person who is in the sidebar', async ({

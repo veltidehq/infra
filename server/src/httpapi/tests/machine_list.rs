@@ -70,3 +70,18 @@ async fn the_operations_about_machines_are_closed_without_a_session() {
         assert_eq!(refusal(answer).await, expected, "{method} {path}");
     }
 }
+
+/// The database is away, so the answer comes without a question to it.
+#[tokio::test]
+async fn an_address_without_an_id_is_no_machine_to_revoke_or_remove() {
+    for id in ["no-id", "1", "%00", "%FF"] {
+        for path in [
+            format!("{MACHINES}/{id}"),
+            format!("{MACHINES}/{id}/identity"),
+        ] {
+            let request = api_request(Method::DELETE, &path, &[INFRA], None);
+            let answer = api_for_administrator(1).oneshot(request).await.unwrap();
+            assert_eq!(refusal(answer).await, refused(404, "not_found"), "{path}");
+        }
+    }
+}

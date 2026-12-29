@@ -1,7 +1,7 @@
 // Tests of the groups, the filter, its address and the changes of the list of Machines.
 import { expect, test } from 'vitest';
 import type { Machine } from '#lib/api/client.js';
-import { type Filter, changesOf, fits, groupsOf, queryOf, readFilter } from './rows';
+import { type Filter, STATES, changesOf, fits, groupsOf, queryOf, readFilter } from './rows';
 
 const all: Filter = { state: 'all', search: '' };
 const machine = (name: string, is_reporting = true): Machine => ({
@@ -26,6 +26,13 @@ test('To check is before Reporting, and an empty group is hidden', () => {
 	expect(names({ ...all, state: 'reporting' })).toEqual([reporting]);
 	expect(names({ ...all, search: 'app' })).toEqual([['reporting', 'app']]);
 	expect(names({ ...all, search: 'nothing' })).toEqual([]);
+});
+
+test('a revoked Machine is in To check and in Not reporting', () => {
+	const revoked = { ...machine('web-03', false), revoked_at: '2026-03-10T09:12:00.123456Z' };
+	const statesOf = STATES.filter((state) => fits(revoked, { ...all, state }));
+	expect(statesOf).toEqual(['all', 'to-check', 'not-reporting']);
+	expect(groupsOf([revoked], all)).toEqual([{ group: 'toCheck', rows: [revoked] }]);
 });
 
 test('a search finds a part of a name, without capitals and spaces around it', () => {

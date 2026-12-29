@@ -1,5 +1,5 @@
 // Browser tests: Revoke and Remove on the page of a Machine, from the menu through the confirmation in place to the result.
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
 	type Server,
 	administrator,
@@ -37,6 +37,10 @@ const alert = (page: Page) => page.getByRole('alert');
 /** What a screen reader says without a move of the focus. */
 const polite = (page: Page, words: string | RegExp) =>
 	page.getByRole('status').filter({ hasText: words });
+
+/** The page asks for the list each 4 s, so on a busy computer this needs more than the usual 5 s. */
+const expectAsked = (server: Server, times: number) =>
+	expect.poll(() => server.machines.asked, { timeout: 10_000 }).toBe(times);
 
 const ends = [
 	{
@@ -91,6 +95,13 @@ for (const { name, choice, sentence, sent } of ends) {
 		await expect(confirm(page)).toBeFocused();
 		await expectSeen(confirm(page));
 		expect(await countLimeButtons(page)).toBe(0);
+		// Confirm has no colour of its own, so it is not red either.
+		const look = (button: Locator) =>
+			button.evaluate((one) => [
+				getComputedStyle(one).backgroundColor,
+				getComputedStyle(one).color
+			]);
+		expect(await look(confirm(page))).toEqual(await look(cancel(page)));
 		await expect(page.getByRole('dialog').or(page.getByRole('alertdialog'))).toHaveCount(0);
 		// The person still sees which Machine this is, and what Infra knows about it.
 		await expectSeen(title(page));
@@ -132,7 +143,8 @@ for (const { name, choice, sentence, sent } of ends) {
 
 	for (const { cause, answer } of [
 		{ cause: 'a database that is away', answer: answers.databaseDown },
-		{ cause: 'no answer', answer: answers.networkError }
+		{ cause: 'no answer', answer: answers.networkError },
+		{ cause: 'an empty answer of a proxy', answer: answers.emptyBadGateway }
 	]) {
 		test(`${name} without a useful answer (${cause}) gives an alert with Try again`, async ({
 			page,
@@ -262,8 +274,13 @@ test('a revocation that Infra did is said also when the new list does not come',
 	await open(page, server);
 	await choose(page, REVOKE);
 	server.machines.answer = answers.databaseDown;
+	// A screen reader follows only a region that was there before its text.
+	await page
+		.getByRole('status')
+		.evaluateAll((regions) => regions.forEach((one) => one.setAttribute('data-was-there', '')));
 	await confirm(page).click();
 	await expectSeen(polite(page, 'The Agent is revoked.'));
+	await expect(polite(page, 'The Agent is revoked.')).toHaveAttribute('data-was-there', '');
 	await expect(title(page)).toBeFocused();
 	await expect(says(page, REVOKE_SENTENCE)).toHaveCount(0);
 	await expect(detail(page).getByRole('alert')).toHaveCount(0);
@@ -284,14 +301,16 @@ test('a list from before the revocation does not count', async ({ page, server }
 	server.machines.answer = old.answer;
 	const { asked } = server.machines;
 	// The page asks for the list by itself every 4 s, and this answer is slow.
-	await expect.poll(() => server.machines.asked).toBe(asked + 1);
+	await expectAsked(server, asked + 1);
 	server.machines.answer = undefined;
 	await confirm(page).click();
 	await expect(says(page, REVOKED)).toBeFocused();
+	// Else the next list repairs what the old one did.
+	await stopAsking(page);
 	const answered = page.waitForResponse(/\/machines$/);
 	old.release();
 	await (await answered).finished();
-	await page.evaluate(() => new Promise(requestAnimationFrame));
+	await page.clock.runFor(100);
 	await expectSeen(says(page, REVOKED));
 	await expect(rows(page).first()).toContainText('Agent revoked on 10 March 2026');
 });
@@ -340,7 +359,7 @@ test('a list from before the removal does not count', async ({ page, server }) =
 	const old = hold((route) => route.fulfill({ json: { machines: before } }));
 	server.machines.answer = old.answer;
 	const { asked } = server.machines;
-	await expect.poll(() => server.machines.asked).toBe(asked + 1);
+	await expectAsked(server, asked + 1);
 	server.machines.answer = undefined;
 	await confirm(page).click();
 	await expect(rows(page)).toHaveCount(2);
@@ -379,7 +398,7 @@ test('a list from before the removal of the last Machine does not bring it back'
 	const old = hold((route) => route.fulfill({ json: { machines: [one] } }));
 	server.machines.answer = old.answer;
 	const { asked } = server.machines;
-	await expect.poll(() => server.machines.asked).toBe(asked + 1);
+	await expectAsked(server, asked + 1);
 	server.machines.answer = undefined;
 	await confirm(page).click();
 	await expectSeen(list(page).getByText('No Machines yet.'));
@@ -412,6 +431,7 @@ test('facts that do not come leave the menu there', async ({ page, server }) => 
 	await expectSeen(detail(page).getByText('Infra cannot show this Machine.'));
 	await choose(page, REVOKE);
 	await confirm(page).click();
+	await expect(says(page, REVOKED)).toBeFocused();
 	await expect(rows(page).first()).toContainText('Agent revoked on 10 March 2026');
 	expect(server.machines.revocations).toEqual([one.id]);
 });
