@@ -1,8 +1,9 @@
-<!-- The row of one Machine, with its last report or its end. -->
+<!-- The row of one Machine, with its last report, its end or its conflict. -->
 <script lang="ts">
 	import type { Machine } from '#lib/api/client.js';
 	import ListRow from '#lib/shell/ListRow.svelte';
 	import StaleText from '#lib/shell/StaleText.svelte';
+	import TroubleText from '#lib/shell/TroubleText.svelte';
 	import { agoInWords, dayAndTimeInWords, momentInWords, text } from '#lib/text.js';
 
 	interface Props {
@@ -35,6 +36,8 @@
 		<StaleText words={words.isRemoved} />
 	{:else if machine.revoked_at !== null}
 		<StaleText words={words.revokedOn(dayAndTimeInWords(machine.revoked_at).day)} />
+	{:else if machine.conflict_since !== null}
+		<TroubleText words={words.inConflict} />
 	{:else if !machine.is_reporting}
 		<StaleText words={ago ? words.notReporting(ago) : words.neverReported} />
 	{:else if ago}

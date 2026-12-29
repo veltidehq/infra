@@ -16,6 +16,9 @@ pub const TEXT_LIMIT: usize = 256;
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Report {
     pub protocol_version: NonZeroU32,
+    /// These two are the ones of `AgentRequest`.
+    pub session_id: String,
+    pub request_number: u64,
     /// NOTE: the Server only compares it. The certificate says who the Agent is.
     pub machine_id: String,
     pub agent_version: String,

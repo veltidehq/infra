@@ -60,6 +60,9 @@ impl Log {
 
     /// A state of its own, because the connection can work while each renewal fails.
     pub fn not_renewed(&mut self, error: &link::Error) {
+        if matches!(error, link::Error::IdentityConflict) {
+            return self.not_connected(error);
+        }
         let cause = error.to_string();
         if is_other(&mut self.renewal, cause.clone()) {
             warn!(cause, "the Agent has no new certificate and tries again");
@@ -74,7 +77,11 @@ impl Log {
     }
 
     /// A state of its own too, because a refused report does not end the connection.
+    /// NOTE: a conflict ends everything, so it is a state of the connection. Else each kind of request says it again.
     pub fn not_reported(&mut self, error: &ReportError) {
+        if let ReportError::Link(error @ link::Error::IdentityConflict) = error {
+            return self.not_connected(error);
+        }
         let cause = error.to_string();
         if is_other(&mut self.report, cause.clone()) {
             warn!(

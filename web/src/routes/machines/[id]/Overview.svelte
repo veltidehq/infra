@@ -1,4 +1,4 @@
-<!-- The Overview of a Machine: the end of its Agent, its facts, what Infra will not assess, its services and its packages. -->
+<!-- The Overview of a Machine: the end or the conflict of its Agent, its facts, what Infra will not assess, its services and its packages. -->
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { type Inventory, type Report, getInventory, refusalOf } from '#lib/api/client.js';
@@ -9,6 +9,7 @@
 	import { agoInWords, dayAndTimeInWords, momentInWords, text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
 	import { getOpenMachine } from '../open-machine.svelte.js';
+	import Conflict from './Conflict.svelte';
 	import FactTable from './FactTable.svelte';
 
 	let { id }: { id: string } = $props();
@@ -174,6 +175,8 @@
 		<p bind:this={opened.revokedLine} tabindex="-1" class="mt-5 max-w-[58ch]">
 			{words.revokedOn(dayAndTimeInWords(machine.revoked_at).day)}
 		</p>
+	{:else if machine?.conflict_since}
+		<Conflict since={machine.conflict_since} />
 	{/if}
 	{#if inventory && stale}
 		<p class="mt-5 max-w-[58ch]"><StaleText words={stale} /></p>
@@ -214,7 +217,10 @@
 		/>
 	{:else if inventory}
 		{#if !stale}
-			<p class="mt-2.5 max-w-[58ch] text-text-2">{words.noReport}</p>
+			<!-- In a conflict, Infra takes no first report. -->
+			{#if !machine?.conflict_since}
+				<p class="mt-2.5 max-w-[58ch] text-text-2">{words.noReport}</p>
+			{/if}
 		{:else if machine}
 			<p class="mt-2.5 text-text-2">{words.joinedOn(momentInWords(machine.joined_at))}</p>
 		{/if}

@@ -1,51 +1,107 @@
-//! The Agents that joined: the check of their identity at each request, and the renewal of their certificate.
+//! The Agents that joined: the check of their identity and of their session at each request, and the renewal of their certificate.
 
 use infra_protocol::RenewalAnswer;
 use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use super::certificates::OpenAuthority;
-use super::client_certificate::ClientCertificate;
+use super::client_certificate::{AgentName, ClientCertificate};
 use super::{Error, in_time};
 
-const IDENTITY: &str = "SELECT machine_id, revoked_at IS NOT NULL FROM machines.identities
+const IDENTITY: &str =
+    "SELECT machine_id, revoked_at IS NOT NULL, conflict_at IS NOT NULL FROM machines.identities
     WHERE id = $1 AND generation = $2 AND public_key = $3";
 // NOTE: not `FOR KEY SHARE`, which does not wait for an UPDATE.
-const LOCKED_IDENTITY: &str = "SELECT machine_id, revoked_at IS NOT NULL FROM machines.identities
+const SHARED_IDENTITY: &str =
+    "SELECT machine_id, revoked_at IS NOT NULL, conflict_at IS NOT NULL FROM machines.identities
     WHERE id = $1 AND generation = $2 AND public_key = $3 FOR SHARE";
+const LOCKED_IDENTITY: &str =
+    "SELECT machine_id, revoked_at IS NOT NULL, conflict_at IS NOT NULL FROM machines.identities
+    WHERE id = $1 AND generation = $2 AND public_key = $3 FOR NO KEY UPDATE";
+const IS_NEWEST: &str = "SELECT replaced_at IS NULL FROM machines.agent_sessions
+    WHERE identity_id = $1 AND id = $2";
 
-/// Gives the Machine of this certificate. The ID, the generation and the key must be those of one row, and it must have no end.
+/// Gives the Machine of this certificate. The ID, the generation and the key must be those of one row, and it must have no end
+/// and no conflict.
 /// NOTE: it holds no database connection after its answer, because a request for work then waits for a minute.
 pub async fn identify(pool: &PgPool, shown: &ClientCertificate) -> Result<Uuid, Error> {
-    in_time(find(pool, IDENTITY, shown)).await
+    let (machine, _) = in_time(find(pool, IDENTITY, shown)).await?;
+    Ok(machine)
 }
 
-/// The same question in the transaction of a change of the Agent. Until its end, a revocation waits.
-/// NOTE: call it as the last step before the commit, so that no revocation waits for the change itself.
+/// The same question again for a request that has its number, after a wait. Its session must still be the newest one.
+pub async fn identify_newest(
+    pool: &PgPool,
+    shown: &ClientCertificate,
+    session: Uuid,
+) -> Result<(), Error> {
+    let answer = async {
+        let (machine, name) = find(pool, IDENTITY, shown).await?;
+        check_newest(pool, machine, name, session).await
+    };
+    in_time(answer).await
+}
+
+/// The same question in the transaction of a change of the Agent. Until its end, a revocation, a conflict and a newer session wait.
+/// NOTE: call it as the last step before the commit, so that none of them waits for the change itself.
 pub async fn confirm(
     connection: &mut PgConnection,
     shown: &ClientCertificate,
+    session: Uuid,
 ) -> Result<(), Error> {
-    find(connection, LOCKED_IDENTITY, shown).await?;
-    Ok(())
+    let (machine, name) = find(&mut *connection, SHARED_IDENTITY, shown).await?;
+    // NOTE: a second statement, because the first one reads each other table as it was before its wait for the lock.
+    check_newest(connection, machine, name, session).await
+}
+
+/// Until the end of this transaction, each other request of the identity waits.
+pub async fn lock(
+    connection: &mut PgConnection,
+    shown: &ClientCertificate,
+) -> Result<(Uuid, AgentName), Error> {
+    find(connection, LOCKED_IDENTITY, shown).await
+}
+
+async fn check_newest(
+    database: impl PgExecutor<'_>,
+    machine: Uuid,
+    name: AgentName,
+    session: Uuid,
+) -> Result<(), Error> {
+    let is_newest = sqlx::query_scalar(IS_NEWEST)
+        .bind(name.identity)
+        .bind(session);
+    let is_newest: Option<bool> = is_newest.fetch_optional(database).await?;
+    match is_newest {
+        Some(true) => Ok(()),
+        Some(false) => {
+            tracing::info!(%machine, "an Agent opened a newer session during this request");
+            Err(Error::SessionReplaced)
+        }
+        None => Err(Error::SessionUnknown),
+    }
 }
 
 async fn find(
     database: impl PgExecutor<'_>,
     question: &'static str,
     shown: &ClientCertificate,
-) -> Result<Uuid, Error> {
+) -> Result<(Uuid, AgentName), Error> {
     if let Some(name) = shown.name {
         let identity = sqlx::query_as(question)
             .bind(name.identity)
             .bind(name.generation)
             .bind(&shown.public_key);
-        let identity: Option<(Uuid, bool)> = identity.fetch_optional(database).await?;
+        let identity: Option<(Uuid, bool, bool)> = identity.fetch_optional(database).await?;
         match identity {
-            Some((machine, false)) => return Ok(machine),
-            Some((machine, true)) => {
+            Some((machine, false, false)) => return Ok((machine, name)),
+            Some((machine, true, _)) => {
                 tracing::warn!(%machine, "Infra refused an Agent that somebody revoked");
                 return Err(Error::IdentityRevoked);
+            }
+            Some((machine, false, true)) => {
+                tracing::warn!(%machine, "Infra refused an Agent whose identity two Agents use");
+                return Err(Error::IdentityConflict);
             }
             None => {}
         }

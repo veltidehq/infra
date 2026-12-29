@@ -1,5 +1,5 @@
-//! The Machines: the identity of the Server that each Agent trusts, the proofs to join, the join, the Agents, their end,
-//! the list, and when the Server ran.
+//! The Machines: the identity of the Server that each Agent trusts, the proofs to join, the join, the Agents, their
+//! sessions, their end, the list, and when the Server ran.
 
 mod agents;
 mod certificates;
@@ -10,6 +10,7 @@ mod join;
 mod list;
 mod presence;
 mod proofs;
+mod sessions;
 
 use std::fmt;
 use std::time::Duration;
@@ -26,7 +27,7 @@ use crate::history::{self, Reason};
 use crate::secrets;
 use proofs::AgentAddress;
 
-pub use agents::{confirm, identify, renew};
+pub use agents::{confirm, identify, identify_newest, renew};
 pub use certificates::OpenAuthority;
 pub use client_certificate::{AgentName, ClientCertificate};
 pub use ended::{read_id, remove};
@@ -34,6 +35,7 @@ pub use identity::ensure_identity;
 pub use join::join;
 pub use list::{is_known, record_report};
 pub use presence::{keep as keep_presence, record as record_presence};
+pub use sessions::{Numbered, admit, open_session};
 
 /// For the tests of the Agent port, which need a join too.
 #[cfg(test)]
@@ -61,6 +63,12 @@ pub enum Error {
     IdentityUnknown,
     /// The identity is in the database, and somebody ended it for good.
     IdentityRevoked,
+    /// Two Agents use the identity, so Infra accepts nothing from it.
+    IdentityConflict,
+    /// The Agent must open a new session. This is never a conflict.
+    SessionUnknown,
+    /// A newer session of the same identity opened a short time ago.
+    SessionReplaced,
     /// It opens only the renewal.
     CertificateExpired,
     /// A report names another Machine than the certificate.
@@ -92,6 +100,9 @@ impl fmt::Display for Error {
             Self::ProofUnknown => formatter.write_str("nobody made this proof"),
             Self::IdentityUnknown => formatter.write_str("no Machine has this identity"),
             Self::IdentityRevoked => formatter.write_str("somebody revoked this identity"),
+            Self::IdentityConflict => formatter.write_str("two Agents use this identity"),
+            Self::SessionUnknown => formatter.write_str("no Agent has this session"),
+            Self::SessionReplaced => formatter.write_str("the Agent has a newer session"),
             Self::CertificateExpired => formatter.write_str("the certificate of the Agent ended"),
             Self::OtherMachine => formatter.write_str("the report names another Machine"),
             Self::MasterKeyDoesNotFit => write!(
@@ -179,6 +190,21 @@ impl IntoResponse for Error {
                 StatusCode::FORBIDDEN,
                 "identity_revoked",
                 "Somebody revoked the identity of this Agent.",
+            ),
+            Self::IdentityConflict => (
+                StatusCode::FORBIDDEN,
+                "identity_conflict",
+                "Two Agents use this identity.",
+            ),
+            Self::SessionUnknown => (
+                StatusCode::CONFLICT,
+                "session_unknown",
+                "Infra does not know this session. Open a new one.",
+            ),
+            Self::SessionReplaced => (
+                StatusCode::CONFLICT,
+                "session_replaced",
+                "A newer session of this Agent is open.",
             ),
             Self::CertificateExpired => (
                 StatusCode::UNAUTHORIZED,

@@ -222,10 +222,10 @@ export interface components {
             is_recent: boolean;
         };
         /**
-         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an Agent at the Agent port. So no operation has these three. `machine_removed` also revokes the Agent, without an entry `agent_revoked`.
+         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an Agent at the Agent port. `identity_conflict` is the Server that finds two Agents with one identity there. So no operation has these four. `machine_removed` also revokes the Agent, without an entry `agent_revoked`.
          * @enum {string}
          */
-        HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created" | "machine_joined" | "agent_revoked" | "machine_removed";
+        HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created" | "machine_joined" | "agent_revoked" | "machine_removed" | "identity_conflict";
         HistoryEntry: {
             /** Format: uuid */
             id: string;
@@ -272,13 +272,18 @@ export interface components {
             last_reported_at: string | null;
             /** @description Whole seconds since `last_reported_at`, never below 0. `null` before the first report. */
             seconds_since_report: number | null;
-            /** @description `false` when 3 hours passed since the last good report, or since the join when there is none. A time in which the Server did not run or could not use its database does not count. Always `false` when `revoked_at` is a time. */
+            /** @description `false` when 3 hours passed since the last good report, or since the join when there is none. A time in which the Server did not run or could not use its database does not count. Always `false` when `revoked_at` is a time. It says nothing about a conflict: see `conflict_since`. */
             is_reporting: boolean;
             /**
              * Format: date-time
-             * @description When somebody revoked the Agent for good, in UTC with microseconds, by the clock of the database. `null` while the Agent can connect.
+             * @description When somebody revoked the Agent for good, in UTC with microseconds, by the clock of the database. `null` while nobody did.
              */
             revoked_at: string | null;
+            /**
+             * Format: date-time
+             * @description When Infra found that two Agents use the identity of this Machine, in UTC with microseconds, by the clock of the database. From then on, Infra accepts nothing from both. `null` without a conflict, and also when `revoked_at` is a time.
+             */
+            conflict_since: string | null;
         };
         MachineList: {
             machines: components["schemas"]["Machine"][];

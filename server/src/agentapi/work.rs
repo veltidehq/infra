@@ -1,4 +1,4 @@
-//! The answers to an Agent that joined: its next work, its report and the renewal of its certificate.
+//! The answers to an Agent that joined: its session, its next work, its report and the renewal of its certificate.
 
 use std::time::Instant;
 
@@ -8,7 +8,7 @@ use axum::http::{Request, StatusCode};
 use axum::response::{IntoResponse, Response, Result};
 use infra_protocol::{
     AGENT_REQUEST_LIMIT, AgentRequest, HOLD, Operation, RENEWAL_PATH, REPORT_LIMIT, REPORT_PATH,
-    Report, ReportAnswer, WORK_PATH, WorkAnswer,
+    Report, ReportAnswer, SESSION_PATH, SessionAnswer, WORK_PATH, WorkAnswer,
 };
 use serde_json::json;
 use tokio::time::sleep;
@@ -18,7 +18,7 @@ use super::AgentPort;
 use super::request::{path_of, read_body};
 use crate::history::Reason;
 use crate::inventory;
-use crate::machines::{self, ClientCertificate};
+use crate::machines::{self, ClientCertificate, Numbered};
 
 impl AgentPort {
     pub(super) async fn respond_to_agent(
@@ -36,10 +36,11 @@ impl AgentPort {
         };
         let machine = machines::identify(&self.pool, shown).await?;
         match path_of(&request) {
-            RENEWAL_PATH => self.renew(request, shown).await,
+            RENEWAL_PATH => self.renew(request, shown, machine, arrived).await,
             _ if shown.has_ended() => Err(machines::Error::CertificateExpired.into()),
-            WORK_PATH => self.next_work(request, shown, machine).await,
-            REPORT_PATH => self.take_report(request, shown, arrived).await,
+            SESSION_PATH => self.open_session(request, shown, arrived).await,
+            WORK_PATH => self.next_work(request, shown, arrived).await,
+            REPORT_PATH => self.take_report(request, shown, machine, arrived).await,
             _ => Ok(refuse(
                 StatusCode::NOT_FOUND,
                 "not_found",
@@ -48,11 +49,30 @@ impl AgentPort {
         }
     }
 
-    async fn renew(&self, request: Request<Body>, shown: &ClientCertificate) -> Result<Response> {
-        let body = read_body::<AgentRequest>(request, AGENT_REQUEST_LIMIT).await;
-        // Somebody can have revoked the Agent while the body came.
-        let machine = machines::identify(&self.pool, shown).await?;
-        body?;
+    async fn open_session(
+        &self,
+        request: Request<Body>,
+        shown: &ClientCertificate,
+        arrived: Instant,
+    ) -> Result<Response> {
+        let request = self.read_request(request, shown, arrived).await?;
+        machines::open_session(&self.pool, shown, &request).await?;
+        Ok(Json(SessionAnswer {}).into_response())
+    }
+
+    async fn renew(
+        &self,
+        request: Request<Body>,
+        shown: &ClientCertificate,
+        machine: Uuid,
+        arrived: Instant,
+    ) -> Result<Response> {
+        let request = self.read_request(request, shown, arrived).await?;
+        match machines::admit(&self.pool, shown, &request).await {
+            // With this certificate, the Agent cannot open a session before the renewal.
+            Err(machines::Error::SessionUnknown) if shown.has_ended() => {}
+            admitted => drop(admitted?),
+        }
         let answer = machines::renew(&self.authority, machine, shown)?;
         Ok(Json(answer).into_response())
     }
@@ -62,16 +82,16 @@ impl AgentPort {
         &self,
         request: Request<Body>,
         shown: &ClientCertificate,
-        machine: Uuid,
+        arrived: Instant,
     ) -> Result<Response> {
-        let body = read_body::<AgentRequest>(request, AGENT_REQUEST_LIMIT).await;
+        let request = self.read_request(request, shown, arrived).await?;
+        let machine = machines::admit(&self.pool, shown, &request).await?;
         let is_report_due = inventory::is_report_due(&self.pool, machine).await?;
-        // Somebody can have revoked the Agent since the request came, so this is the last question before each answer.
-        machines::identify(&self.pool, shown).await?;
-        body?;
+        // Somebody can have revoked the Agent, or a second one can be there, so this is the last question before each answer.
+        machines::identify_newest(&self.pool, shown, request.session).await?;
         if !is_report_due {
             sleep(HOLD).await;
-            machines::identify(&self.pool, shown).await?;
+            machines::identify_newest(&self.pool, shown, request.session).await?;
         }
         let answer = WorkAnswer {
             operation: is_report_due.then_some(Operation::Report),
@@ -85,13 +105,27 @@ impl AgentPort {
         &self,
         request: Request<Body>,
         shown: &ClientCertificate,
+        machine: Uuid,
         arrived: Instant,
     ) -> Result<Response> {
         let report = read_body::<Report>(request, REPORT_LIMIT).await;
-        // The identity can have changed while the report came.
-        let machine = machines::identify(&self.pool, shown).await?;
-        let report = match report.and_then(|report| check(report, machine)) {
-            Ok(report) => report,
+        let numbered = report.and_then(|report| {
+            let request = Numbered::read(&report.session_id, report.request_number, arrived)?;
+            Ok((report, request))
+        });
+        let checked = match numbered {
+            Ok((report, request)) => {
+                machines::admit(&self.pool, shown, &request).await?;
+                check(report, machine).map(|report| (report, request))
+            }
+            Err(error) => {
+                // The identity can have changed while the report came.
+                machines::identify(&self.pool, shown).await?;
+                Err(error)
+            }
+        };
+        let (report, request) = match checked {
+            Ok(checked) => checked,
             Err(error) => {
                 let refusal = error.into_response();
                 let code = refusal.extensions().get::<Reason>().map(|one| one.code);
@@ -99,8 +133,26 @@ impl AgentPort {
                 return Ok(refusal);
             }
         };
-        inventory::save(&self.pool, machine, shown, arrived, &report).await?;
+        inventory::save(&self.pool, machine, shown, &request, &report).await?;
         Ok(Json(ReportAnswer {}).into_response())
+    }
+
+    /// Asks nothing about the session: only `machines::admit` and `machines::open_session` do.
+    async fn read_request(
+        &self,
+        request: Request<Body>,
+        shown: &ClientCertificate,
+        arrived: Instant,
+    ) -> std::result::Result<Numbered, machines::Error> {
+        let request = read_body::<AgentRequest>(request, AGENT_REQUEST_LIMIT).await;
+        let numbered = request.and_then(|request| {
+            Numbered::read(&request.session_id, request.request_number, arrived)
+        });
+        if numbered.is_err() {
+            // The identity can have changed while the body came.
+            machines::identify(&self.pool, shown).await?;
+        }
+        numbered
     }
 }
 

@@ -198,20 +198,24 @@ async fn an_agent_keeps_its_session_when_infra_refuses_it() {
 
 #[tokio::test]
 async fn the_log_says_one_time_that_two_agents_use_this_identity() {
-    let (place, authority, key) = (Place::new(), Authority::new(), new_key());
     let conflict = || refusal(403, "identity_conflict");
-    let answers = vec![conflict(), conflict(), conflict()];
-    let server = start_server(&authority, answers);
-    let mut agent = agent(&place, &authority, &key, &server.address).await;
-    let (mut log, lines) = (Log::default(), Lines::default());
-    let _follows = lines.follow();
-    for _ in 0..3 {
-        agent.step(&mut log).await;
+    // The second Agent can come at any time, so the first refusal can be the one of a report.
+    let of_a_report = vec![report_is_due(true), conflict(), conflict(), conflict()];
+    for answers in [vec![conflict(), conflict(), conflict()], of_a_report] {
+        let (place, authority, key) = (Place::new(), Authority::new(), new_key());
+        let count = answers.len();
+        let server = start_server(&authority, answers);
+        let mut agent = agent(&place, &authority, &key, &server.address).await;
+        let (mut log, lines) = (Log::default(), Lines::default());
+        let _follows = lines.follow();
+        for _ in 0..count {
+            agent.step(&mut log).await;
+        }
+        let sentence = "Two Agents use this identity, so Infra accepts nothing from them. The README of Infra says how to join again.";
+        assert_eq!(lines.count(sentence), 1);
+        assert_eq!(lines.count("is not connected"), 1);
+        lines.assert_has_no_secret(&agent);
     }
-    let sentence = "Two Agents use this identity, so Infra accepts nothing from them. The README of Infra says how to join again.";
-    assert_eq!(lines.count(sentence), 1);
-    assert_eq!(lines.count("is not connected"), 1);
-    lines.assert_has_no_secret(&agent);
 }
 
 /// The Machine was off for more than 90 days, so its certificate opens only the renewal.

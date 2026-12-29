@@ -1,4 +1,4 @@
-//! Which Machines Infra knows: the question for one, and the list, the first that joined first, with those that do not report or whose Agent is revoked. Version 1 is for 1,000 Machines, so it has no pages.
+//! Which Machines Infra knows: the question for one, and the list, the first that joined first, with those that do not report, whose Agent is revoked, or whose identity two Agents use. Version 1 is for 1,000 Machines, so it has no pages.
 
 use axum::Json;
 use axum::extract::{Extension, State};
@@ -25,6 +25,7 @@ const MACHINES: &str = "WITH absences AS (
             THEN greatest(floor(extract(epoch FROM now() - machine.last_reported_at)), 0)::bigint
         END AS seconds_since_report,
         to_char(ended.revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS revoked_at,
+        to_char(ended.conflict_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS conflict_since,
         ended.revoked_at IS NULL AND now() - heard.since - coalesce((
             SELECT sum(least(absence.ended_at, now()) - greatest(absence.began_at, heard.since))
             FROM absences AS absence
@@ -32,7 +33,8 @@ const MACHINES: &str = "WITH absences AS (
         ), interval '0') < interval '3 hours' AS is_reporting
     FROM machines.machines AS machine
     CROSS JOIN LATERAL (SELECT coalesce(machine.last_reported_at, machine.joined_at) AS since) AS heard
-    CROSS JOIN LATERAL (SELECT CASE WHEN bool_and(identity.revoked_at IS NOT NULL) THEN max(identity.revoked_at) END AS revoked_at
+    CROSS JOIN LATERAL (SELECT CASE WHEN bool_and(identity.revoked_at IS NOT NULL) THEN max(identity.revoked_at) END AS revoked_at,
+            min(identity.conflict_at) FILTER (WHERE identity.revoked_at IS NULL) AS conflict_at
         FROM machines.identities AS identity WHERE identity.machine_id = machine.id) AS ended
     WHERE machine.removed_at IS NULL
     ORDER BY machine.joined_at, machine.id";
@@ -53,8 +55,10 @@ struct Machine {
     last_reported_at: Option<String>,
     seconds_since_report: Option<i64>,
     is_reporting: bool,
-    /// `None` while the Agent can connect.
+    /// `None` while nobody revoked the Agent.
     revoked_at: Option<String>,
+    /// `None` also after a revocation, which ends the conflict.
+    conflict_since: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -100,6 +104,7 @@ pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
         seconds_since_report: None,
         is_reporting: true,
         revoked_at: None,
+        conflict_since: None,
     };
     let silent = Machine {
         id: Uuid::now_v7().to_string(),
@@ -109,6 +114,7 @@ pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
         seconds_since_report: Some(18_000),
         is_reporting: false,
         revoked_at: None,
+        conflict_since: None,
     };
     let revoked = Machine {
         id: Uuid::now_v7().to_string(),
@@ -118,7 +124,18 @@ pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
         seconds_since_report: Some(60),
         is_reporting: false,
         revoked_at: Some("2026-03-10T09:13:00.000000Z".to_owned()),
+        conflict_since: None,
     };
-    let machines = vec![new, silent, revoked];
+    let in_conflict = Machine {
+        id: Uuid::now_v7().to_string(),
+        name: "web-04".to_owned(),
+        joined_at: "2026-03-10T09:12:00.000000Z".to_owned(),
+        last_reported_at: Some("2026-03-10T09:12:01.000000Z".to_owned()),
+        seconds_since_report: Some(60),
+        is_reporting: true,
+        revoked_at: None,
+        conflict_since: Some("2026-03-10T09:13:00.000000Z".to_owned()),
+    };
+    let machines = vec![new, silent, revoked, in_conflict];
     vec![("MachineList", serde_json::json!(MachineList { machines }))]
 }

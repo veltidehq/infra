@@ -76,7 +76,8 @@ const actions: Record<HistoryEntry['action'], true> = {
 	server_identity_created: true,
 	machine_joined: true,
 	agent_revoked: true,
-	machine_removed: true
+	machine_removed: true,
+	identity_conflict: true
 };
 const people: Record<HistoryEntry['person'], true> = {
 	local_account: true,
@@ -114,7 +115,8 @@ const isMachine = (data: unknown): data is Machine =>
 	(data.last_reported_at === null || isTime(data.last_reported_at)) &&
 	(data.seconds_since_report === null || Number.isInteger(data.seconds_since_report)) &&
 	typeof data.is_reporting === 'boolean' &&
-	(data.revoked_at === null || isTime(data.revoked_at));
+	(data.revoked_at === null || isTime(data.revoked_at)) &&
+	(data.conflict_since === null || isTime(data.conflict_since));
 
 const isMachineList = (data: unknown): data is MachineList =>
 	isObject(data) && Array.isArray(data.machines) && data.machines.every(isMachine);

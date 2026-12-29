@@ -77,6 +77,17 @@ async fn container_nothing_gets_through_a_conflict_and_the_machine_says_so() -> 
     let refused_now = conflict();
     site.assert_all_refused(&agent, &refused_now, "after it")
         .await?;
+    // Only the first one has an entry in the History, so these lines say which Machine still tries.
+    for path in PATHS {
+        let before = site.infra.log()?;
+        let outcome = site.outcome(&agent, &agent.session, path).await?;
+        assert_eq!(outcome, refused_now, "{path}");
+        let log = site.infra.log()?;
+        let new = log.strip_prefix(&before).ok_or("a new log")?;
+        assert_eq!(new.lines().count(), 1, "{path}: {new}");
+        let machine = agent.machine_id.to_string();
+        assert!(new.contains(&machine), "{path}: {new}");
+    }
     let expired = Fields::of_an_expired_agent(agent.identity, 1)?;
     let expired = agent.shown_with(&own, &expired)?;
     for shown in [&agent.shown()?, &expired] {

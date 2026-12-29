@@ -38,11 +38,13 @@ pub enum Action {
     MachineJoined,
     AgentRevoked,
     MachineRemoved,
+    /// Infra found a second Agent with the identity of this Machine.
+    IdentityConflict,
 }
 
 impl Action {
     #[cfg(test)]
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::SignIn,
         Self::SignOut,
         Self::PasswordSet,
@@ -52,6 +54,7 @@ impl Action {
         Self::MachineJoined,
         Self::AgentRevoked,
         Self::MachineRemoved,
+        Self::IdentityConflict,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -65,6 +68,7 @@ impl Action {
             Self::MachineJoined => "machine_joined",
             Self::AgentRevoked => "agent_revoked",
             Self::MachineRemoved => "machine_removed",
+            Self::IdentityConflict => "identity_conflict",
         }
     }
 }

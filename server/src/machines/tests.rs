@@ -8,6 +8,7 @@ fn has_a_row(error: &Error) {
     match error {
         Error::InvalidRequest | Error::EndNotPermitted | Error::NoProof => {}
         Error::NoMachine | Error::IdentityRevoked => {}
+        Error::IdentityConflict | Error::SessionUnknown | Error::SessionReplaced => {}
         Error::ProofEnded | Error::ProofWithdrawn | Error::ProofUnknown => {}
         Error::IdentityUnknown | Error::CertificateExpired | Error::OtherMachine => {}
         Error::LostAuthority | Error::MasterKeyDoesNotFit | Error::NoIdentity => {}
@@ -28,6 +29,9 @@ fn each_error() -> Vec<(Error, u16, &'static str)> {
         (Error::ProofUnknown, 403, "proof_unknown"),
         (Error::IdentityUnknown, 403, "identity_unknown"),
         (Error::IdentityRevoked, 403, "identity_revoked"),
+        (Error::IdentityConflict, 403, "identity_conflict"),
+        (Error::SessionUnknown, 409, "session_unknown"),
+        (Error::SessionReplaced, 409, "session_replaced"),
         (Error::CertificateExpired, 401, "certificate_expired"),
         (Error::OtherMachine, 403, "other_machine"),
         (Error::LostAuthority, 503, "not_ready"),
@@ -65,11 +69,14 @@ fn the_contract_names_each_refusal_of_a_join_in_the_history() {
     let refused = each_error()
         .into_iter()
         .filter(|(_, status, _)| *status == 403);
-    // Only a request with a certificate gets these three, and it has no entry.
+    // Only a request with a certificate gets these four, and it has no entry.
     let of_an_agent = |error: &Error| {
         matches!(
             error,
-            Error::IdentityUnknown | Error::IdentityRevoked | Error::OtherMachine
+            Error::IdentityUnknown
+                | Error::IdentityRevoked
+                | Error::IdentityConflict
+                | Error::OtherMachine
         )
     };
     let of_a_join = refused.filter(|(error, ..)| !of_an_agent(error));

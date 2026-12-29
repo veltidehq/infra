@@ -17,6 +17,8 @@ pub use report::{
 pub const PROTOCOL_VERSION: NonZeroU32 = NonZeroU32::MIN;
 /// The one address of the Agent port that needs no certificate.
 pub const JOIN_PATH: &str = "/agent/v1/join";
+/// The first request of each start of an Agent goes here. It opens the session of all later ones.
+pub const SESSION_PATH: &str = "/agent/v1/session";
 /// An Agent asks here for work. The Server holds the request for `HOLD` when it has none.
 pub const WORK_PATH: &str = "/agent/v1/work";
 /// An Agent sends its report here when the Server asked for it.
@@ -67,11 +69,20 @@ pub struct JoinAnswer {
     pub certificate_authority: String,
 }
 
-/// What an Agent sends for work and for a renewal. NOTE: its certificate says who it is, and no message does.
+/// What an Agent sends to open its session, for work and for a renewal. NOTE: its certificate says who it is, and no message does.
 #[derive(Deserialize, Serialize)]
 pub struct AgentRequest {
     pub protocol_version: NonZeroU32,
+    /// A UUID that each start of an Agent makes for itself. A second Agent with the same certificate has another one.
+    pub session_id: String,
+    /// From 1. Each request of a session has another one, also a repeat.
+    pub request_number: u64,
 }
+
+/// The answer to an opening. The Agent only needs to know that Infra has its session.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionAnswer {}
 
 /// The answer to a request for work.
 #[derive(Debug, Deserialize, Serialize)]

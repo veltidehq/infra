@@ -73,6 +73,8 @@ mod tests {
         assert!(!facts.system.id.is_empty() && !facts.system.name.is_empty());
         let report = Report {
             protocol_version: PROTOCOL_VERSION,
+            session_id: "another ID".to_owned(),
+            request_number: 1,
             machine_id: "an ID".to_owned(),
             agent_version: "0.1.0".to_owned(),
             facts,

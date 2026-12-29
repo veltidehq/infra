@@ -25,6 +25,12 @@ pub enum Error {
     CertificateExpired,
     IdentityUnknown,
     IdentityRevoked,
+    /// A second Agent has the same identity.
+    IdentityConflict,
+    /// The Agent must open a new session.
+    SessionUnknown,
+    /// Infra knows a newer session of this identity. NOTE: a new one here would hide a second Agent.
+    SessionReplaced,
     /// The report names another Machine than the certificate.
     OtherMachine,
     /// Another refusal.
@@ -41,6 +47,9 @@ impl Error {
             Some("certificate_expired") => Self::CertificateExpired,
             Some("identity_unknown") => Self::IdentityUnknown,
             Some("identity_revoked") => Self::IdentityRevoked,
+            Some("identity_conflict") => Self::IdentityConflict,
+            Some("session_unknown") => Self::SessionUnknown,
+            Some("session_replaced") => Self::SessionReplaced,
             Some("other_machine") => Self::OtherMachine,
             Some("not_ready") => Self::NoDatabase,
             _ if status.is_client_error() => Self::Refused(status),
@@ -88,6 +97,13 @@ impl fmt::Display for Error {
             Self::IdentityRevoked => formatter.write_str(
                 "Somebody revoked this Agent in Infra. The README of Infra says how to join again.",
             ),
+            Self::IdentityConflict => formatter.write_str(
+                "Two Agents use this identity, so Infra accepts nothing from them. The README of Infra says how to join again.",
+            ),
+            Self::SessionUnknown => formatter
+                .write_str("Infra does not know the session of this Agent, so the Agent opens a new one."),
+            Self::SessionReplaced => formatter
+                .write_str("Infra has a newer session with the identity of this Agent."),
             Self::OtherMachine => formatter
                 .write_str("Infra refused a report that names another Machine than the certificate."),
             Self::Refused(status) => {

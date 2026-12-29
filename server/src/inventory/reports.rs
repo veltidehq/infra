@@ -1,15 +1,14 @@
 //! The last good report of each Machine: when the next one is due, and which one stays.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use infra_protocol::Report;
 use sqlx::PgPool;
-use sqlx::postgres::types::PgInterval;
 use sqlx::types::Json;
 use uuid::Uuid;
 
 use super::{ANSWER_LIMIT, Error, in_time};
-use crate::machines::{self, ClientCertificate};
+use crate::machines::{self, ClientCertificate, Numbered};
 
 /// A report can have 4 MiB, and no page waits for this.
 const SAVE_LIMIT: Duration = Duration::from_secs(10);
@@ -34,22 +33,16 @@ pub async fn is_report_due(pool: &PgPool, machine: Uuid) -> Result<bool, Error> 
     in_time(ANSWER_LIMIT, is_due.fetch_one(pool)).await
 }
 
-/// Also tells `machines` the time, in the same transaction. `machine` is the one of the certificate `shown`, and `arrived` is
-/// when the request came.
+/// Also tells `machines` the time, in the same transaction. `machine` is the one of the certificate `shown`, and `request`
+/// says when it came and in which session.
 pub async fn save(
     pool: &PgPool,
     machine: Uuid,
     shown: &ClientCertificate,
-    arrived: Instant,
+    request: &Numbered,
     report: &Report,
 ) -> Result<(), Error> {
-    // NOTE: the time since then and not a time of day, because only the clock of the database counts.
-    let age = i64::try_from(arrived.elapsed().as_micros()).unwrap_or(i64::MAX);
-    let age = PgInterval {
-        months: 0,
-        days: 0,
-        microseconds: age,
-    };
+    let age = request.age();
     let save = async {
         let mut transaction = pool.begin().await?;
         let kept: Option<String> = sqlx::query_scalar(SAVE)
@@ -63,8 +56,8 @@ pub async fn save(
         if let Some(reported_at) = kept {
             machines::record_report(&mut transaction, machine, &reported_at).await?;
         }
-        // Last, so that a revocation waits only for the commit, and no report is saved after it.
-        machines::confirm(&mut transaction, shown).await?;
+        // Last, so that a revocation or a newer session waits only for the commit, and no report is saved after it.
+        machines::confirm(&mut transaction, shown, request.session).await?;
         transaction.commit().await?;
         Ok::<_, Error>(())
     };

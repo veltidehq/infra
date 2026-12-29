@@ -1,6 +1,7 @@
-//! The command `run`: asks the Server for work again and again, sends a report when it is due, and renews the certificate.
+//! The command `run`: opens a session, asks the Server for work again and again, sends a report when it is due, and renews the certificate.
 
 mod log;
+mod session;
 
 use std::convert::Infallible;
 use std::fmt;
@@ -8,13 +9,14 @@ use std::path::Path;
 use std::time::Duration;
 
 use aws_lc_rs::rand;
-use infra_protocol::{Operation, PROTOCOL_VERSION, Report};
+use infra_protocol::{Operation, Report};
 use reqwest::StatusCode;
 
 use crate::facts;
 use crate::identity::{self, Folder, Identity};
 use crate::link::{self, Limits, Link};
 use log::Log;
+use session::Session;
 
 /// After a good answer without work.
 const PAUSE: Duration = Duration::from_secs(1);
@@ -71,6 +73,8 @@ pub async fn run(path: &Path) -> Result<Infallible, Error> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Next {
+    /// Before all others, because Infra answers them only in an open session.
+    Session,
     Work,
     /// A renewal can be due too. It comes after the report, so that neither of them waits for the success of the other.
     Report {
@@ -86,8 +90,9 @@ struct Agent {
     link: Link,
     limits: Limits,
     next: Next,
+    session: Session,
     /// Failures since the last request without work or the last report that arrived.
-    /// NOTE: the answer that a report is due ends no row, or an Agent whose report fails would try again each second.
+    /// NOTE: a due report and an opening end no row, or an Agent whose next request fails each time would ask without a pause.
     failures: u32,
     /// The Server gave the certificate and did not accept it for work yet.
     is_new: bool,
@@ -102,7 +107,8 @@ impl Agent {
             identity,
             link,
             limits,
-            next: Next::Work,
+            next: Next::Session,
+            session: Session::new(),
             failures: 0,
             is_new: false,
         })
@@ -111,6 +117,13 @@ impl Agent {
     /// Sends one request and gives the time to wait before the next one.
     async fn step(&mut self, log: &mut Log) -> Duration {
         match self.next {
+            Next::Session => match self.open_session().await {
+                Ok(()) => {
+                    self.next = Next::Work;
+                    Duration::ZERO
+                }
+                Err(error) => self.wait_without_work(&error, log),
+            },
             Next::Work => match self.ask_for_work().await {
                 Ok(next) => {
                     log.connected();
@@ -122,19 +135,7 @@ impl Agent {
                     self.failures = 0;
                     PAUSE
                 }
-                Err(link::Error::CertificateExpired) => {
-                    log.not_connected(&link::Error::CertificateExpired);
-                    self.next = Next::Renewal;
-                    // Directly after a renewal, another one does not help, so this must not go round without a wait.
-                    if self.is_new {
-                        return self.wait_after_failure();
-                    }
-                    Duration::ZERO
-                }
-                Err(error) => {
-                    log.not_connected(&error);
-                    self.wait_after_failure()
-                }
+                Err(error) => self.wait_without_work(&error, log),
             },
             Next::Report { is_renewal_due } => {
                 self.next = after(is_renewal_due);
@@ -146,12 +147,15 @@ impl Agent {
                     }
                     Err(error) => {
                         log.not_reported(&error);
+                        if let ReportError::Link(error) = &error {
+                            self.leave_unknown_session(error);
+                        }
                         self.wait_after_failure()
                     }
                 }
             }
             Next::Renewal => {
-                self.next = Next::Work;
+                self.next = self.after_renewal();
                 match self.renew().await {
                     Ok(saved) => {
                         log.renewed(saved);
@@ -160,6 +164,7 @@ impl Agent {
                     }
                     Err(error) => {
                         log.not_renewed(&error);
+                        self.leave_unknown_session(&error);
                         self.wait_after_failure()
                     }
                 }
@@ -167,9 +172,47 @@ impl Agent {
         }
     }
 
+    /// After an opening or a request for work that failed.
+    fn wait_without_work(&mut self, error: &link::Error, log: &mut Log) -> Duration {
+        log.not_connected(error);
+        self.leave_unknown_session(error);
+        if matches!(error, link::Error::CertificateExpired) {
+            self.next = Next::Renewal;
+            // Directly after a renewal, another one does not help, so this must not go round without a wait.
+            if !self.is_new {
+                return Duration::ZERO;
+            }
+        }
+        self.wait_after_failure()
+    }
+
+    /// NOTE: only for this error. After each other refusal, a new session would hide a second Agent.
+    fn leave_unknown_session(&mut self, error: &link::Error) {
+        if matches!(error, link::Error::SessionUnknown) {
+            self.session = Session::new();
+            self.next = Next::Session;
+        }
+    }
+
+    fn after_renewal(&self) -> Next {
+        if self.session.is_open {
+            Next::Work
+        } else {
+            Next::Session
+        }
+    }
+
+    async fn open_session(&mut self) -> Result<(), link::Error> {
+        let request = self.session.next_request();
+        self.link.open_session(&request).await?;
+        self.session.is_open = true;
+        Ok(())
+    }
+
     /// Gives what to do after the answer. This version knows the words of all operations and can only report.
-    async fn ask_for_work(&self) -> Result<Next, link::Error> {
-        let answer = self.link.ask_for_work().await?;
+    async fn ask_for_work(&mut self) -> Result<Next, link::Error> {
+        let request = self.session.next_request();
+        let answer = self.link.ask_for_work(&request).await?;
         let is_renewal_due = answer.is_renewal_due;
         match answer.operation {
             None => Ok(after(is_renewal_due)),
@@ -183,12 +226,16 @@ impl Agent {
         }
     }
 
-    async fn report(&self) -> Result<(), ReportError> {
+    async fn report(&mut self) -> Result<(), ReportError> {
+        let facts = facts::collect().await.map_err(ReportError::Facts)?;
+        let request = self.session.next_request();
         let report = Report {
-            protocol_version: PROTOCOL_VERSION,
+            protocol_version: request.protocol_version,
+            session_id: request.session_id,
+            request_number: request.request_number,
             machine_id: self.identity.machine_id.clone(),
             agent_version: env!("CARGO_PKG_VERSION").to_owned(),
-            facts: facts::collect().await.map_err(ReportError::Facts)?,
+            facts,
         };
         let sent = self.link.report(&report).await;
         sent.map(drop).map_err(ReportError::Link)
@@ -196,7 +243,8 @@ impl Agent {
 
     /// Goes on with the new certificate, also when the file keeps the old one. Gives whether the file has the new one.
     async fn renew(&mut self) -> Result<Result<(), identity::Error>, link::Error> {
-        let answer = self.link.renew().await?;
+        let request = self.session.next_request();
+        let answer = self.link.renew(&request).await?;
         let identity = Identity {
             certificate: answer.certificate,
             ..self.identity.clone()

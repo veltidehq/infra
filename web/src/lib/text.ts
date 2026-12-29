@@ -46,6 +46,7 @@ export const text = {
 		notReporting: (ago: string) => `Not reporting. Last report ${ago}`,
 		neverReported: 'Not reporting. No report since it joined',
 		revokedOn: (day: string) => `Agent revoked on ${day}`,
+		inConflict: 'Two Agents use this identity',
 		/** In the place of the last report, until the person updates the list. */
 		isRemoved: 'Removed',
 		/** A part of the name of the item in the sidebar, after "Machines, ". */
@@ -108,6 +109,28 @@ export const text = {
 		stale: (time: string) => `Last report ${time}. What you see is from then.`,
 		neverReported: 'Not reporting. This Machine never sent a report.',
 		revokedOn: (day: string) => `This Agent was revoked on ${day}. Infra accepts nothing from it.`,
+		conflict: {
+			warning: 'Two Agents use this identity. Infra starts nothing here.',
+			found: (day: string, time: string) =>
+				`Infra found this on ${day} at ${time} and takes no more reports. The facts here can be from either Machine. If nobody copied this Machine, somebody else has its key.`,
+			how: 'To join the correct one again:',
+			/** The page shows `code` in the mono font. */
+			steps: [
+				{
+					before: 'Stop the Agent there:',
+					code: 'sudo systemctl stop infra-agent',
+					after: '.'
+				},
+				{ before: 'Delete', code: '/var/lib/infra-agent/identity.json', after: ' there.' },
+				{
+					before:
+						'Add a Machine here, and run its command there. Infra then has it as a new Machine.',
+					after: ''
+				},
+				{ before: 'Do the same on the copy, or delete the copy.', after: '' },
+				{ before: 'Remove this Machine here.', after: '' }
+			] as { before: string; code?: string; after: string }[]
+		},
 		menu: {
 			open: 'More',
 			openFor: (name: string) => `More for ${name}`,
@@ -185,7 +208,7 @@ export const text = {
 		summary: 'Nobody can edit or delete an entry. Entries stay for one year.',
 		detailTitle: 'What the History keeps',
 		detail: [
-			'Each sign-in, each sign-out, each new password, each change of a proof to join, each new Machine, each revoked Agent and each removed Machine has an entry. So has the start of Infra that makes the identity of the Server. A request for a change has one too when Infra refuses its sender, for example because the password was wrong.',
+			'Each sign-in, each sign-out, each new password, each change of a proof to join, each new Machine, each revoked Agent and each removed Machine has an entry. So has the start of Infra that makes the identity of the Server, and each identity that two Agents use. A request for a change has one too when Infra refuses its sender, for example because the password was wrong.',
 			'Without a session, and for new Agents, Infra keeps ten refusals of one kind in ten minutes. So nobody can fill the History from outside.',
 			'The days and the times are in the time zone of this browser.'
 		],
@@ -212,7 +235,11 @@ export const text = {
 			},
 			machine_joined: { done: 'Machine joined', refused: 'New Machine refused' },
 			agent_revoked: { done: 'Agent revoked', refused: 'Revocation of an Agent refused' },
-			machine_removed: { done: 'Machine removed', refused: 'Removal of a Machine refused' }
+			machine_removed: { done: 'Machine removed', refused: 'Removal of a Machine refused' },
+			identity_conflict: {
+				done: 'Identity conflict found',
+				refused: 'Identity conflict refused'
+			}
 		},
 		people: {
 			local_account: 'Local account',
