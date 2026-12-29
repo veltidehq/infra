@@ -9,7 +9,6 @@ use infra_protocol::{Fact, Facts, ManagedNode, Reason, Service, Snap, System};
 use serde::Serialize;
 use sqlx::types::Json as Stored;
 use sqlx::{FromRow, PgPool};
-use uuid::Uuid;
 
 use super::assessed::{Gap, gaps};
 use super::systems::{CannotUpdate, cannot_update};
@@ -87,8 +86,7 @@ pub async fn inventory(
     Extension(_scope): Extension<Scope>,
     id: Result<Path<String>, PathRejection>,
 ) -> Result<Json<Inventory>, Error> {
-    let Path(id) = id.map_err(|_| Error::NoMachine)?;
-    let id = Uuid::parse_str(&id).map_err(|_| Error::NoMachine)?;
+    let id = machines::read_id(id)?;
     if !machines::is_known(&pool, id).await? {
         return Err(Error::NoMachine);
     }

@@ -1,9 +1,10 @@
-//! The Machines: the identity of the Server that each Agent trusts, the proofs to join, the join, the Agents, the list, and
-//! when the Server ran.
+//! The Machines: the identity of the Server that each Agent trusts, the proofs to join, the join, the Agents, their end,
+//! the list, and when the Server ran.
 
 mod agents;
 mod certificates;
 mod client_certificate;
+mod ended;
 mod identity;
 mod join;
 mod list;
@@ -25,9 +26,10 @@ use crate::history::{self, Reason};
 use crate::secrets;
 use proofs::AgentAddress;
 
-pub use agents::{identify, renew};
+pub use agents::{confirm, identify, renew};
 pub use certificates::OpenAuthority;
 pub use client_certificate::{AgentName, ClientCertificate};
+pub use ended::{read_id, remove};
 pub use identity::ensure_identity;
 pub use join::join;
 pub use list::{is_known, record_report};
@@ -49,12 +51,16 @@ pub enum Error {
     /// The end date is not in the future, or it is too far away.
     EndNotPermitted,
     NoProof,
+    /// Also for a Machine that somebody removed.
+    NoMachine,
     /// Three reasons why nobody can join with a proof.
     ProofEnded,
     ProofWithdrawn,
     ProofUnknown,
     /// The certificate of an Agent is from this Server, and its identity is not in the database.
     IdentityUnknown,
+    /// The identity is in the database, and somebody ended it for good.
+    IdentityRevoked,
     /// It opens only the renewal.
     CertificateExpired,
     /// A report names another Machine than the certificate.
@@ -80,10 +86,12 @@ impl fmt::Display for Error {
             Self::InvalidRequest => formatter.write_str("the request is not readable"),
             Self::EndNotPermitted => formatter.write_str("the end date is not permitted"),
             Self::NoProof => formatter.write_str("no proof has this ID"),
+            Self::NoMachine => formatter.write_str("no Machine has this ID"),
             Self::ProofEnded => formatter.write_str("the proof ended"),
             Self::ProofWithdrawn => formatter.write_str("somebody withdrew the proof"),
             Self::ProofUnknown => formatter.write_str("nobody made this proof"),
             Self::IdentityUnknown => formatter.write_str("no Machine has this identity"),
+            Self::IdentityRevoked => formatter.write_str("somebody revoked this identity"),
             Self::CertificateExpired => formatter.write_str("the certificate of the Agent ended"),
             Self::OtherMachine => formatter.write_str("the report names another Machine"),
             Self::MasterKeyDoesNotFit => write!(
@@ -142,6 +150,11 @@ impl IntoResponse for Error {
                 "not_found",
                 "Infra has no proof with this ID.",
             ),
+            Self::NoMachine => (
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Infra has no Machine with this ID.",
+            ),
             Self::ProofEnded => (
                 StatusCode::FORBIDDEN,
                 "proof_ended",
@@ -161,6 +174,11 @@ impl IntoResponse for Error {
                 StatusCode::FORBIDDEN,
                 "identity_unknown",
                 "Infra does not know the identity of this Agent.",
+            ),
+            Self::IdentityRevoked => (
+                StatusCode::FORBIDDEN,
+                "identity_revoked",
+                "Somebody revoked the identity of this Agent.",
             ),
             Self::CertificateExpired => (
                 StatusCode::UNAUTHORIZED,
@@ -210,6 +228,7 @@ async fn in_time<T>(answer: impl Future<Output = Result<T, Error>>) -> Result<T,
 pub fn api_routes(agent_address: String) -> Router<PgPool> {
     Router::new()
         .route("/machines", get(list::list))
+        .route("/machines/{id}/identity", delete(ended::revoke))
         .route("/join-proofs", get(proofs::list).post(proofs::create))
         .route("/join-proofs/{id}", delete(proofs::withdraw))
         .layer(Extension(AgentAddress(agent_address)))

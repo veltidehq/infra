@@ -1,17 +1,19 @@
-<!-- The row of one Machine, with its last report. -->
+<!-- The row of one Machine, with its last report or its end. -->
 <script lang="ts">
 	import type { Machine } from '#lib/api/client.js';
 	import ListRow from '#lib/shell/ListRow.svelte';
 	import StaleText from '#lib/shell/StaleText.svelte';
-	import { agoInWords, momentInWords, text } from '#lib/text.js';
+	import { agoInWords, dayAndTimeInWords, momentInWords, text } from '#lib/text.js';
 
 	interface Props {
 		machine: Machine;
+		/** Somebody removed it, and the person did not update the list yet. */
+		isRemoved: boolean;
 		/** The filter, which stays when the row opens. */
 		query: string;
 		isSelected: boolean;
 	}
-	let { machine, query, isSelected }: Props = $props();
+	let { machine, isRemoved, query, isSelected }: Props = $props();
 	const words = text.machines;
 	const ago = $derived(
 		machine.seconds_since_report === null ? undefined : agoInWords(machine.seconds_since_report)
@@ -29,7 +31,11 @@
 {/snippet}
 
 {#snippet state()}
-	{#if !machine.is_reporting}
+	{#if isRemoved}
+		<StaleText words={words.isRemoved} />
+	{:else if machine.revoked_at !== null}
+		<StaleText words={words.revokedOn(dayAndTimeInWords(machine.revoked_at).day)} />
+	{:else if !machine.is_reporting}
 		<StaleText words={ago ? words.notReporting(ago) : words.neverReported} />
 	{:else if ago}
 		{words.lastReport(ago)}

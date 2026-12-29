@@ -44,10 +44,10 @@ export function groupsOf(machines: Machine[], filter: Filter): { group: Group; r
 	return groups.filter(({ rows }) => rows.length);
 }
 
-/** What the person would see after an update: the new Machines, and those that change their group. */
+/** What the person would see after an update: the new Machines, those that change their group, and those that are gone. */
 export function changesOf(shown: Machine[], latest: Machine[], filter: Filter) {
 	const before = new Map(shown.map((machine) => [machine.id, machine]));
-	const changes = { joined: 0, moved: 0 };
+	const changes = { joined: 0, moved: 0, removed: 0 };
 	for (const machine of latest) {
 		const old = before.get(machine.id);
 		if (!old) changes.joined += fits(machine, filter) ? 1 : 0;
@@ -55,6 +55,8 @@ export function changesOf(shown: Machine[], latest: Machine[], filter: Filter) {
 			changes.moved += 1;
 		}
 	}
+	const ids = new Set(latest.map(({ id }) => id));
+	changes.removed = shown.filter((old) => !ids.has(old.id) && fits(old, filter)).length;
 	return changes;
 }
 

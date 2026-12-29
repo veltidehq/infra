@@ -206,6 +206,76 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/machines/{id}:
+    delete:
+      operationId: removeMachine
+      summary: Remove a Machine
+      description: >-
+        The Machine is in no list any more, and its Agent is revoked for good. Its History stays. For a Machine that somebody
+        removed before, the answer is the same, and nothing changes.
+      x-access:
+        permission: manage_machines
+        limited_to_machines: true
+        recent_sign_in: false
+      x-history: machine_removed
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The `id` of the Machine.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The Machine is removed.
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/ForbiddenChange"
+        "404":
+          description: "`not_found`: Infra never had a Machine with this ID, or the ID is no UUID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/machines/{id}/identity:
+    delete:
+      operationId: revokeAgent
+      summary: Revoke the Agent of a Machine
+      description: >-
+        Infra accepts nothing from this Agent any more, and nothing sets this back: the Machine must join again, as a new one.
+        For an Agent that somebody revoked before, the answer is the same, and nothing changes.
+      x-access:
+        permission: manage_machines
+        limited_to_machines: true
+        recent_sign_in: false
+      x-history: agent_revoked
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The `id` of the Machine.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The Agent is revoked.
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/ForbiddenChange"
+        "404":
+          description: "`not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/machines/{id}/inventory:
     get:
       operationId: getInventory
@@ -237,7 +307,7 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
-          description: "`not_found`: Infra has no Machine with this ID, or the ID is no UUID."
+          description: "`not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID."
           content:
             application/json:
               schema:
@@ -393,6 +463,12 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    ForbiddenChange:
+      description: "`forbidden`: the Roles of the person do not permit this. `wrong_origin`: the header `Origin` is missing or is not the address in `INFRA_URL`."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     Unavailable:
       description: "`not_ready`: the database does not answer."
       content:
@@ -432,7 +508,7 @@ components:
           description: Whether the password entry was in the last 15 minutes, by the clock of the database.
     HistoryAction:
       type: string
-      enum: [sign_in, sign_out, password_set, join_proof_created, join_proof_withdrawn, server_identity_created, machine_joined]
+      enum: [sign_in, sign_out, password_set, join_proof_created, join_proof_withdrawn, server_identity_created, machine_joined, agent_revoked, machine_removed]
       description: >-
         Each type of change that Infra records. `password_set` is the command `infra-server set-password`,
         `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an
@@ -479,7 +555,7 @@ components:
           description: The `cursor` of the next page. `null` on the last page.
     Machine:
       type: object
-      required: [id, name, joined_at, last_reported_at, seconds_since_report, is_reporting]
+      required: [id, name, joined_at, last_reported_at, seconds_since_report, is_reporting, revoked_at]
       properties:
         id:
           type: string
@@ -505,7 +581,13 @@ components:
           type: boolean
           description: >-
             `false` when 3 hours passed since the last good report, or since the join when there is none. A time in which the Server did not
-            run or could not use its database does not count.
+            run or could not use its database does not count. Always `false` when `revoked_at` is a time.
+        revoked_at:
+          type: [string, "null"]
+          format: date-time
+          description: >-
+            When somebody revoked the Agent for good, in UTC with microseconds, by the clock of the database. `null` while the Agent
+            can connect.
     MachineList:
       type: object
       required: [machines]

@@ -74,7 +74,9 @@ const actions: Record<HistoryEntry['action'], true> = {
 	join_proof_created: true,
 	join_proof_withdrawn: true,
 	server_identity_created: true,
-	machine_joined: true
+	machine_joined: true,
+	agent_revoked: true,
+	machine_removed: true
 };
 const people: Record<HistoryEntry['person'], true> = {
 	local_account: true,
@@ -111,7 +113,8 @@ const isMachine = (data: unknown): data is Machine =>
 	isTime(data.joined_at) &&
 	(data.last_reported_at === null || isTime(data.last_reported_at)) &&
 	(data.seconds_since_report === null || Number.isInteger(data.seconds_since_report)) &&
-	typeof data.is_reporting === 'boolean';
+	typeof data.is_reporting === 'boolean' &&
+	(data.revoked_at === null || isTime(data.revoked_at));
 
 const isMachineList = (data: unknown): data is MachineList =>
 	isObject(data) && Array.isArray(data.machines) && data.machines.every(isMachine);
@@ -249,16 +252,30 @@ export function createJoinProof(expires_at: string): Promise<Answer<CreatedJoinP
 	return ask((signal) => client.POST('/api/v1/join-proofs', { body, signal }), isCreatedJoinProof);
 }
 
-/** The data is `true` when the proof is not valid any more. */
-export function withdrawJoinProof(id: string): Promise<Answer<true>> {
-	const params = { path: { id } };
+/** The data is `true` when Infra did it now or before. */
+function askToEnd(question: (signal: AbortSignal) => Promise<RawAnswer>): Promise<Answer<true>> {
 	return ask(
 		async (signal) => {
-			const answer = await client.DELETE('/api/v1/join-proofs/{id}', { params, signal });
+			const answer = await question(signal);
 			return { ...answer, data: answer.response.status === 204 };
 		},
 		(data) => data === true
 	);
+}
+
+export function withdrawJoinProof(id: string): Promise<Answer<true>> {
+	const params = { path: { id } };
+	return askToEnd((signal) => client.DELETE('/api/v1/join-proofs/{id}', { params, signal }));
+}
+
+export function revokeAgent(id: string): Promise<Answer<true>> {
+	const params = { path: { id } };
+	return askToEnd((signal) => client.DELETE('/api/v1/machines/{id}/identity', { params, signal }));
+}
+
+export function removeMachine(id: string): Promise<Answer<true>> {
+	const params = { path: { id } };
+	return askToEnd((signal) => client.DELETE('/api/v1/machines/{id}', { params, signal }));
 }
 
 /** Says whether the session is over, also when it already was. */

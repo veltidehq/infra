@@ -1,9 +1,9 @@
-//! Which Machines Infra knows: the question for one, and the list, the first that joined first, with those that do not report. Version 1 is for 1,000 Machines, so it has no pages.
+//! Which Machines Infra knows: the question for one, and the list, the first that joined first, with those that do not report or whose Agent is revoked. Version 1 is for 1,000 Machines, so it has no pages.
 
 use axum::Json;
 use axum::extract::{Extension, State};
 use serde::Serialize;
-use sqlx::{FromRow, PgConnection, PgPool};
+use sqlx::{FromRow, PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use super::{Error, in_time};
@@ -11,6 +11,8 @@ use crate::history::Scope;
 
 // A Machine misses three reports in 3 hours, because its Agent reports about every 56 minutes. The absences of the Server do
 // not count. The last one can be without a row yet: `presence.rs` records it some seconds after the database is back.
+// A revoked Agent cannot report, so its Machine does not wait for the 3 hours. A Machine without an open identity is revoked since
+// its last one ended.
 // NOTE: a clock that somebody corrected can give times in the future, and none of them makes a negative time.
 const MACHINES: &str = "WITH absences AS (
         SELECT began_at, ended_at FROM machines.server_absences
@@ -22,16 +24,21 @@ const MACHINES: &str = "WITH absences AS (
         CASE WHEN machine.last_reported_at IS NOT NULL
             THEN greatest(floor(extract(epoch FROM now() - machine.last_reported_at)), 0)::bigint
         END AS seconds_since_report,
-        now() - heard.since - coalesce((
+        to_char(ended.revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS revoked_at,
+        ended.revoked_at IS NULL AND now() - heard.since - coalesce((
             SELECT sum(least(absence.ended_at, now()) - greatest(absence.began_at, heard.since))
             FROM absences AS absence
             WHERE absence.ended_at > heard.since AND greatest(absence.began_at, heard.since) < now()
         ), interval '0') < interval '3 hours' AS is_reporting
     FROM machines.machines AS machine
     CROSS JOIN LATERAL (SELECT coalesce(machine.last_reported_at, machine.joined_at) AS since) AS heard
+    CROSS JOIN LATERAL (SELECT CASE WHEN bool_and(identity.revoked_at IS NOT NULL) THEN max(identity.revoked_at) END AS revoked_at
+        FROM machines.identities AS identity WHERE identity.machine_id = machine.id) AS ended
+    WHERE machine.removed_at IS NULL
     ORDER BY machine.joined_at, machine.id";
 
-const IS_KNOWN: &str = "SELECT EXISTS (SELECT FROM machines.machines WHERE id = $1)";
+const IS_KNOWN: &str =
+    "SELECT EXISTS (SELECT FROM machines.machines WHERE id = $1 AND removed_at IS NULL)";
 
 const RECORD_REPORT: &str =
     "UPDATE machines.machines SET last_reported_at = $2::timestamptz WHERE id = $1";
@@ -46,6 +53,8 @@ struct Machine {
     last_reported_at: Option<String>,
     seconds_since_report: Option<i64>,
     is_reporting: bool,
+    /// `None` while the Agent can connect.
+    revoked_at: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -63,9 +72,10 @@ pub async fn list(
     Ok(Json(MachineList { machines }))
 }
 
-pub async fn is_known(pool: &PgPool, id: Uuid) -> Result<bool, Error> {
+/// False also for a Machine that somebody removed.
+pub async fn is_known(database: impl PgExecutor<'_>, id: Uuid) -> Result<bool, Error> {
     let known = sqlx::query_scalar(IS_KNOWN).bind(id);
-    in_time(async { Ok(known.fetch_one(pool).await?) }).await
+    in_time(async { Ok(known.fetch_one(database).await?) }).await
 }
 
 /// `reported_at` is a time as PostgreSQL writes it. NOTE: only `inventory::save` calls this, in the transaction of the report.
@@ -89,6 +99,7 @@ pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
         last_reported_at: None,
         seconds_since_report: None,
         is_reporting: true,
+        revoked_at: None,
     };
     let silent = Machine {
         id: Uuid::now_v7().to_string(),
@@ -97,7 +108,17 @@ pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
         last_reported_at: Some("2026-03-10T09:12:01.000000Z".to_owned()),
         seconds_since_report: Some(18_000),
         is_reporting: false,
+        revoked_at: None,
     };
-    let machines = vec![new, silent];
+    let revoked = Machine {
+        id: Uuid::now_v7().to_string(),
+        name: "web-03".to_owned(),
+        joined_at: "2026-03-10T09:12:00.000000Z".to_owned(),
+        last_reported_at: Some("2026-03-10T09:12:01.000000Z".to_owned()),
+        seconds_since_report: Some(60),
+        is_reporting: false,
+        revoked_at: Some("2026-03-10T09:13:00.000000Z".to_owned()),
+    };
+    let machines = vec![new, silent, revoked];
     vec![("MachineList", serde_json::json!(MachineList { machines }))]
 }

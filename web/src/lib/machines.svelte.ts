@@ -18,8 +18,10 @@ export class MachineStatus {
 	latest = $state.raw<Machine[]>();
 	readonly toCheck = $derived(this.latest?.filter(needsCheck).length ?? 0);
 	#request: Promise<Answer<MachineList>> | undefined;
-	/** Counts the sessions that ended: an answer from before is of another person. */
-	#ended = 0;
+	/** Counts what makes an answer from before useless: the end of a session, and a change of this person. */
+	#changes = 0;
+	/** The question after the last change of this person. */
+	#anew: Promise<Answer<MachineList>> | undefined;
 
 	/** Asks one time also when several callers ask together, and gives each of them the answer. */
 	ask(): Promise<Answer<MachineList>> {
@@ -31,17 +33,31 @@ export class MachineStatus {
 		return request;
 	}
 
+	/** After a change: an answer that is on its way is from before it. Who waits for that one gets the new one too. */
+	askAnew(): Promise<Answer<MachineList>> {
+		this.#changes += 1;
+		this.#request = undefined;
+		this.#anew = this.ask();
+		return this.#anew;
+	}
+
+	/** After this person removed a Machine, no list on the page has it, also when Infra gives no new one. */
+	drop(id: string) {
+		this.latest = this.latest?.filter((machine) => machine.id !== id);
+		this.askAnew();
+	}
+
 	/** Without a session, nobody may see a number. */
 	forget() {
-		this.#ended += 1;
-		this.#request = undefined;
+		this.#changes += 1;
+		this.#request = this.#anew = undefined;
 		this.latest = undefined;
 	}
 
 	async #ask(): Promise<Answer<MachineList>> {
-		const ended = this.#ended;
+		const changes = this.#changes;
 		const answer = await getMachines();
-		if (ended !== this.#ended) return answer;
+		if (changes !== this.#changes) return this.#anew ?? answer;
 		const refusal = refusalOf(answer);
 		if (answer && 'data' in answer) this.latest = answer.data.machines;
 		else if (refusal === 'signed_out' || refusal === 'forbidden') this.latest = undefined;

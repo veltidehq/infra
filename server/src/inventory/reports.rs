@@ -9,7 +9,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use super::{ANSWER_LIMIT, Error, in_time};
-use crate::machines;
+use crate::machines::{self, ClientCertificate};
 
 /// A report can have 4 MiB, and no page waits for this.
 const SAVE_LIMIT: Duration = Duration::from_secs(10);
@@ -34,11 +34,12 @@ pub async fn is_report_due(pool: &PgPool, machine: Uuid) -> Result<bool, Error> 
     in_time(ANSWER_LIMIT, is_due.fetch_one(pool)).await
 }
 
-/// Also tells `machines` the time, in the same transaction. `machine` comes from the certificate, and `arrived` is when the
-/// request came.
+/// Also tells `machines` the time, in the same transaction. `machine` is the one of the certificate `shown`, and `arrived` is
+/// when the request came.
 pub async fn save(
     pool: &PgPool,
     machine: Uuid,
+    shown: &ClientCertificate,
     arrived: Instant,
     report: &Report,
 ) -> Result<(), Error> {
@@ -62,6 +63,8 @@ pub async fn save(
         if let Some(reported_at) = kept {
             machines::record_report(&mut transaction, machine, &reported_at).await?;
         }
+        // Last, so that a revocation waits only for the commit, and no report is saved after it.
+        machines::confirm(&mut transaction, shown).await?;
         transaction.commit().await?;
         Ok::<_, Error>(())
     };

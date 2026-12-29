@@ -36,11 +36,13 @@ pub enum Action {
     /// The certificate authority, which only a start without one makes.
     ServerIdentityCreated,
     MachineJoined,
+    AgentRevoked,
+    MachineRemoved,
 }
 
 impl Action {
     #[cfg(test)]
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::SignIn,
         Self::SignOut,
         Self::PasswordSet,
@@ -48,6 +50,8 @@ impl Action {
         Self::JoinProofWithdrawn,
         Self::ServerIdentityCreated,
         Self::MachineJoined,
+        Self::AgentRevoked,
+        Self::MachineRemoved,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -59,6 +63,8 @@ impl Action {
             Self::JoinProofWithdrawn => "join_proof_withdrawn",
             Self::ServerIdentityCreated => "server_identity_created",
             Self::MachineJoined => "machine_joined",
+            Self::AgentRevoked => "agent_revoked",
+            Self::MachineRemoved => "machine_removed",
         }
     }
 }

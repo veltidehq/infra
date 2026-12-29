@@ -1,6 +1,6 @@
 // Browser tests: another person revokes or removes a Machine while its row, its page or a confirmation is open.
 import type { Page } from '@playwright/test';
-import { type Server, expect, expectSeen, test } from './built-interface';
+import { type Server, answers, expect, expectSeen, test } from './built-interface';
 import { NOW } from './join-proofs';
 import { letTimePass, machine, report, reportedAgo, stopAsking } from './machines';
 
@@ -32,9 +32,9 @@ async function open(page: Page, address: string, isStopped = true) {
 	await page.goto(address);
 }
 
-async function chooseRevoke(page: Page) {
+async function choose(page: Page, choice: 'Revoke the Agent' | 'Remove the Machine') {
 	await detail(page).getByRole('button', { name: /^More/ }).click();
-	await page.getByRole('menuitem', { name: 'Revoke the Agent' }).click();
+	await page.getByRole('menuitem', { name: choice }).click();
 	await expect(detail(page).getByRole('button', { name: 'Confirm' })).toBeVisible();
 }
 
@@ -83,10 +83,41 @@ test('a page that is open says that the Machine is gone, without a reload', asyn
 	await expect(page).toHaveTitle('Machine not found - Infra');
 });
 
+test('a page without facts says that the Machine is gone, and has the focus too', async ({
+	page,
+	server
+}) => {
+	const [first] = plant(server);
+	server.machines.inventoryAnswer = answers.databaseDown;
+	await open(page, `/machines/${first}`);
+	await expectSeen(detail(page).getByText('Infra cannot show this Machine.'));
+	server.machines.inventoryAnswer = undefined;
+	server.machines.remove(first);
+	await letTimePass(page);
+	await expectSeen(notFound(page));
+	await expect(notFound(page)).toBeFocused();
+});
+
+test('after an own removal, the next page still says that its Machine is gone', async ({
+	page,
+	server
+}) => {
+	const [first, second] = plant(server);
+	await open(page, `/machines/${first}`, false);
+	await choose(page, 'Remove the Machine');
+	await detail(page).getByRole('button', { name: 'Confirm' }).click();
+	await expect(rows(page)).toHaveCount(2);
+	await rows(page).first().getByRole('link').click();
+	await expect(detail(page).locator('dl')).toBeVisible();
+	server.machines.remove(second);
+	await letTimePass(page);
+	await expectSeen(notFound(page));
+});
+
 test('Confirm for a Machine that is gone gives the same page', async ({ page, server }) => {
 	const [first] = plant(server);
 	await open(page, `/machines/${first}`, false);
-	await chooseRevoke(page);
+	await choose(page, 'Revoke the Agent');
 	// Else the next question for the list finds it out.
 	await stopAsking(page);
 	server.machines.remove(first);
@@ -101,7 +132,7 @@ test('a revocation by another person closes the confirmation of the same', async
 }) => {
 	const [first] = plant(server);
 	await open(page, `/machines/${first}`, false);
-	await chooseRevoke(page);
+	await choose(page, 'Revoke the Agent');
 	server.machines.revoke(first);
 	await letTimePass(page);
 	await expect(detail(page).getByRole('button', { name: 'Confirm' })).toHaveCount(0);

@@ -36,7 +36,7 @@ impl AgentPort {
         };
         let machine = machines::identify(&self.pool, shown).await?;
         match path_of(&request) {
-            RENEWAL_PATH => self.renew(request, shown, machine).await,
+            RENEWAL_PATH => self.renew(request, shown).await,
             _ if shown.has_ended() => Err(machines::Error::CertificateExpired.into()),
             WORK_PATH => self.next_work(request, shown, machine).await,
             REPORT_PATH => self.take_report(request, shown, arrived).await,
@@ -48,13 +48,11 @@ impl AgentPort {
         }
     }
 
-    async fn renew(
-        &self,
-        request: Request<Body>,
-        shown: &ClientCertificate,
-        machine: Uuid,
-    ) -> Result<Response> {
-        let _: AgentRequest = read_body(request, AGENT_REQUEST_LIMIT).await?;
+    async fn renew(&self, request: Request<Body>, shown: &ClientCertificate) -> Result<Response> {
+        let body = read_body::<AgentRequest>(request, AGENT_REQUEST_LIMIT).await;
+        // Somebody can have revoked the Agent while the body came.
+        let machine = machines::identify(&self.pool, shown).await?;
+        body?;
         let answer = machines::renew(&self.authority, machine, shown)?;
         Ok(Json(answer).into_response())
     }
@@ -66,11 +64,13 @@ impl AgentPort {
         shown: &ClientCertificate,
         machine: Uuid,
     ) -> Result<Response> {
-        let _: AgentRequest = read_body(request, AGENT_REQUEST_LIMIT).await?;
+        let body = read_body::<AgentRequest>(request, AGENT_REQUEST_LIMIT).await;
         let is_report_due = inventory::is_report_due(&self.pool, machine).await?;
+        // Somebody can have revoked the Agent since the request came, so this is the last question before each answer.
+        machines::identify(&self.pool, shown).await?;
+        body?;
         if !is_report_due {
             sleep(HOLD).await;
-            // The identity can have changed since the request came.
             machines::identify(&self.pool, shown).await?;
         }
         let answer = WorkAnswer {
@@ -99,7 +99,7 @@ impl AgentPort {
                 return Ok(refusal);
             }
         };
-        inventory::save(&self.pool, machine, arrived, &report).await?;
+        inventory::save(&self.pool, machine, shown, arrived, &report).await?;
         Ok(Json(ReportAnswer {}).into_response())
     }
 }

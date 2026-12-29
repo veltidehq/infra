@@ -391,7 +391,8 @@ fn api_for_administrator(port: u16) -> Router {
         access::api_routes()
             .merge(history::api_routes())
             .merge(machines::api_routes("infra.example:8443".to_owned()))
-            .merge(inventory::api_routes()),
+            .merge(inventory::api_routes())
+            .merge(actions::api_routes()),
         &OPERATIONS,
         move |_| async move { Ok(administrator()) },
         async |_| {},

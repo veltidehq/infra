@@ -99,6 +99,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/machines/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a Machine
+         * @description The Machine is in no list any more, and its Agent is revoked for good. Its History stays. For a Machine that somebody removed before, the answer is the same, and nothing changes.
+         */
+        delete: operations["removeMachine"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/machines/{id}/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke the Agent of a Machine
+         * @description Infra accepts nothing from this Agent any more, and nothing sets this back: the Machine must join again, as a new one. For an Agent that somebody revoked before, the answer is the same, and nothing changes.
+         */
+        delete: operations["revokeAgent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/machines/{id}/inventory": {
         parameters: {
             query?: never;
@@ -185,7 +225,7 @@ export interface components {
          * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an Agent at the Agent port. So no operation has these three.
          * @enum {string}
          */
-        HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created" | "machine_joined";
+        HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created" | "machine_joined" | "agent_revoked" | "machine_removed";
         HistoryEntry: {
             /** Format: uuid */
             id: string;
@@ -232,8 +272,13 @@ export interface components {
             last_reported_at: string | null;
             /** @description Whole seconds since `last_reported_at`, never below 0. `null` before the first report. */
             seconds_since_report: number | null;
-            /** @description `false` when 3 hours passed since the last good report, or since the join when there is none. A time in which the Server did not run or could not use its database does not count. */
+            /** @description `false` when 3 hours passed since the last good report, or since the join when there is none. A time in which the Server did not run or could not use its database does not count. Always `false` when `revoked_at` is a time. */
             is_reporting: boolean;
+            /**
+             * Format: date-time
+             * @description When somebody revoked the Agent for good, in UTC with microseconds, by the clock of the database. `null` while the Agent can connect.
+             */
+            revoked_at: string | null;
         };
         MachineList: {
             machines: components["schemas"]["Machine"][];
@@ -433,6 +478,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description `forbidden`: the Roles of the person do not permit this. `wrong_origin`: the header `Origin` is missing or is not the address in `INFRA_URL`. */
+        ForbiddenChange: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description `not_ready`: the database does not answer. */
         Unavailable: {
             headers: {
@@ -624,6 +678,72 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    removeMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of the Machine. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Machine is removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["ForbiddenChange"];
+            /** @description `not_found`: Infra never had a Machine with this ID, or the ID is no UUID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    revokeAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of the Machine. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Agent is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["ForbiddenChange"];
+            /** @description `not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
     getInventory: {
         parameters: {
             query?: never;
@@ -648,7 +768,7 @@ export interface operations {
             };
             401: components["responses"]["SignedOut"];
             403: components["responses"]["Forbidden"];
-            /** @description `not_found`: Infra has no Machine with this ID, or the ID is no UUID. */
+            /** @description `not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID. */
             404: {
                 headers: {
                     [name: string]: unknown;

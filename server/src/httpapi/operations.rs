@@ -102,9 +102,16 @@ const fn manage_machines(needs_recent_sign_in: bool) -> Access {
     }
 }
 
+/// Revoke and Remove. Without a recent sign-in, because a stolen key must end at once.
+const END_A_MACHINE: Access = Access::SignedIn {
+    permission: Some(Permission::ManageMachines),
+    limited_to_machines: true,
+    needs_recent_sign_in: false,
+};
+
 /// Each operation of `api/openapi.yaml` with the same access and the same action. A test compares the two.
 /// NOTE: a route without a row here answers `not_found` to everybody.
-pub static OPERATIONS: [Operation; 10] = [
+pub static OPERATIONS: [Operation; 12] = [
     read("/api/v1/sign-in-methods", Access::Public),
     change(
         Method::POST,
@@ -122,6 +129,18 @@ pub static OPERATIONS: [Operation; 10] = [
     read("/api/v1/history-entries", VIEW),
     read("/api/v1/machines", VIEW_MACHINES),
     read("/api/v1/machines/{id}/inventory", VIEW_MACHINES),
+    change(
+        Method::DELETE,
+        "/api/v1/machines/{id}",
+        END_A_MACHINE,
+        Action::MachineRemoved,
+    ),
+    change(
+        Method::DELETE,
+        "/api/v1/machines/{id}/identity",
+        END_A_MACHINE,
+        Action::AgentRevoked,
+    ),
     read("/api/v1/join-proofs", MANAGE_MACHINES),
     change(
         Method::POST,

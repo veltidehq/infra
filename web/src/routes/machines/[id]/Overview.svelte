@@ -1,4 +1,4 @@
-<!-- The Overview of a Machine: its facts, what Infra will not assess, its services and its packages. -->
+<!-- The Overview of a Machine: the end of its Agent, its facts, what Infra will not assess, its services and its packages. -->
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { type Inventory, type Report, getInventory, refusalOf } from '#lib/api/client.js';
@@ -6,7 +6,7 @@
 	import { getSessionStatus } from '#lib/session.svelte.js';
 	import StaleText from '#lib/shell/StaleText.svelte';
 	import { DETAIL_TITLE, focusTitle } from '#lib/shell/titles.js';
-	import { agoInWords, momentInWords, text } from '#lib/text.js';
+	import { agoInWords, dayAndTimeInWords, momentInWords, text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
 	import { getOpenMachine } from '../open-machine.svelte.js';
 	import FactTable from './FactTable.svelte';
@@ -31,6 +31,8 @@
 	const report = $derived(inventory?.report);
 	/** This Machine in the last list, which knows a new report some seconds before this page has it. */
 	const machine = $derived(machines.latest?.find((machine) => machine.id === id));
+	/** Somebody removed the Machine, or the list does not have a new one yet. */
+	const isGone = $derived(Boolean(machines.latest && !machine));
 	/** NOTE: both times are from the Server in one form, so their texts have the order of the times. */
 	const isBehind = $derived((machine?.last_reported_at ?? '') > (report?.reported_at ?? ''));
 	/** The page can also have a new report before the list. */
@@ -51,7 +53,9 @@
 		if (refusal === 'signed_out' || refusal === 'forbidden') await session.ask();
 		if (!isAlive) return;
 		isAsking = false;
-		if (refusal === 'not_found') opened.missing = id;
+		// The answer to Confirm says itself what comes next.
+		if (refusal === 'not_found' && !opened.isEnding)
+			opened.lose(id, Boolean(inventory) || failures > 0);
 		if (answer && 'data' in answer) {
 			const hadFocus = failure?.contains(document.activeElement);
 			inventory = answer.data;
@@ -64,7 +68,7 @@
 
 	/** After a first answer that failed, only a person asks again. */
 	function askAgain() {
-		const isDue = !report || isBehind || Date.now() - askedAt >= ASK_AGAIN_MS;
+		const isDue = !report || isBehind || isGone || Date.now() - askedAt >= ASK_AGAIN_MS;
 		if (inventory && isDue && document.visibilityState === 'visible') ask();
 	}
 
@@ -149,6 +153,9 @@
 	$effect(() => {
 		if (isBehind) untrack(askAgain);
 	});
+	$effect(() => {
+		if (isGone && !opened.isEnding) untrack(ask);
+	});
 
 	onMount(() => {
 		ask();
@@ -163,6 +170,11 @@
 <svelte:document onvisibilitychange={askAgain} />
 
 <div aria-busy={isAsking && !inventory}>
+	{#if machine?.revoked_at}
+		<p bind:this={opened.revokedLine} tabindex="-1" class="mt-5 max-w-[58ch]">
+			{words.revokedOn(dayAndTimeInWords(machine.revoked_at).day)}
+		</p>
+	{/if}
 	{#if inventory && stale}
 		<p class="mt-5 max-w-[58ch]"><StaleText words={stale} /></p>
 	{/if}

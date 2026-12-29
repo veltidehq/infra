@@ -1,7 +1,6 @@
 <!-- The frame of the Machines: the list with its groups and filters, and the steps to add one. -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { MediaQuery } from 'svelte/reactivity';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -17,7 +16,7 @@
 	import { ignoreHeldEnter } from '../settings/joining/held-enter';
 	import AddMachine from './AddMachine.svelte';
 	import Filters from './Filters.svelte';
-	import MachineRow from './MachineRow.svelte';
+	import MachineList from './MachineList.svelte';
 	import { OpenMachine, setOpenMachine } from './open-machine.svelte.js';
 	import { type Filter, changesOf, fits, groupsOf, queryOf, readFilter } from './rows';
 
@@ -32,7 +31,7 @@
 	let { children } = $props();
 	const session = getSessionStatus();
 	const machines = getMachineStatus();
-	const opened = new OpenMachine();
+	const opened = new OpenMachine(leave);
 	setOpenMachine(opened);
 	const words = text.machines;
 	/** The list that the person opened or updated last. It decides the place of each row. Only an empty one changes by itself. */
@@ -58,9 +57,11 @@
 		return isStateEmpty ? 'state' : 'search';
 	});
 	const change = $derived.by(() => {
-		const { joined, moved } = changesOf(shown ?? latest, latest, filter);
-		if (joined && moved) return words.changes(joined + moved);
+		const { joined, moved, removed } = changesOf(shown ?? latest, latest, filter);
+		const count = joined + moved + removed;
+		if (Math.max(joined, moved, removed) < count) return words.changes(count);
 		if (moved) return words.moved(moved);
+		if (removed) return words.removedOnes(removed);
 		return joined ? words.newOnes(joined) : '';
 	});
 	const openId = $derived(page.params.id);
@@ -69,8 +70,6 @@
 	const hasSteps = $derived(
 		!openId && session.canManageMachines && shown && (isAdding || !shown.length)
 	);
-	// Below this width, the list and the detail never show together, so no row is the open one.
-	const hasTwoColumns = new MediaQuery('width >= 64rem');
 
 	async function ask() {
 		if (isAsking) return;
@@ -137,9 +136,23 @@
 		if (shown) say(words.count(groups.reduce((sum, { rows }) => sum + rows.length, 0)));
 	}
 
+	function goToList() {
+		return goto(query ? resolve(`machines?${query}`) : resolve('machines'));
+	}
+
+	/** The person removed the open Machine, so its row goes at once. The other rows wait for an update as before. */
+	async function leave({ id, name }: Machine) {
+		await goToList();
+		shown = shown?.filter((machine) => machine.id !== id);
+		machines.drop(id);
+		await tick();
+		focusTitle(PAGE_TITLE);
+		say(words.removed(name));
+	}
+
 	async function add() {
 		// The steps take the place of the open Machine.
-		if (openId) await goto(query ? resolve(`machines?${query}`) : resolve('machines'));
+		if (openId) await goToList();
 		isAdding = true;
 		await tick();
 		focusTitle(DETAIL_TITLE);
@@ -233,25 +246,7 @@
 			</div>
 			<div aria-busy={isAsking && !shown} class="pb-9">
 				{#if shown?.length}
-					{#each groups as { group, rows } (group)}
-						<section class="not-first:mt-9">
-							<h2 id="group-{group}" class="px-list-gutter pb-3 text-group-heading">
-								{words.groups[group]} <span class="text-text-3">{rows.length}</span>
-							</h2>
-							<!-- Safari takes the list role from a list without markers, and a screen reader then names no list. -->
-							<ul role="list" aria-labelledby="group-{group}">
-								{#each rows as machine (machine.id)}
-									<li>
-										<MachineRow
-											machine={newest.get(machine.id) ?? machine}
-											{query}
-											isSelected={hasTwoColumns.current && machine.id === openId}
-										/>
-									</li>
-								{/each}
-							</ul>
-						</section>
-					{/each}
+					<MachineList {groups} {newest} {openId} {query} />
 					{#if session.canManageMachines}
 						<div class="mt-6 px-list-gutter">
 							<Button id={ADD_BUTTON} variant="secondary" onclick={add} onkeydown={ignoreHeldEnter}>

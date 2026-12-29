@@ -1,27 +1,53 @@
 //! The Agents that joined: the check of their identity at each request, and the renewal of their certificate.
 
 use infra_protocol::RenewalAnswer;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use super::certificates::OpenAuthority;
 use super::client_certificate::ClientCertificate;
 use super::{Error, in_time};
 
-const MACHINE: &str = "SELECT machine_id FROM machines.identities
+const IDENTITY: &str = "SELECT machine_id, revoked_at IS NOT NULL FROM machines.identities
     WHERE id = $1 AND generation = $2 AND public_key = $3";
+// NOTE: not `FOR KEY SHARE`, which does not wait for an UPDATE.
+const LOCKED_IDENTITY: &str = "SELECT machine_id, revoked_at IS NOT NULL FROM machines.identities
+    WHERE id = $1 AND generation = $2 AND public_key = $3 FOR SHARE";
 
-/// Gives the Machine of this certificate. The ID, the generation and the key must be those of one row.
+/// Gives the Machine of this certificate. The ID, the generation and the key must be those of one row, and it must have no end.
 /// NOTE: it holds no database connection after its answer, because a request for work then waits for a minute.
 pub async fn identify(pool: &PgPool, shown: &ClientCertificate) -> Result<Uuid, Error> {
+    in_time(find(pool, IDENTITY, shown)).await
+}
+
+/// The same question in the transaction of a change of the Agent. Until its end, a revocation waits.
+/// NOTE: call it as the last step before the commit, so that no revocation waits for the change itself.
+pub async fn confirm(
+    connection: &mut PgConnection,
+    shown: &ClientCertificate,
+) -> Result<(), Error> {
+    find(connection, LOCKED_IDENTITY, shown).await?;
+    Ok(())
+}
+
+async fn find(
+    database: impl PgExecutor<'_>,
+    question: &'static str,
+    shown: &ClientCertificate,
+) -> Result<Uuid, Error> {
     if let Some(name) = shown.name {
-        let machine = sqlx::query_scalar(MACHINE)
+        let identity = sqlx::query_as(question)
             .bind(name.identity)
             .bind(name.generation)
             .bind(&shown.public_key);
-        let machine = in_time(async { Ok(machine.fetch_optional(pool).await?) }).await?;
-        if let Some(machine) = machine {
-            return Ok(machine);
+        let identity: Option<(Uuid, bool)> = identity.fetch_optional(database).await?;
+        match identity {
+            Some((machine, false)) => return Ok(machine),
+            Some((machine, true)) => {
+                tracing::warn!(%machine, "Infra refused an Agent that somebody revoked");
+                return Err(Error::IdentityRevoked);
+            }
+            None => {}
         }
     }
     let name = shown.name.map(|name| name.uri()).unwrap_or_default();

@@ -10,6 +10,8 @@ export const text = {
 	navigation: 'Main',
 	backTo: (page: string) => `Back to ${page}`,
 	cancel: 'Cancel',
+	/** The second button of each confirmation in place. */
+	confirmation: { confirm: 'Confirm', tryAgain: 'Try again' },
 
 	home: {
 		title: 'Home',
@@ -33,12 +35,19 @@ export const text = {
 			count === 1 ? '1 new Machine joined' : `${count} new Machines joined`,
 		moved: (count: number) =>
 			count === 1 ? '1 Machine changed group' : `${count} Machines changed group`,
-		/** New ones and changed ones together. */
+		removedOnes: (count: number) =>
+			count === 1 ? '1 Machine was removed' : `${count} Machines were removed`,
+		/** For a screen reader, after the person removed it. */
+		removed: (name: string) => `${name} was removed`,
+		/** Several kinds of change together. */
 		changes: (count: number) => `${count} changes in the list`,
 		groups: { toCheck: 'To check', reporting: 'Reporting' },
 		lastReport: (ago: string) => `Last report ${ago}`,
 		notReporting: (ago: string) => `Not reporting. Last report ${ago}`,
 		neverReported: 'Not reporting. No report since it joined',
+		revokedOn: (day: string) => `Agent revoked on ${day}`,
+		/** In the place of the last report, until the person updates the list. */
+		isRemoved: 'Removed',
 		/** A part of the name of the item in the sidebar, after "Machines, ". */
 		toCheck: (count: number) => (count === 1 ? '1 needs a check' : `${count} need a check`),
 		/** For a screen reader, after a change of the filters. */
@@ -98,6 +107,26 @@ export const text = {
 		joinedOn: (time: string) => `It joined on ${time}.`,
 		stale: (time: string) => `Last report ${time}. What you see is from then.`,
 		neverReported: 'Not reporting. This Machine never sent a report.',
+		revokedOn: (day: string) => `This Agent was revoked on ${day}. Infra accepts nothing from it.`,
+		menu: {
+			open: 'More',
+			openFor: (name: string) => `More for ${name}`,
+			revoke: 'Revoke the Agent',
+			remove: 'Remove the Machine',
+			revocation: {
+				sentence:
+					'This ends the access of this Agent at once and for good, and the Machine must join again before it can report.',
+				sending: 'Revoking…',
+				failed: 'Infra did not confirm the revocation. The Agent possibly still has access.',
+				done: 'The Agent is revoked.'
+			},
+			removal: {
+				sentence: (name: string) =>
+					`This revokes the Agent of ${name} and takes the Machine out of all lists for good, but its History stays.`,
+				sending: 'Removing…',
+				failed: 'Infra did not confirm the removal. The Machine is possibly still there.'
+			}
+		},
 		agentVersion: 'Agent version',
 		virtualMachines: 'Virtual machines',
 		running: (count: number) => (count === 0 ? 'None' : `${count} running on this Machine`),
@@ -156,7 +185,7 @@ export const text = {
 		summary: 'Nobody can edit or delete an entry. Entries stay for one year.',
 		detailTitle: 'What the History keeps',
 		detail: [
-			'Each sign-in, each sign-out, each new password, each change of a proof to join and each new Machine has an entry. So has the start of Infra that makes the identity of the Server. A request for a change has one too when Infra refuses its sender, for example because the password was wrong.',
+			'Each sign-in, each sign-out, each new password, each change of a proof to join, each new Machine, each revoked Agent and each removed Machine has an entry. So has the start of Infra that makes the identity of the Server. A request for a change has one too when Infra refuses its sender, for example because the password was wrong.',
 			'Without a session, and for new Agents, Infra keeps ten refusals of one kind in ten minutes. So nobody can fill the History from outside.',
 			'The days and the times are in the time zone of this browser.'
 		],
@@ -181,7 +210,9 @@ export const text = {
 				done: 'Identity of the Server created',
 				refused: 'New identity of the Server refused'
 			},
-			machine_joined: { done: 'Machine joined', refused: 'New Machine refused' }
+			machine_joined: { done: 'Machine joined', refused: 'New Machine refused' },
+			agent_revoked: { done: 'Agent revoked', refused: 'Revocation of an Agent refused' },
+			machine_removed: { done: 'Machine removed', refused: 'Removal of a Machine refused' }
 		},
 		people: {
 			local_account: 'Local account',
@@ -258,9 +289,7 @@ export const text = {
 			open: 'Withdraw',
 			openFor: (end: string) => `Withdraw the proof that ends on ${end}`,
 			sentence: 'No new Machine can join with this proof. Machines that joined stay.',
-			confirm: 'Confirm',
 			sending: 'Withdrawing…',
-			tryAgain: 'Try again',
 			failed: 'Infra did not confirm the withdrawal. The proof is possibly still valid.',
 			done: 'The proof is withdrawn.'
 		}

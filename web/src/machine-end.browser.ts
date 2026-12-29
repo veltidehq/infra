@@ -11,7 +11,7 @@ import {
 	test
 } from './built-interface';
 import { NOW } from './join-proofs';
-import { type Machine, machine, report, reportedAgo, stopAsking } from './machines';
+import { type Machine, letTimePass, machine, report, reportedAgo, stopAsking } from './machines';
 
 const REVOKE = 'Revoke the Agent';
 const REMOVE = 'Remove the Machine';
@@ -242,10 +242,17 @@ test('a revocation that Infra did is said also when the new list does not come',
 	await choose(page, REVOKE);
 	server.machines.answer = answers.databaseDown;
 	await confirm(page).click();
-	await expect(polite(page, 'The Agent is revoked.')).toHaveCount(1);
+	await expectSeen(polite(page, 'The Agent is revoked.'));
 	await expect(title(page)).toBeFocused();
 	await expect(says(page, REVOKE_SENTENCE)).toHaveCount(0);
 	await expect(detail(page).getByRole('alert')).toHaveCount(0);
+	// The line with the date takes its place.
+	server.machines.answer = undefined;
+	await letTimePass(page);
+	await expectSeen(says(page, REVOKED));
+	await expect(detail(page).locator('p.sr-only', { hasText: 'The Agent is revoked.' })).toHaveCount(
+		1
+	);
 });
 
 test('a list from before the revocation does not count', async ({ page, server }) => {
@@ -287,6 +294,44 @@ for (const width of [1440, 1023, 320]) {
 		await expect(list(page).getByRole('button', { name: 'Update the list' })).toHaveCount(0);
 	});
 }
+
+test('a removed Machine leaves the page also when the new list does not come', async ({
+	page,
+	server
+}) => {
+	const one = await open(page, server);
+	one.is_reporting = false;
+	await page.reload();
+	const navigation = page.getByRole('navigation', { name: 'Main' });
+	await expect(navigation.getByRole('link', { name: 'Machines, 1 needs a check' })).toBeVisible();
+	await choose(page, REMOVE);
+	server.machines.answer = answers.databaseDown;
+	await confirm(page).click();
+	await expect(rows(page)).toHaveCount(2);
+	await expect(navigation.getByRole('link', { name: 'Machines', exact: true })).toBeVisible();
+	await expect(list(page).getByRole('button', { name: 'Update the list' })).toHaveCount(0);
+});
+
+test('a list from before the removal does not count', async ({ page, server }) => {
+	await open(page, server);
+	await choose(page, REMOVE);
+	const before = structuredClone(server.machines.all);
+	const old = hold((route) => route.fulfill({ json: { machines: before } }));
+	server.machines.answer = old.answer;
+	const { asked } = server.machines;
+	await expect.poll(() => server.machines.asked).toBe(asked + 1);
+	server.machines.answer = undefined;
+	await confirm(page).click();
+	await expect(rows(page)).toHaveCount(2);
+	// Else the next list repairs what the old one did.
+	await stopAsking(page);
+	const answered = page.waitForResponse(/\/machines$/);
+	old.release();
+	await (await answered).finished();
+	await page.clock.runFor(100);
+	await expect(rows(page)).toHaveCount(2);
+	await expect(list(page).getByRole('button', { name: 'Update the list' })).toHaveCount(0);
+});
 
 test('after the last Machine there are the steps to add one', async ({ page, server }) => {
 	const one = await open(page, server);
@@ -332,4 +377,30 @@ test('a session that ended leads from Confirm to the sign-in page', async ({ pag
 	await confirm(page).click();
 	await expectSeen(page.getByText('Your session ended.', { exact: true }));
 	expect(server.machines.all.map(({ revoked_at }) => revoked_at)).toEqual([null, null, null]);
+});
+
+test('a list without the Machine that comes before the answer to Confirm changes nothing', async ({
+	page,
+	server
+}) => {
+	const one = await open(page, server);
+	await choose(page, REMOVE);
+	const slow = hold((route) => route.fulfill({ status: 204 }));
+	server.machines.removeAnswer = slow.answer;
+	await confirm(page).click();
+	await expect.poll(() => server.machines.removals).toEqual([one.id]);
+	server.machines.remove(one.id);
+	await expect(rows(page).first()).toContainText('Removed');
+	// The page asks for the facts again, and the answer that the Machine is gone changes nothing either.
+	const gone = page.waitForResponse(/\/inventory$/);
+	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	expect((await gone).status()).toBe(404);
+	await (await gone).finished();
+	await page.evaluate(() => new Promise(requestAnimationFrame));
+	await expectSeen(says(page, REMOVE_SENTENCE));
+	slow.release();
+	await expect(page).toHaveURL('/machines');
+	await expect(rows(page)).toHaveCount(2);
+	await expect(pageTitle(page)).toBeFocused();
+	await expect(polite(page, 'web-01 was removed')).toHaveCount(1);
 });
