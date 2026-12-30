@@ -40,8 +40,7 @@ export const text = {
 			names.length === 1 ? `${names[0]} joined` : `${names.length} Machines joined`,
 		newOnes: (count: number) =>
 			count === 1 ? '1 new Machine joined' : `${count} new Machines joined`,
-		moved: (count: number) =>
-			count === 1 ? '1 Machine changed group' : `${count} Machines changed group`,
+		moved: (count: number) => (count === 1 ? '1 Machine changed' : `${count} Machines changed`),
 		removedOnes: (count: number) =>
 			count === 1 ? '1 Machine was removed' : `${count} Machines were removed`,
 		/** For a screen reader, after the person removed it. */
@@ -121,7 +120,7 @@ export const text = {
 			warning: 'Two Agents use this identity. Infra starts nothing here.',
 			found: (day: string, time: string) =>
 				`Infra found this on ${day} at ${time} and takes no more reports. The facts here can be from either Machine. If nobody copied this Machine, somebody else has its key.`,
-			how: 'To join the correct one again:',
+			how: 'To join again, first on the correct Machine:',
 			/** The page shows `code` in the mono font. */
 			steps: [
 				{
@@ -145,7 +144,7 @@ export const text = {
 				},
 				{
 					before:
-						'On the copy, do steps 1 to 3 and answer “No, it is a new Machine”, or delete the copy.',
+						'Only then, on the copy, do steps 1 to 3 and answer “No, it is a new Machine”, or delete the copy.',
 					after: ''
 				}
 			] as { before: string; code?: string; after: string }[]

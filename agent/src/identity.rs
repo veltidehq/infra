@@ -85,7 +85,7 @@ impl fmt::Display for Error {
         match self {
             Self::JoinedBefore(file) => write!(
                 formatter,
-                "This Machine joined Infra before. Its identity is {}. This command starts the Agent: {START_COMMAND}",
+                "This Machine joined Infra before. Its identity is {0}. This command starts the Agent: {START_COMMAND}\nTo join again, for example after somebody revoked the Agent, stop it with {STOP_COMMAND}, delete {0} and run this join again.",
                 file.display()
             ),
             Self::OtherJoin(folder) => write!(

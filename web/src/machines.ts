@@ -157,12 +157,14 @@ export class Machines {
 	declineAnswer: Answer | undefined;
 	/** The real server knows a removed Machine too, and only the lists do not have it. */
 	readonly #removed = new Set<string>();
+	/** The older record of each extra Machine after Yes. */
+	readonly #continued = new Map<string, string>();
 
 	/** The answer of a server that has a list for everybody. */
 	readonly list: Answer = (route) =>
 		route.fulfill({
 			status: done['GET /api/v1/machines'],
-			json: { machines: this.all.map((one) => this.#withReport(one)) },
+			json: { machines: this.all.map((one) => this.#listed(one)) },
 			headers: { 'cache-control': 'no-store' }
 		});
 
@@ -212,15 +214,16 @@ export class Machines {
 		const refusal = (isYes ? this.continueAnswer : this.declineAnswer) ?? this.#refusalOf(session);
 		if (refusal) return refusal(route);
 		if (!session?.roles.includes('administrator')) return refuse(refusals.forbidden)(route);
+		const status = done[`${isYes ? 'POST' : 'DELETE'} /api/v1/machines/{id}/replacement`];
+		const { machine_id } = (body ?? {}) as { machine_id?: string };
+		// A second Yes changes nothing and gets the same answer.
+		if (machine_id && this.#continued.get(id) === machine_id) return route.fulfill({ status });
 		const machine = this.all.find((one) => one.id === id);
 		if (!machine) return refuse(refusals.noMachine)(route);
 		if (isYes) {
-			const { machine_id } = body as { machine_id: string };
-			const isOpen = machine.possible_replacement_of === machine_id;
+			const isOpen = this.#listed(machine).possible_replacement_of === machine_id;
 			if (!isOpen || !this.continueRecord(id)) return refuse(refusals.notOpen)(route);
 		} else this.decline(id);
-		const method = isYes ? 'POST' : 'DELETE';
-		const status = done[`${method} /api/v1/machines/{id}/replacement`];
 		return route.fulfill({ status });
 	}
 
@@ -237,7 +240,12 @@ export class Machines {
 		// Without a report, the real server counts from the old join, which was more than 3 h ago.
 		const is_reporting = report !== undefined && machine.is_reporting;
 		const record = { ...machine, id: old.id, joined_at, is_reporting, possible_replacement_of };
-		this.all = this.all.map((one) => (one.id === old.id ? record : one));
+		this.all = this.all.map((one) => {
+			if (one.id === old.id) return record;
+			// A third Machine that asks about the extra one asks about the record that goes on.
+			return one.possible_replacement_of === id ? askedAbout(one, old) : one;
+		});
+		this.#continued.set(id, old.id);
 		return this.remove(id);
 	}
 
@@ -259,6 +267,15 @@ export class Machines {
 		if (isKnown) this.#removed.add(id);
 		this.all = this.all.filter((one) => one.id !== id);
 		return isKnown;
+	}
+
+	/** A question is only there while an answer is possible. */
+	#listed(one: Machine): Machine {
+		const isAnswerable =
+			!one.revoked_at &&
+			!one.conflict_since &&
+			this.all.some(({ id }) => id === one.possible_replacement_of);
+		return this.#withReport(isAnswerable ? one : { ...one, possible_replacement_of: null });
 	}
 
 	/** The list has the time of the same report as the Inventory. */

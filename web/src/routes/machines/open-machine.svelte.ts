@@ -12,6 +12,8 @@ export class OpenMachine {
 	missing = $state<string>();
 	/** While Infra revokes or removes the Machine, or takes an answer about it, a list without it is no news. */
 	isEnding = $state(false);
+	/** Infra gave no useful answer to Yes. Then a Machine that is gone possibly continues in the older record. */
+	hasLostYes = $state(false);
 	/** The line that says when somebody revoked the Agent. */
 	revokedLine = $state<HTMLElement>();
 	/** For a screen reader. The list has a region of its own, which a narrow window hides while a Machine is open. */

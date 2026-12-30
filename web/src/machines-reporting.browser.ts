@@ -84,13 +84,13 @@ for (const width of [1440, 1023, 320]) {
 		setLastReport(server, 1, 3);
 		await letTimePass(page);
 		await expect(rows(page).nth(1)).toContainText('Not reporting. Last report 3 h ago');
-		await expectSeen(line(page, '1 Machine changed group'));
+		await expectSeen(line(page, '1 Machine changed'));
 		await expect(groups(page)).toHaveText(['Reporting 3']);
 		expect(await places(page)).toEqual(before);
 
 		setLastReport(server, 2, 4);
 		await letTimePass(page);
-		await expectSeen(line(page, '2 Machines changed group'));
+		await expectSeen(line(page, '2 Machines changed'));
 		server.machines.all.push(machine('web-04'));
 		await letTimePass(page);
 		await expectSeen(line(page, '3 changes in the list'));
@@ -105,7 +105,7 @@ for (const width of [1440, 1023, 320]) {
 		// Back in its first group, the Machine has nothing to update.
 		setLastReport(server, 1, 0);
 		await letTimePass(page);
-		await expectSeen(line(page, '1 Machine changed group'));
+		await expectSeen(line(page, '1 Machine changed'));
 		setLastReport(server, 1, 3);
 		await letTimePass(page);
 		await expect(update(page)).toHaveCount(0);

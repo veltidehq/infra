@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::ending::{End, JOINED};
+use super::replacement_answers::Decision;
 use super::session::done;
 use super::{AT_ONCE, Agent, RENEWAL, REPORT, SESSION, Site, assert_held, said};
 use crate::TestResult;
@@ -179,5 +180,34 @@ async fn container_a_question_goes_away_with_the_new_identity() -> TestResult {
     let (old, new) = site.reinstalled("web-03").await?;
     site.make_conflict(&old).await?;
     assert_eq!(site.question(&new).await?, Some(old.machine_id));
+    site.stop().await
+}
+
+/// Only a new Machine that continues the record in conflict ends the conflict.
+#[tokio::test]
+async fn container_a_record_in_conflict_comes_first_also_after_its_copy_joined() -> TestResult {
+    let mut site = Site::start("copy_first").await?;
+    let hardware = hardware();
+    let same = Some(hardware.as_str());
+    let original = site.join_on("web-09", same).await?;
+    site.make_conflict(&original).await?;
+    let copy = site.join_only_on("web-10", same).await?;
+    assert_eq!(site.question(&copy).await?, Some(original.machine_id));
+    site.answer(&copy, Decision::No).await?;
+    // The copy joined last, and it has the name of this one too.
+    let correct = site.join_on("web-10", same).await?;
+    assert_eq!(site.question(&correct).await?, Some(original.machine_id));
+    site.continue_record(&correct, &original).await?;
+    let listed = site.listed_of(&original).await?;
+    assert_eq!(listed["conflict_since"], Value::Null);
+    // Without the conflict, the name decides again.
+    let next = site.join_only_on("web-10", same).await?;
+    assert_eq!(site.question(&next).await?, Some(copy.machine_id));
+
+    // A person who revoked the Agent ended its conflict too.
+    site.make_conflict(&correct).await?;
+    site.end(End::Revoke, &original).await?;
+    let last = site.join_only_on("app-01", same).await?;
+    assert_eq!(site.question(&last).await?, Some(next.machine_id));
     site.stop().await
 }

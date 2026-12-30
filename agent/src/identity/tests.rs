@@ -90,7 +90,12 @@ fn the_file_has_the_address_and_only_root_reads_it() {
     assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), expected);
 
     let error = Folder::open(&path).err().unwrap().to_string();
-    assert!(error.contains(path.join(FILE).to_str().unwrap()), "{error}");
+    let file = path.join(FILE);
+    // A revoked Agent that only starts again gets nowhere.
+    let again = format!("delete {} and run this join again", file.display());
+    for words in [START_COMMAND, STOP_COMMAND, &again] {
+        assert!(error.contains(words), "{error}");
+    }
 }
 
 #[test]

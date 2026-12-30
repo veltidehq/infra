@@ -119,3 +119,22 @@ test('a Machine that another person removed counts when the filter shows it', ()
 	const latest = [...list.slice(1), machine('web-03')];
 	expect(removed(latest, all)).toEqual({ joined: 1, moved: 0, removed: 1 });
 });
+
+test('a Machine in To check counts when it starts or stops to fit the filter', () => {
+	const conflict_since = '2026-03-10T09:12:00.123456Z';
+	const reports = { ...machine('web-03'), conflict_since };
+	const isSilent = { ...reports, is_reporting: false };
+	const moved = (before: Machine, after: Machine, filter: Filter) =>
+		changesOf([before], [after], filter).moved;
+	for (const state of ['reporting', 'not-reporting'] as const) {
+		expect(moved(reports, isSilent, { ...all, state }), state).toBe(1);
+		expect(moved(isSilent, reports, { ...all, state }), state).toBe(1);
+	}
+	// The row is in the same place of these lists.
+	expect(moved(reports, isSilent, all)).toBe(0);
+	expect(moved(reports, isSilent, { ...all, state: 'to-check' })).toBe(0);
+	expect(moved(reports, isSilent, { state: 'not-reporting', search: 'db' })).toBe(0);
+	// A record that continues can get another name.
+	const renamed = { ...reports, name: 'db-03' };
+	expect(moved(reports, renamed, { ...all, search: 'db' })).toBe(1);
+});

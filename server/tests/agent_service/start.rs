@@ -100,7 +100,7 @@ async fn container_only_one_agent_runs_on_a_machine() -> TestResult {
     // The Agent does not run, and the file is there: the command that starts it helps, and no second join.
     let (code, said) = machine.join("root", &infra.agent_port, &proof)?;
     assert_eq!(code, Some(1), "{said}");
-    for part in [JOINED_BEFORE, IDENTITY, START_COMMAND] {
+    for part in [JOINED_BEFORE, IDENTITY, START_COMMAND, STOP_COMMAND] {
         assert!(said.contains(part), "no {part}: {said}");
     }
     assert_eq!(infra.database.number(COUNTED).await?, 2, "a third join");

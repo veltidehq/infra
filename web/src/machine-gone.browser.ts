@@ -193,7 +193,7 @@ test('an own removal moves no other row, also when another Machine changed its g
 	await expect(rows(page).last()).toContainText('Agent revoked on');
 	await detail(page).getByRole('button', { name: 'Confirm' }).click();
 	await expect(rows(page)).toHaveCount(2);
-	await expectSeen(line(page, '1 Machine changed group'));
+	await expectSeen(line(page, '1 Machine changed'));
 	await expect(list(page).getByRole('heading', { level: 2 })).toHaveText(['Reporting 2']);
 });
 

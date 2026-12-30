@@ -1,9 +1,13 @@
 // Test that the page waits 5 s for each answer: the server ends each request before that.
 import { afterEach, expect, test, vi } from 'vitest';
 import {
+	continueRecord,
 	createJoinProof,
+	declineReplacement,
 	getHistoryPage,
+	getInventory,
 	getJoinProofs,
+	getMachines,
 	getSession,
 	getSignInMethods,
 	removeMachine,
@@ -25,8 +29,12 @@ test.each([
 	['the proofs to join', getJoinProofs],
 	['a new proof', () => createJoinProof('2026-03-17T09:12:00.000Z')],
 	['a withdrawal', () => withdrawJoinProof('an-id')],
+	['the Machines', getMachines],
+	['an Inventory', () => getInventory('an-id')],
 	['a revocation', () => revokeAgent('an-id')],
 	['a removal', () => removeMachine('an-id')],
+	['the answer Yes', () => continueRecord('an-id', 'another-id')],
+	['the answer No', () => declineReplacement('an-id')],
 	['the state of the server', () => new ServerStatus().ask()]
 ])('%s has 5 s for its answer', async (_, ask) => {
 	const limit = vi.spyOn(AbortSignal, 'timeout');

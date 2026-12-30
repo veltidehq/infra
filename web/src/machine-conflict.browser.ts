@@ -9,14 +9,14 @@ const FOUND =
 	'Infra found this on 24 December 2026 at 09:12 and takes no more reports. The facts here can be from either Machine. If nobody copied this Machine, somebody else has its key.';
 const SINCE = '2026-12-24T09:12:00.123456Z';
 const ROW = 'Two Agents use this identity';
-const HOW = 'To join the correct one again:';
+const HOW = 'To join again, first on the correct Machine:';
 const STEPS = [
 	/^\s*Stop the Agent there: sudo systemctl stop infra-agent\.\s*$/,
 	/^\s*Delete \/var\/lib\/infra-agent\/identity\.json there\.\s*$/,
 	/^\s*Add a Machine here, and run its command there\.\s*$/,
 	/^\s*Open the new Machine\. When Infra asks if it is this one, answer ["“]Yes, continue its record["”]\. This ends the conflict and the shared key\.\s*$/,
 	/^\s*When Infra does not ask, it is a new Machine\. Then remove this one\.\s*$/,
-	/^\s*On the copy, do steps 1 to 3 and answer ["“]No, it is a new Machine["”], or delete the copy\.\s*$/
+	/^\s*Only then, on the copy, do steps 1 to 3 and answer ["“]No, it is a new Machine["”], or delete the copy\.\s*$/
 ];
 
 const list = (page: Page) => page.locator('section#list');
@@ -113,7 +113,7 @@ test('the row has a triangle and words, and the Machine is in To check and in th
 	const words = row.getByText(ROW, { exact: true });
 	expect(await lookOf(words)).toEqual([await colorOf(page, 'clay'), '500']);
 	await expect(badge(page)).toBeVisible();
-	const line = list(page).getByRole('status').filter({ hasText: '1 Machine changed group' });
+	const line = list(page).getByRole('status').filter({ hasText: '1 Machine changed' });
 	await expectSeen(line);
 	await list(page).getByRole('button', { name: 'Update the list' }).click();
 	await expect(groups(page)).toHaveText(['To check 1', 'Reporting 1']);

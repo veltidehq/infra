@@ -27,6 +27,8 @@
 	let box = $state<HTMLElement>();
 	let failures = $state(0);
 	let isSending = false;
+	/** One time by itself after a lost answer. Then only a person sends Yes again. */
+	let wasSentAgain = false;
 	let isAlive = true;
 
 	const effects = $derived.by(() => {
@@ -54,6 +56,7 @@
 		// A new list can come before the answer of Infra, which says itself what comes next.
 		if (opened.isEnding) return;
 		untrack(() => {
+			if (question && !machine && opened.hasLostYes) return sendAgain();
 			// Without the Machine, its page says that Infra did not find it.
 			if (question && !found && machine) close(words.closed);
 			else question = found;
@@ -64,15 +67,24 @@
 	async function close(sentence: string) {
 		const hadFocus = box?.contains(document.activeElement);
 		question = undefined;
+		opened.hasLostYes = wasSentAgain = false;
 		failures = 0;
 		opened.say(sentence);
 		await tick();
 		if (hadFocus) focusTitle(DETAIL_TITLE);
 	}
 
+	/** The Machine left the list, so Infra possibly has the Yes. Then it answers as it did the first time. */
+	function sendAgain() {
+		if (wasSentAgain) return;
+		wasSentAgain = true;
+		answerYes();
+	}
+
 	async function send(
 		request: () => Promise<Answer<true>>,
-		ondone: () => Promise<void>
+		ondone: () => Promise<void>,
+		isYes: boolean
 	): Promise<void> {
 		if (opened.isEnding) return;
 		opened.isEnding = isSending = true;
@@ -84,7 +96,10 @@
 		if (answer && 'data' in answer) await ondone();
 		else if (refusal === 'not_found') await opened.lose(id(), true);
 		else if (refusal === 'replacement_not_open') await end(words.closed);
-		else failures += 1;
+		else {
+			failures += 1;
+			if (isYes) opened.hasLostYes = true;
+		}
 		if (isAlive) opened.isEnding = isSending = false;
 	}
 
@@ -100,7 +115,8 @@
 		const { one, old } = question;
 		send(
 			() => continueRecord(one.id, old.id),
-			() => opened.leave(one, old)
+			() => opened.leave(one, old),
+			true
 		);
 	}
 
@@ -113,12 +129,14 @@
 				await end(words.kept(one.name));
 				// Safari gives a button no focus after a click, so the question did not have it.
 				if (!isControlFocused()) focusTitle(DETAIL_TITLE);
-			}
+			},
+			false
 		);
 	}
 
 	onDestroy(() => {
 		isAlive = false;
+		opened.hasLostYes = false;
 		if (isSending) opened.isEnding = false;
 	});
 </script>

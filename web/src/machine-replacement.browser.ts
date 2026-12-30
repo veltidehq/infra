@@ -159,7 +159,7 @@ test('the row has a question mark and the question, and only the new Machine is 
 	await expect(words).toHaveCSS('color', amber);
 
 	await expect(badge(page, 'Machines, 1 needs a check')).toBeVisible();
-	await expectSeen(polite(page, '1 Machine changed group'));
+	await expectSeen(polite(page, '1 Machine changed'));
 	await list(page).getByRole('button', { name: 'Update the list' }).click();
 	await expect(groups(page)).toHaveText(['To check 1', 'Reporting 2']);
 	await expect(rows(page)).toContainText(['web-10', longest, 'web-02']);

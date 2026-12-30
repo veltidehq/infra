@@ -124,7 +124,7 @@ Install the package on the Machine, and run a new command as in [Joining](#joini
 - **No, it is a new Machine:** both stay, and Infra does not ask again about this one.
 - **Until somebody answers,** the new Agent reports as each other one, and the old Machine and its Agent work as before. The question goes away when somebody removes the old Machine or revokes the new Agent, and when two Agents use the new identity.
 - **Answer Yes only when somebody installed or joined the Machine again.** The hardware ID comes from the Machine, so it proves nothing: a person with a proof to join can send the ID of another Machine. A Machine that still runs with the old Agent loses its access.
-- **When several Machines have the ID,** Infra asks about one of them: first one with the same name, then the one that joined last.
+- **When several Machines have the ID,** Infra asks about one of them: first one [in a conflict](#two-agents-with-one-identity), then one with the same name, then the one that joined last.
 - **When Infra does not ask:** a container (also LXC) and a Machine without systemd send no hardware ID, because a container would have the one of its host. Some hardware has none in its firmware, for example some ARM64 boards, or has a placeholder of its manufacturer. A new virtual machine in the place of an old one has another ID. A Machine that joined with an Agent from before this version has none in the database. Two joins at the same moment cause no question either, and neither does a join at the moment when somebody answers Yes about the same hardware. Then the new Machine is a new record, and you can [remove the old one](#the-end-of-a-machine).
 - **The Agent keeps the ID of its join** after Yes, in `identity.json` and in its log. The page and the log of Infra have the ID of the old record.
 - **After a restore of the database** from a backup that is older than Yes, the question is open again, and the old Agent has its access again. Answer again. When the backup is also older than the join, the new Agent must join again.
@@ -147,13 +147,13 @@ A copy of a Machine has the same private key as its original, and so has somebod
 
 - **How Infra finds it:** each start of an Agent opens a session, and each request in it has a new number. It is a conflict when a number comes a second time, or when an older session still sends a request more than 60 seconds after the next one opened. A new start of the Agent or of Infra, a lost answer and a restore of the database are no conflict.
 - **What happens then:** Infra accepts nothing more from both Agents: no report, no request for work and no renewal. The Machine is in the group To check, and its page keeps the last facts, which can be from either Machine. The History has one entry, "Identity conflict found".
-- **What to do:** both Agents must join again, because Infra cannot know which one is the correct one.
+- **What to do:** both Agents must join again, because Infra cannot know which one is the correct one. The correct Machine joins first, and the copy only after step 4.
   1. Stop the Agent on the correct Machine: `sudo systemctl stop infra-agent`.
   2. Delete `/var/lib/infra-agent/identity.json` there.
   3. Add a Machine in Infra, and run its command there.
   4. Open the new Machine in Infra. When Infra asks if it is the old one, answer "Yes, continue its record". This ends the conflict and the shared key.
   5. When Infra does not ask, it is a new Machine. Then remove the old one.
-  6. On the copy, do steps 1 to 3 and answer "No, it is a new Machine", or delete the copy.
+  6. Only then, on the copy, do steps 1 to 3 and answer "No, it is a new Machine", or delete the copy.
 - **When nobody copied the Machine,** somebody else has its key. Find out how that person could read the file before you join the Machine again.
 - **The conflict stays** until a new Machine continues the record, or until somebody revokes the Agent or removes the Machine. A new start of the Agent or of Infra does not end it. After a restore of the database from a backup that is older than the conflict, Infra accepts both Agents again until it finds them again. Revoke the Agent or remove the Machine then.
 - **A snapshot with memory looks like a copy:** when somebody sets a virtual machine back to one, its Agent sends the same numbers again. It must then join again too.

@@ -248,7 +248,7 @@ test('a revoked Machine has the date on its page and in its row, and can only be
 	await expect(row.locator('svg[aria-hidden=true]')).toHaveCount(1);
 	// The row stays in its place until the person updates the list.
 	await expect(rows(page)).toContainText(['web-01', 'web-02', 'db-01']);
-	await expectSeen(polite(page, '1 Machine changed group'));
+	await expectSeen(polite(page, '1 Machine changed'));
 	const navigation = page.getByRole('navigation', { name: 'Main' });
 	await expect(navigation.getByRole('link', { name: 'Machines, 1 needs a check' })).toBeVisible();
 	await list(page).getByRole('button', { name: 'Update the list' }).click();

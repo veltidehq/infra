@@ -55,8 +55,8 @@
 		if (refusal === 'signed_out' || refusal === 'forbidden') await session.ask();
 		if (!isAlive) return;
 		isAsking = false;
-		// The answer to Confirm says itself what comes next.
-		if (refusal === 'not_found' && !opened.isEnding)
+		// The answer to Confirm says itself what comes next, and so does the second try of a lost Yes.
+		if (refusal === 'not_found' && !opened.isEnding && !opened.hasLostYes)
 			opened.lose(id, Boolean(inventory) || failures > 0);
 		if (answer && 'data' in answer) {
 			const hadFocus = failure?.contains(document.activeElement);

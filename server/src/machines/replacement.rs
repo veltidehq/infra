@@ -19,9 +19,12 @@ const PLACEHOLDERS: [Uuid; 4] = [
     Uuid::from_u128(0x00020003_0004_0005_0006_000700080009),
 ];
 
-const CANDIDATE: &str = "SELECT id FROM machines.machines
-    WHERE hardware_id = $1 AND removed_at IS NULL
-    ORDER BY name = $2 DESC, joined_at DESC, id DESC LIMIT 1";
+// NOTE: a record in conflict comes first, because only a new Machine that continues it ends the conflict.
+const CANDIDATE: &str = "SELECT machine.id FROM machines.machines AS machine
+    WHERE machine.hardware_id = $1 AND machine.removed_at IS NULL
+    ORDER BY EXISTS (SELECT FROM machines.identities AS identity WHERE identity.machine_id = machine.id
+            AND identity.revoked_at IS NULL AND identity.conflict_at IS NOT NULL) DESC,
+        machine.name = $2 DESC, machine.joined_at DESC, machine.id DESC LIMIT 1";
 // NOTE: the list in `list.rs` has the same conditions for a question that is open.
 const QUESTION: &str = "SELECT new.removed_at IS NOT NULL,
         new.removed_at IS NOT NULL AND $1 <> $2 AND EXISTS (SELECT FROM machines.identities AS moved
@@ -57,7 +60,7 @@ pub fn read_hardware_id(sent: Option<&str>) -> Result<Option<Uuid>, Error> {
     Ok((!PLACEHOLDERS.contains(&id)).then_some(id))
 }
 
-/// The one Machine with this hardware about which Infra asks: first the same name, then the one that joined last.
+/// The one Machine with this hardware about which Infra asks: first one in a conflict, then the same name, then the one that joined last.
 pub async fn candidate(
     connection: &mut PgConnection,
     hardware: Uuid,
