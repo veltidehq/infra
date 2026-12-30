@@ -102,20 +102,45 @@ async fn container_no_report_of_the_old_agent_comes_after_yes() -> TestResult {
         // This report was first, and the one of the new Agent takes its place.
         (IN_THE_REPORT, done()),
     ] {
-        let (old, new) = site.reinstalled_with(false).await?;
-        assert_eq!(site.send_new_facts(&new).await?.status, 200);
-        delay_when(&site.infra, write, "true", 0.6).await?;
-        let shown = old.shown()?;
-        let report = good(&old).to_string();
-        let stream = site.begin(Some(&shown), ["POST", REPORT], &report).await?;
-        wait_for_delayed_write(&site.infra).await?;
-        site.continue_record(&new, &old).await?;
-        let answer = Answer::read(&said(stream).await?)?;
-        assert_eq!(outcome(&answer), expected, "{write}");
-        remove_delay(&site.infra).await?;
-        let seen = site.last_report(&old).await?;
-        assert_eq!(seen["running_kernel"], NEW_KERNEL, "{write}");
-        site.end(End::Remove, &old).await?;
+        // Yes does not see the row of a first report that is almost saved.
+        for [old_reported, new_reported] in [[true, true], [false, true], [false, false]] {
+            let when = format!("{write}, reports before: {old_reported} and {new_reported}");
+            let hardware = hardware();
+            let old = if old_reported {
+                site.join_on("web-09", Some(&hardware)).await?
+            } else {
+                site.join_only_on("web-09", Some(&hardware)).await?
+            };
+            let new = site.join_only_on("web-09", Some(&hardware)).await?;
+            if new_reported {
+                assert_eq!(site.send_new_facts(&new).await?.status, 200, "{when}");
+            }
+            // Not the writes of Yes, or a report that must come after it is complete before it.
+            let condition = match write {
+                IN_THE_REPORT => format!("new.id = '{}'", old.machine_id),
+                _ => format!("new.facts ->> 'running_kernel' <> '{NEW_KERNEL}'"),
+            };
+            delay_when(&site.infra, write, &condition, 0.6).await?;
+            let shown = old.shown()?;
+            let report = good(&old).to_string();
+            let stream = site.begin(Some(&shown), ["POST", REPORT], &report).await?;
+            wait_for_delayed_write(&site.infra).await?;
+            site.continue_record(&new, &old).await?;
+            let answer = Answer::read(&said(stream).await?)?;
+            assert_eq!(outcome(&answer), expected, "{when}");
+            remove_delay(&site.infra).await?;
+            // Without a report of the new Agent, the record has none.
+            assert_eq!(
+                site.reports_of(&old).await?,
+                i64::from(new_reported),
+                "{when}"
+            );
+            if new_reported {
+                let seen = site.last_report(&old).await?;
+                assert_eq!(seen["running_kernel"], NEW_KERNEL, "{when}");
+            }
+            site.end(End::Remove, &old).await?;
+        }
     }
     site.stop().await
 }

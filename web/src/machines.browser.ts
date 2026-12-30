@@ -61,7 +61,9 @@ async function expectNoSteps(page: Page) {
 	await expect(createProof(page)).toHaveCount(0);
 	expect(await countLimeButtons(page)).toBe(0);
 	await expectSeen(detail(page).getByRole('heading', { level: 2, name: 'What this page shows' }));
-	await expectSeen(detail(page).getByText(/A Machine that joins again is a new one here\.$/));
+	await expectSeen(
+		detail(page).getByText(/A Machine that joins again .* Infra asks if it is the old one\.$/)
+	);
 }
 
 test('without a Machine the page shows the two steps', async ({ page, server }) => {

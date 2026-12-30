@@ -1,8 +1,9 @@
 // Browser tests: both answers to "Is this the new web-09?", an answer that gets lost or comes too late, and another person.
-import { answers, expect, expectSeen, hold, test } from './built-interface';
+import { administrator, answers, expect, expectSeen, hold, test } from './built-interface';
 import { askedAbout, letTimePass, machine, report, reportedAgo, stopAsking } from './machines';
 import {
 	QUESTION,
+	ASK_SOMEBODY,
 	CONTINUED,
 	KEPT,
 	CLOSED,
@@ -120,6 +121,24 @@ for (const { name, button, sent } of answersOfAPerson) {
 		server.session = undefined;
 		await button(page).click();
 		await expectSeen(page.getByText('Your session ended.', { exact: true }));
+		expect(server.machines.all).toHaveLength(3);
+	});
+
+	test(`"${name}" that Infra refuses after a lost Role takes the buttons away`, async ({
+		page,
+		server
+	}) => {
+		await open(page, server);
+		// Only the answer finds it out, because this person can still see the list.
+		await stopAsking(page);
+		server.machines.answer = server.machines.list;
+		server.session = { ...administrator, roles: [] };
+		await button(page).click();
+		await expectSeen(says(page, ASK_SOMEBODY));
+		await expect(yes(page).or(no(page))).toHaveCount(0);
+		await expect(alert(page)).toHaveCount(0);
+		await expectSeen(says(page, QUESTION));
+		expect(sent(server)).toBe(1);
 		expect(server.machines.all).toHaveLength(3);
 	});
 

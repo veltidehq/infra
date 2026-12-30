@@ -31,7 +31,7 @@ export const text = {
 		summary: 'Each Machine that joined Infra is here.',
 		detailTitle: 'What this page shows',
 		detail:
-			'Open a Machine to see its system, its services and its packages. A Machine that joins again is a new one here.',
+			'Open a Machine to see its system, its services and its packages. A Machine that joins again is a new one here. On the same hardware, Infra asks if it is the old one.',
 		none: 'No Machines yet.',
 		ask: 'Ask an Administrator to add one.',
 		joinedOn: 'Joined on',

@@ -251,6 +251,13 @@ async fn container_yes_ends_a_conflict_and_its_shared_key() -> TestResult {
     site.assert_works(&new, "after a conflict").await?;
     let expected = [JOINED, CONFLICT, CONTINUED];
     assert_eq!(site.entries_of(&old).await?, expected);
+    // A copy of the new installation too: this conflict is the one of the record, and not of the extra Machine.
+    site.make_conflict(&new).await?;
+    let listed = site.listed_of(&old).await?;
+    assert!(listed["conflict_since"].is_string(), "{listed}");
+    let expected = [JOINED, CONFLICT, CONTINUED, CONFLICT];
+    assert_eq!(site.entries_of(&old).await?, expected);
+    assert_eq!(site.entries_of(&new).await?, [JOINED]);
     site.stop().await
 }
 
