@@ -103,7 +103,11 @@ async fn container_only_a_new_machine_of_the_list_takes_an_answer() -> TestResul
         }
     }
     let id = removed.machine_id.to_string();
-    for decision in [Decision::Yes(other.machine_id), Decision::No] {
+    for decision in [
+        Decision::Yes(other.machine_id),
+        Decision::Yes(removed.machine_id),
+        Decision::No,
+    ] {
         let answer = site.decide(&id, decision).await?;
         assert_eq!(refusal(&answer), not_found, "{decision:?} after Remove");
     }

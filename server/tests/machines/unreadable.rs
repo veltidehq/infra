@@ -25,6 +25,8 @@ G4mHB7aWg+ZeBnCX0RqcsFducpI9Js8YAWhJQQIhAO/+KdZEPHyQG3zukh++Psbh
 -----END CERTIFICATE REQUEST-----
 ";
 
+const WRONG_HARDWARE_ID: &str = "4c4c4544-0042-no-hardware-id";
+
 /// A request with a key of this type, with a good signature.
 fn request_with(algorithm: &'static rcgen::SignatureAlgorithm) -> TestResult<String> {
     let key = KeyPair::generate_for(algorithm)?;
@@ -147,7 +149,7 @@ async fn container_a_join_that_infra_cannot_read_is_refused() -> TestResult {
         unreadable.push(("a wrong name", with("name", json!(name))));
     }
     for hardware_id in [
-        json!("no-id"),
+        json!(WRONG_HARDWARE_ID),
         json!(""),
         json!(7),
         json!(["one"]),
@@ -191,5 +193,7 @@ async fn container_a_join_that_infra_cannot_read_is_refused() -> TestResult {
     let mut secrets = secrets(&[&password], &[&browser]);
     secrets.extend(proof.secrets());
     secrets.extend(agent.secrets());
+    // Anybody can send one, because Infra reads it before the proof.
+    secrets.push(WRONG_HARDWARE_ID.to_owned());
     infra.stop_without_a_secret_in_the_log(&secrets).await
 }

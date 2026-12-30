@@ -1,8 +1,17 @@
 // Browser tests: both answers to "Is this the new web-09?", an answer that gets lost or comes too late, and another person.
 import { administrator, answers, expect, expectSeen, hold, test } from './built-interface';
-import { askedAbout, letTimePass, machine, report, reportedAgo, stopAsking } from './machines';
+import {
+	askedAbout,
+	inConflict,
+	letTimePass,
+	machine,
+	report,
+	reportedAgo,
+	stopAsking
+} from './machines';
 import {
 	QUESTION,
+	EFFECTS,
 	ASK_SOMEBODY,
 	CONTINUED,
 	KEPT,
@@ -12,6 +21,7 @@ import {
 	rows,
 	title,
 	says,
+	effects,
 	yes,
 	no,
 	alert,
@@ -22,7 +32,6 @@ import {
 	open,
 	isGone
 } from './replacement-question';
-import { refusals } from './server-answers';
 
 for (const width of [1440, 320]) {
 	test(`Yes opens the page of the old record, in a window of ${width}px`, async ({
@@ -73,12 +82,50 @@ for (const width of [1440, 320]) {
 		await expect(list(page).getByText(QUESTION)).toHaveCount(0);
 		await expect(list(page).getByText('Last report less than 1 min ago')).toHaveCount(1);
 		await page.reload();
-		await expect(facts(page)).toBeVisible();
+		// The date of the join comes with the list, as the question does.
+		await expect(facts(page)).toContainText('9 March 2026');
 		await isGone(page);
 	});
 }
 
+test('No with another name says which Machine is new', async ({ page, server }) => {
+	await open(page, server, { name: 'web-10' });
+	await no(page).click();
+	await isGone(page);
+	await expect(polite(page, 'web-10 is a new Machine.')).toHaveCount(1);
+});
+
+test('the question is there for an old Machine in a conflict, and Yes ends the conflict', async ({
+	page,
+	server
+}) => {
+	const { old } = await open(page, server);
+	server.machines.all = server.machines.all.map((one) =>
+		one.id === old.id ? inConflict(old) : one
+	);
+	await page.reload();
+	const conflict = list(page).getByText('Two Agents use this identity', { exact: true });
+	await expect(conflict).toHaveCount(1);
+	await expectSeen(says(page, QUESTION));
+	await expect(effects(page)).toHaveText(EFFECTS);
+	await yes(page).click();
+	await expect(page).toHaveURL(`/machines/${old.id}`);
+	await expect(polite(page, CONTINUED)).toHaveCount(1);
+	await expect(facts(page)).toContainText('6.14.0-37-generic');
+	await expect(conflict).toHaveCount(0);
+	await expect(detail(page).getByText(/Two Agents/)).toHaveCount(0);
+});
+
 for (const { name, button, sent } of answersOfAPerson) {
+	test(`"${name}" needs no recent sign-in`, async ({ page, server }) => {
+		server.session = { ...administrator, is_recent: false };
+		await open(page, server);
+		await button(page).click();
+		await isGone(page);
+		await expect(page.getByLabel('Password')).toHaveCount(0);
+		expect(sent(server)).toBe(1);
+	});
+
 	for (const { cause, answer } of [
 		{ cause: 'a database that is away', answer: answers.databaseDown },
 		{ cause: 'no answer', answer: answers.networkError },
@@ -103,6 +150,9 @@ for (const { name, button, sent } of answersOfAPerson) {
 			await expectSeen(says(page, QUESTION));
 			await expect(yes(page)).toBeEnabled();
 			await expect(no(page)).toBeEnabled();
+			// Also after the next list, a person with a keyboard is where they were.
+			await letTimePass(page);
+			await expect(button(page)).toBeFocused();
 			server.machines.continueAnswer = server.machines.declineAnswer = undefined;
 			await button(page).click();
 			await isGone(page);
@@ -235,6 +285,7 @@ test('a list without the new Machine that comes before the answer to Yes changes
 	expect((await gone).status()).toBe(404);
 	await (await listed).finished();
 	await expect(list(page).getByText('Removed', { exact: true })).toHaveCount(1);
+	await expectSeen(says(page, QUESTION));
 	await expect(page).toHaveURL(`/machines/${one.id}`);
 	await expect(page.getByText('Infra did not find this.')).toHaveCount(0);
 	await expect(polite(page, CLOSED)).toHaveCount(0);
@@ -320,7 +371,7 @@ test('the question goes away when another person answers, and the focus stays on
 	await expect(polite(page, CLOSED)).toHaveCount(1);
 });
 
-for (const { name, button } of answersOfAPerson) {
+for (const { name, button, sent } of answersOfAPerson) {
 	test(`"${name}" for a Machine that somebody removed says that Infra did not find it`, async ({
 		page,
 		server
@@ -330,7 +381,7 @@ for (const { name, button } of answersOfAPerson) {
 		server.machines.remove(one.id);
 		await button(page).click();
 		await expectSeen(page.getByText('Infra did not find this.'));
-		expect(refusals.noMachine.status).toBe(404);
+		expect(sent(server)).toBe(1);
 	});
 }
 
@@ -346,5 +397,7 @@ test('a question before the first report has its answers too', async ({ page, se
 	await expectSeen(detail(page).getByText(/^There is no report yet\./));
 	await yes(page).click();
 	await expect(page).toHaveURL(`/machines/${old.id}`);
+	// Infra counts from the join of the old record.
+	await expectSeen(says(page, 'Not reporting. This Machine never sent a report.'));
 	await expect(facts(page)).toHaveCount(0);
 });

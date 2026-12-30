@@ -3,13 +3,13 @@
 
 use std::time::Instant;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 use super::ending::{End, JOINED, REMOVED, REVOKED};
 use super::replacement::hardware;
-use super::replacement_answers::{CONTINUED, DECLINED, Decision, decide, new_facts};
+use super::replacement_answers::{CONTINUED, DECLINED, Decision, NEW_VERSION, decide, new_facts};
 use super::report::good;
 use super::revocation::revoked;
 use super::session::{conflict, done, outcome};
@@ -27,6 +27,8 @@ const DECLINE: &str = "UPDATE OF possible_replacement_of ON machines.machines";
 const FIND: &str = "UPDATE OF conflict_at ON machines.identities";
 /// The report did not save anything yet, and has no row that somebody waits for.
 const BEFORE_THE_REPORT: &str = "INSERT ON inventory.inventories";
+/// The report has its own row, and not yet the one of the Machine.
+const WITH_ITS_ROW: &str = "UPDATE ON inventory.inventories";
 /// The report has its own row, and the one of the Machine.
 const IN_THE_REPORT: &str = "UPDATE OF last_reported_at ON machines.machines";
 const OPEN_IDENTITIES: &str = "SELECT count(*) FROM machines.identities
@@ -58,16 +60,21 @@ impl Site {
 #[tokio::test]
 async fn container_a_report_of_the_new_agent_during_yes_is_moved_or_refused() -> TestResult {
     let mut site = Site::start("new_report_and_yes").await?;
-    for (write, expected) in [
-        (BEFORE_THE_REPORT, other_machine()),
-        (IN_THE_REPORT, done()),
+    for (write, before, expected) in [
+        (BEFORE_THE_REPORT, &[false, true][..], other_machine()),
+        // Yes takes the same rows in the same order, or the two stop each other.
+        (WITH_ITS_ROW, &[true], done()),
+        (IN_THE_REPORT, &[false, true], done()),
     ] {
-        for has_report in [false, true] {
+        for &has_report in before {
             let when = format!("{write}, a report before: {has_report}");
             let (old, new) = site.reinstalled_with(has_report).await?;
             // Only the write of this report waits. Yes possibly writes to the same tables.
             let condition = match write {
                 IN_THE_REPORT => format!("new.id = '{}'", new.machine_id),
+                WITH_ITS_ROW => format!(
+                    "new.facts ->> 'running_kernel' = '{NEW_KERNEL}' AND new.facts <> old.facts"
+                ),
                 _ => format!("new.facts ->> 'running_kernel' = '{NEW_KERNEL}'"),
             };
             delay_when(&site.infra, write, &condition, 1.0).await?;
@@ -137,7 +144,8 @@ async fn container_no_report_of_the_old_agent_comes_after_yes() -> TestResult {
             );
             if new_reported {
                 let seen = site.last_report(&old).await?;
-                assert_eq!(seen["running_kernel"], NEW_KERNEL, "{when}");
+                let seen = (&seen["running_kernel"], &seen["agent_version"]);
+                assert_eq!(seen, (&json!(NEW_KERNEL), &json!(NEW_VERSION)), "{when}");
             }
             site.end(End::Remove, &old).await?;
         }

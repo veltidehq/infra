@@ -234,7 +234,9 @@ export class Machines {
 		else this.reports.delete(old.id);
 		// The record keeps its ID, the date of its join and its own question.
 		const { joined_at, possible_replacement_of } = old;
-		const record = { ...machine, id: old.id, joined_at, possible_replacement_of };
+		// Without a report, the real server counts from the old join, which was more than 3 h ago.
+		const is_reporting = report !== undefined && machine.is_reporting;
+		const record = { ...machine, id: old.id, joined_at, is_reporting, possible_replacement_of };
 		this.all = this.all.map((one) => (one.id === old.id ? record : one));
 		return this.remove(id);
 	}

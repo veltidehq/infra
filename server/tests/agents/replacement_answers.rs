@@ -17,6 +17,7 @@ use crate::{ROWS, TestResult, refusal, refused};
 pub const CONTINUED: &str = "record_continued local_account done";
 pub const DECLINED: &str = "replacement_declined local_account done";
 const NEW_KERNEL: &str = "6.14.0-37-generic";
+pub const NEW_VERSION: &str = "0.2.0";
 const OLD_KERNEL: &str = "6.8.0-90-generic";
 const LAST_REPORT: &str = "SELECT reported_at::text || facts::text || agent_version
     FROM inventory.inventories WHERE machine_id = $1";
@@ -82,10 +83,11 @@ impl Site {
     }
 }
 
-/// The report of the new installation, with another kernel.
+/// The report of the new installation, with another kernel and another version of the Agent.
 pub fn new_facts(agent: &Agent) -> TestResult<String> {
     let kernel = json!(NEW_KERNEL);
-    Ok(with(&good(agent), "/facts/running_kernel", kernel)?.to_string())
+    let report = with(&good(agent), "/facts/running_kernel", kernel)?;
+    Ok(with(&report, "/agent_version", json!(NEW_VERSION))?.to_string())
 }
 
 #[tokio::test]

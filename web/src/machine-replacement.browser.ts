@@ -76,7 +76,7 @@ test('the page says it when the record gets another name', async ({ page, server
 	await expectSeen(says(page, QUESTION));
 	await expect(effects(page)).toHaveCount(EFFECTS.length + 1);
 	await expectSeen(says(page, NEW_NAME));
-	for (const effect of EFFECTS) await expectSeen(says(page, effect));
+	for (const words of [...EFFECTS, REASON, CAUTION]) await expectSeen(says(page, words));
 	await yes(page).click();
 	// The words are about the record that the person knows.
 	await expect(polite(page, CONTINUED)).toHaveCount(1);
@@ -145,9 +145,9 @@ test('the row has a question mark and the question, and only the new Machine is 
 	expect(cut).toEqual(['ellipsis', true]);
 	const icon = row.locator('svg[aria-hidden=true]');
 	await expect(icon).toHaveCount(1);
-	// Not the clock of old data, and not the triangle of a conflict.
-	expect(await icon.locator('path').getAttribute('d')).not.toMatch(
-		/^M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5\.5|^M12 4 2\.8 20h/
+	// A question mark in a circle, and not the clock of old data.
+	expect(await icon.locator('path').getAttribute('d')).toMatch(
+		/^M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9\.4 9\.6/
 	);
 	const amber = await page.evaluate(() => {
 		const probe = document.body.appendChild(document.createElement('i'));
