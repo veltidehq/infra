@@ -1,16 +1,26 @@
 // The words for what a report does not have, and why. A part of `text.ts`.
 import type { components } from './api/generated/schema.js';
 
+const number = new Intl.NumberFormat('en-GB');
+/** "2,317", so that a large number is easy to read. */
+export const countInWords = (count: number): string => number.format(count);
+
 type Report = NonNullable<components['schemas']['Inventory']['report']>;
 export type NotAssessedReason = Report['not_assessed'][number]['reason'];
 export type MissingPart = Report['gaps'][number]['part'];
 export type MissingReason = Report['gaps'][number]['reason'];
 
-export const notAssessedInWords: Record<NotAssessedReason, (count: number) => string> = {
-	snap: (count) => (count === 1 ? '1 snap' : `${count} snaps`),
-	other_source: (count) => `${count} from another repository`,
-	unknown_source: (count) => `${count} from an unknown repository`,
-	unsupported_system: (count) => `${count} on a system that Infra does not support`
+/** Also the reasons of a match, for packages that the Inventory itself would permit. */
+type AnyReason =
+	NotAssessedReason | components['schemas']['Assessment']['not_assessed'][number]['reason'];
+
+export const notAssessedInWords: Record<AnyReason, (count: number) => string> = {
+	snap: (count) => (count === 1 ? '1 snap' : `${countInWords(count)} snaps`),
+	other_source: (count) => `${countInWords(count)} from another repository`,
+	unknown_source: (count) => `${countInWords(count)} from an unknown repository`,
+	unsupported_system: (count) => `${countInWords(count)} on a system that Infra does not support`,
+	no_data: (count) => `${countInWords(count)} without vulnerability data`,
+	match_failed: (count) => `${countInWords(count)} that Infra could not match`
 };
 export const partsInWords: Record<MissingPart | 'onlyUpdates', string> = {
 	next_kernel: 'Unknown',

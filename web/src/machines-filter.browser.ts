@@ -31,7 +31,8 @@ test('a state changes the list and the address, and Back goes through the states
 		'All',
 		'To check',
 		'Reporting',
-		'Not reporting'
+		'Not reporting',
+		'Not assessed'
 	]);
 	await expect(rows(page)).toHaveCount(4);
 	await state(page).selectOption('To check');

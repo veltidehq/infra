@@ -7,6 +7,7 @@ use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, post};
 use axum::{Json, Router};
+use riverqueue::Client;
 use serde::Deserialize;
 use sqlx::PgPool;
 use tokio::time::timeout;
@@ -54,13 +55,14 @@ async fn continue_record(
     State(pool): State<PgPool>,
     Extension(_scope): Extension<Scope>,
     Extension(person): Extension<Person>,
+    Extension(jobs): Extension<Client>,
     new: Result<Path<String>, PathRejection>,
     body: Result<Json<ContinuedRecord>, JsonRejection>,
 ) -> Result<StatusCode, inventory::Error> {
     let new = machines::read_id(new)?;
     let Json(ContinuedRecord { machine_id }) = body.map_err(|_| Error::InvalidRequest)?;
     let old = Uuid::parse_str(&machine_id).map_err(|_| Error::InvalidRequest)?;
-    timeout(ANSWER_LIMIT, save_takeover(&pool, person, new, old))
+    timeout(ANSWER_LIMIT, save_takeover(&pool, &jobs, person, new, old))
         .await
         .unwrap_or_else(|_| Err(Error::Database("no answer in time".to_owned()).into()))?;
     Ok(StatusCode::NO_CONTENT)
@@ -69,6 +71,7 @@ async fn continue_record(
 /// Each end without the commit rolls all back, also the report that moved already.
 async fn save_takeover(
     pool: &PgPool,
+    jobs: &Client,
     person: Person,
     new: Uuid,
     old: Uuid,
@@ -79,7 +82,7 @@ async fn save_takeover(
         return Ok(());
     }
     // The order of the locks is the one of a report: the Inventory, the Machine, the identity.
-    inventory::move_report(&mut transaction, new, old).await?;
+    inventory::move_report(&mut transaction, jobs, new, old).await?;
     if machines::continue_record(&mut transaction, new, old).await? == Question::Open {
         let (action, outcome) = (Action::RecordContinued, Outcome::DoneToMachine(old));
         let entry = history::record(&mut transaction, action, person, outcome);
@@ -90,8 +93,10 @@ async fn save_takeover(
 }
 
 /// The operations of this module below `/api/v1`. `httpapi` closes each one that its list does not open.
-pub fn api_routes() -> Router<PgPool> {
+/// `jobs` only starts the evaluation of a record that continues.
+pub fn api_routes(jobs: Client) -> Router<PgPool> {
     Router::new()
         .route("/machines/{id}", delete(remove))
         .route("/machines/{id}/replacement", post(continue_record))
+        .layer(Extension(jobs))
 }

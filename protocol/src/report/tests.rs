@@ -33,6 +33,7 @@ fn report() -> Value {
             "updates": {"state": "known", "value": [
                 {"name": "bash", "architecture": "amd64", "version": "5.3", "source": "bash", "source_version": "5.3",
                     "origins": ["Ubuntu"]}]},
+            "package_lists_age_seconds": 3600,
             "snaps": {"state": "known", "value": [{"name": "core22", "version": "1"}]},
         },
     })
@@ -84,6 +85,7 @@ fn a_report_has_only_these_fields() {
         ".facts.managed_node",
         ".facts.next_kernel.state",
         ".facts.next_kernel.value",
+        ".facts.package_lists_age_seconds",
         ".facts.packages.state",
         ".facts.packages.value[].architecture",
         ".facts.packages.value[].is_held",
@@ -177,6 +179,7 @@ fn a_report_without_a_field_or_with_a_wrong_type_is_refused() {
         ("/request_number", json!("7")),
         ("/facts/virtual_machines", json!(-1)),
         ("/facts/virtual_machines", json!("2")),
+        ("/facts/package_lists_age_seconds", json!(-1)),
         ("/facts/boot_id", json!(null)),
         ("/facts/packages", json!([])),
         ("/facts/packages/value", json!("bash")),
@@ -194,6 +197,7 @@ fn a_report_of_an_older_agent_stays_readable() {
     for (place, field) in [
         ("/facts/system", "is_image_based"),
         ("/facts", "repository_version"),
+        ("/facts", "package_lists_age_seconds"),
         ("/facts/packages/value/0", "module_stream"),
         ("/facts/packages/value/0", "source_version"),
         ("/facts/packages/value/0", "newer_origins"),
@@ -208,6 +212,7 @@ fn a_report_of_an_older_agent_stays_readable() {
     assert!(read.is_permitted());
     assert!(!read.facts.system.is_image_based);
     assert_eq!(read.facts.repository_version, None);
+    assert_eq!(read.facts.package_lists_age_seconds, None);
     let package = &read.facts.packages.known().unwrap()[0];
     assert_eq!(package.module_stream, None);
     assert_eq!(package.source_version, "");

@@ -1,13 +1,14 @@
-//! The software of a Machine that Infra compares with the data of its vendor: the installed packages and their offered versions.
+//! The software of a Machine: each installed package with its offered version, and which of them Infra compares with the
+//! data of the vendor.
 
 use std::collections::BTreeMap;
 
-use infra_protocol::{Facts, Package, System};
+use infra_protocol::{Facts, Package, System, Update};
 use sqlx::PgPool;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use super::assessed::{gaps, is_of_vendor};
+use super::assessed::{Gap, gaps, is_of_vendor};
 use super::{Error, SAVE_LIMIT, in_time};
 
 const FACTS: &str = "SELECT facts FROM inventory.inventories WHERE machine_id = $1";
@@ -15,15 +16,51 @@ const REPORTED: &str = "SELECT machine_id FROM inventory.inventories ORDER BY ma
 
 pub struct Software {
     pub system: System,
-    /// Each one is from the vendor of the system. An offered version is a package of its own.
-    pub packages: Vec<Package>,
+    /// `None` when the Agent could not read them. The Inventory has the reason.
+    pub installed: Option<Vec<Installed>>,
+    pub are_updates_known: bool,
+}
+
+pub struct Installed {
+    pub package: Package,
+    /// Why Infra will not assess it. `None` for a package of the vendor.
+    pub gap: Option<Gap>,
+    pub offer: Option<Offer>,
+}
+
+/// A higher version that the Machine can install, as a package of its own.
+pub struct Offer {
+    pub package: Package,
+    pub is_of_vendor: bool,
+}
+
+impl Installed {
+    /// The offer of the vendor for a package of the vendor. Infra compares no other one.
+    pub fn offer_of_vendor(&self) -> Option<&Package> {
+        let offer = self.offer.as_ref().filter(|offer| offer.is_of_vendor);
+        let offer = offer.filter(|_| self.gap.is_none());
+        offer.map(|offer| &offer.package)
+    }
+}
+
+impl Software {
+    /// What Infra compares with the data: each installed package of the vendor, directly followed by its offer of the vendor.
+    pub fn of_vendor(&self) -> impl Iterator<Item = &Package> {
+        let installed = self.installed.iter().flatten();
+        let of_vendor = installed.filter(|one| one.gap.is_none());
+        of_vendor.flat_map(|one| {
+            [Some(&one.package), one.offer_of_vendor()]
+                .into_iter()
+                .flatten()
+        })
+    }
 }
 
 /// `None` for a Machine without a report.
 pub async fn software(pool: &PgPool, machine: Uuid) -> Result<Option<Software>, Error> {
     let facts = sqlx::query_scalar(FACTS).bind(machine).fetch_optional(pool);
     let facts: Option<Json<Facts>> = in_time(SAVE_LIMIT, facts).await?;
-    Ok(facts.map(|Json(facts)| of_vendor(facts)))
+    Ok(facts.map(|Json(facts)| Software::from(facts)))
 }
 
 /// Each Machine that has a report.
@@ -31,31 +68,50 @@ pub async fn machines_with_report(pool: &PgPool) -> Result<Vec<Uuid>, Error> {
     in_time(SAVE_LIMIT, sqlx::query_scalar(REPORTED).fetch_all(pool)).await
 }
 
-fn of_vendor(facts: Facts) -> Software {
-    let system = facts.system;
-    let installed = facts.packages.known().map_or(&[][..], Vec::as_slice);
-    let updates = facts.updates.known().into_iter().flatten();
-    let updates: BTreeMap<_, _> = updates
-        .filter(|one| is_of_vendor(&system, &one.origins))
-        .map(|one| ((&one.name, &one.architecture), one))
-        .collect();
-    let mut packages = Vec::new();
-    for (package, gap) in installed.iter().zip(gaps(&system, installed)) {
-        if gap.is_some() {
-            continue;
+impl From<Facts> for Software {
+    fn from(facts: Facts) -> Self {
+        let system = facts.system;
+        let updates = facts.updates.known();
+        let are_updates_known = updates.is_some();
+        let updates = updates.into_iter().flatten();
+        let updates: BTreeMap<_, _> = updates
+            .map(|one| ((&one.name, &one.architecture), one))
+            .collect();
+        let installed = facts.packages.known().map(|packages| {
+            let gaps = gaps(&system, packages);
+            let all = packages.iter().zip(gaps);
+            all.map(|(package, gap)| {
+                let update = updates.get(&(&package.name, &package.architecture));
+                Installed {
+                    offer: update.map(|update| Offer::of(&system, package, update)),
+                    package: package.clone(),
+                    gap,
+                }
+            })
+            .collect()
+        });
+        Self {
+            installed,
+            are_updates_known,
+            system,
         }
-        packages.push(package.clone());
-        let update = updates.get(&(&package.name, &package.architecture));
-        // NOTE: an update never changes the stream of a module.
-        packages.extend(update.map(|update| Package {
-            version: update.version.clone(),
-            source: update.source.clone(),
-            source_version: update.source_version.clone(),
-            origins: update.origins.clone(),
-            ..package.clone()
-        }));
     }
-    Software { system, packages }
+}
+
+impl Offer {
+    fn of(system: &System, package: &Package, update: &Update) -> Self {
+        Self {
+            is_of_vendor: is_of_vendor(system, &update.origins),
+            // NOTE: an update never changes the stream of a module.
+            package: Package {
+                version: update.version.clone(),
+                source: update.source.clone(),
+                source_version: update.source_version.clone(),
+                origins: update.origins.clone(),
+                ..package.clone()
+            },
+        }
+    }
 }
 
 #[cfg(test)]
@@ -87,12 +143,11 @@ mod tests {
                 update("foreign-update", "amd64", &["Docker"]), update("older-agent", "amd64", &[]),
                 update("other-architecture", "i386", &["Ubuntu"])]},
         });
-        let software = |facts| of_vendor(serde_json::from_value(facts).unwrap());
+        let software = |facts| Software::from(serde_json::from_value::<Facts>(facts).unwrap());
         let found = software(facts.clone());
         assert_eq!(found.system.version, "24.04");
-        let found: Vec<_> = found
-            .packages
-            .iter()
+        let compared: Vec<_> = found
+            .of_vendor()
             .map(|one| {
                 let source = format!("{} {}", one.source, one.source_version);
                 assert_eq!(one.module_stream.as_deref(), Some("m:1"));
@@ -107,12 +162,25 @@ mod tests {
             ("other-architecture", "1", "s 1"),
         ];
         let expected = expected.map(|(name, version, source)| (name, version, source.to_owned()));
-        assert_eq!(found, expected);
+        assert_eq!(compared, expected);
+        // The offers of others are there too, for the page of the updates.
+        let installed = found.installed.as_ref().unwrap();
+        let offers: Vec<_> = installed
+            .iter()
+            .map(|one| one.offer.as_ref().map(|offer| offer.is_of_vendor))
+            .collect();
+        let expected = [Some(true), Some(true), Some(false), Some(false), None];
+        assert_eq!(offers, expected);
+        assert_eq!(installed[1].gap, Some(Gap::OtherSource));
+        assert!(installed[1].offer_of_vendor().is_none());
+        assert!(found.are_updates_known);
 
         // Without the list of the updates, the installed packages are still there. And no other system has any.
         let mut without_updates = facts.clone();
         without_updates["updates"] = json!({"state": "unknown", "value": "no_package_lists"});
-        assert_eq!(software(without_updates).packages.len(), 4);
+        let without_updates = software(without_updates);
+        assert_eq!(without_updates.of_vendor().count(), 4);
+        assert!(!without_updates.are_updates_known);
         for (part, value) in [
             ("packages", json!({"state": "unknown", "value": "failed"})),
             (
@@ -122,7 +190,9 @@ mod tests {
         ] {
             let mut nothing = facts.clone();
             nothing[part] = value;
-            assert!(software(nothing).packages.is_empty(), "{part}");
+            let nothing = software(nothing);
+            assert_eq!(nothing.of_vendor().count(), 0, "{part}");
+            assert_eq!(nothing.installed.is_none(), part == "packages");
         }
     }
 }

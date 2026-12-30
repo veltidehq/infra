@@ -226,6 +226,8 @@ export class Server {
 				if (operation.endsWith('/replacement')) return this.machines.decide(route, session);
 				if (operation.startsWith('DELETE /api/v1/machines/'))
 					return this.machines.end(route, session);
+				if (/^GET \/api\/v1\/machines\/[^/]+\/(findings|updates)/.test(operation))
+					return this.machines.handleFindings(route, session);
 				if (operation.endsWith('/inventory')) return this.machines.handleOne(route, session);
 				if (operation.includes('/api/v1/join-proofs')) return this.joining.handle(route, session);
 				return answers.notFound(route);

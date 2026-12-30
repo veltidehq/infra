@@ -174,7 +174,7 @@ async fn run() -> Result<()> {
             )
         })?;
     let changes = TaskTracker::new();
-    let agents = AgentPort::new(pool.clone(), inserting, authority, changes.clone())
+    let agents = AgentPort::new(pool.clone(), inserting.clone(), authority, changes.clone())
         .context("cannot make the certificate of this Server")?;
     // NOTE: not before both ports are open. Else a Server that fails at each start counts as present, and no Agent can report.
     in_database_limit(machines::record_presence(&pool))
@@ -186,11 +186,14 @@ async fn run() -> Result<()> {
     let router = httpapi::router(
         pool.clone(),
         has_lock,
-        config.origin,
-        config.agent_address,
+        httpapi::Addresses {
+            origin: config.origin,
+            of_agents: config.agent_address,
+        },
         &config.web,
         changes.clone(),
         data.clone(),
+        inserting,
     );
     let mut work = jobs::start(&pool, findings::workers(pool.clone(), data.clone())?)?;
     let mut server = pin!(

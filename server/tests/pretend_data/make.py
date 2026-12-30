@@ -11,10 +11,22 @@ import sys
 # The vulnerability, its source package, and the releases: name, major and minor version, and channel.
 UBUNTU_24 = ("ubuntu", "24", "4", "")
 UBUNTU_22 = [("ubuntu", "22", "4", ""), ("ubuntu", "22", "4", "esm")]
+# Two releases that ended, of which Ubuntu still has a channel.
+UBUNTU_20 = [("ubuntu", "20", "4", ""), ("ubuntu", "20", "4", "esm")]
+DEBIAN_11 = ("debian", "11", "", "")
 DEBIAN_12, DEBIAN_13 = ("debian", "12", "", ""), ("debian", "13", "", "")
 RHEL_9 = [("redhat", "9", "", ""), ("redhat", "9", "4", ""), ("redhat", "9", "4", "eus")]
 AMAZON = ("amazonlinux", "2023", "", "")
+# More of one severity than a page has. The fix of each one is in 6.8.0-38.38 or 6.8.0-40.40.
+KERNEL = """CVE-2023-52882 CVE-2024-26922 CVE-2024-26926 CVE-2024-26981 CVE-2024-26984 CVE-2024-26985 CVE-2024-26986
+    CVE-2024-26987 CVE-2024-26990 CVE-2024-26991 CVE-2024-26992 CVE-2024-26995 CVE-2024-26997 CVE-2024-26998 CVE-2024-27000
+    CVE-2024-27001 CVE-2024-27003 CVE-2024-27006 CVE-2024-27007 CVE-2024-27008 CVE-2024-27014 CVE-2024-27015 CVE-2024-27016
+    CVE-2024-27018 CVE-2024-27019 CVE-2024-27021 CVE-2024-27394"""
 WANTED = [
+    *[(name, "linux", [UBUNTU_24]) for name in KERNEL.split()],
+    # The vendor will not fix it.
+    ("CVE-2016-2781", "coreutils", [UBUNTU_24]),
+    ("CVE-2023-0286", "openssl", [DEBIAN_11, *UBUNTU_20]),
     ("CVE-2025-15467", "openssl", [UBUNTU_24, *UBUNTU_22, DEBIAN_12, DEBIAN_13, *RHEL_9]),
     ("CVE-2022-24834", "redis", UBUNTU_22),
     ("CVE-2024-7347", "nginx", RHEL_9),

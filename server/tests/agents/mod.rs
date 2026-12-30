@@ -31,7 +31,7 @@ use rcgen::KeyPair;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use tokio_rustls::client::TlsStream;
 use uuid::Uuid;
 
@@ -54,6 +54,9 @@ const HOLD: Duration = Duration::from_secs(60);
 const ANSWER_LIMIT: Duration = Duration::from_secs(100);
 /// Much less than each time limit of the Agent port, so an end in this time has another cause.
 const AT_ONCE: Duration = Duration::from_secs(5);
+/// A computer that runs many tests together is slow.
+const EVALUATION_LIMIT: Duration = Duration::from_secs(20);
+const IS_EVALUATED: &str = "SELECT EXISTS (SELECT FROM findings.evaluations WHERE machine_id = $1)";
 const IDENTITY: &str = "SELECT id FROM machines.identities WHERE machine_id = $1";
 
 /// The rows of `crate::ROWS` without the sessions: a request that Infra refuses can still note its number there.
@@ -113,7 +116,21 @@ impl Site {
         let shown = agent.shown()?;
         let answer = self.ask(Some(&shown), ["POST", REPORT], &report).await?;
         assert_eq!((answer.status, answer.json()?), (200, json!({})));
+        self.wait_for_evaluation(agent.machine_id).await?;
         Ok(agent)
+    }
+
+    /// The evaluation of a report comes after its answer. Without this, its row looks like a change by the next request.
+    async fn wait_for_evaluation(&self, machine: Uuid) -> TestResult {
+        let begin = Instant::now();
+        loop {
+            let evaluated = sqlx::query_scalar(IS_EVALUATED).bind(machine);
+            if evaluated.fetch_one(&self.infra.database.pool).await? {
+                return Ok(());
+            }
+            assert!(begin.elapsed() < EVALUATION_LIMIT, "no evaluation");
+            sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// An Agent that joined and opened its session.

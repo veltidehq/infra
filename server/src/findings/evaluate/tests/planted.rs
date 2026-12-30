@@ -1,0 +1,138 @@
+//! A planted Machine: its packages, their answers and their offers.
+
+use std::sync::Arc;
+
+use infra_protocol::{Package, System};
+
+use super::super::*;
+use crate::inventory::{Gap, Installed, Offer};
+use crate::vulndata::FixState;
+
+pub const BEFORE: &str = "2026-12-01T00:00:00.000000Z";
+pub const NOW: &str = "2026-12-30T00:00:00.000000Z";
+
+pub const OPENSSL: [&str; 3] = ["openssl", "3.0-1", "openssl"];
+pub const LIBSSL: [&str; 3] = ["libssl3t64", "3.0-1", "openssl"];
+
+/// A Machine whose packages have these answers.
+#[derive(Default)]
+pub struct Machine {
+    pub installed: Vec<Installed>,
+    answers: Vec<PackageAnswer>,
+}
+
+pub fn package(name: &str, version: &str, source: &str) -> Package {
+    Package {
+        name: name.to_owned(),
+        version: version.to_owned(),
+        architecture: "amd64".to_owned(),
+        source: source.to_owned(),
+        source_version: version.to_owned(),
+        module_stream: None,
+        origins: vec!["Ubuntu".to_owned()],
+        other_origins: Vec::new(),
+        newer_origins: Vec::new(),
+        is_held: false,
+    }
+}
+
+/// `CVE-1` is fixed by the vendor, High and has a score of 7. The first sign of another text says something else.
+fn vulnerability(text: &str) -> Vulnerability {
+    let mut one = Vulnerability {
+        id: text.trim_start_matches(['-', '?', '!']).to_owned(),
+        severity: Severity::High,
+        score: Some(7.0),
+        fix: FixState::Fixed,
+        fixed_in: Vec::new(),
+        is_exploited: false,
+    };
+    match text.chars().next() {
+        Some('-') => one.fix = FixState::NotFixed,
+        Some('?') => {
+            (one.fix, one.severity, one.score) = (FixState::Unknown, Severity::Unknown, None)
+        }
+        Some('!') => (one.fix, one.is_exploited) = (FixState::WontFix, true),
+        _ => {}
+    }
+    one
+}
+
+pub fn assessed(ids: &[&str]) -> PackageAnswer {
+    PackageAnswer::Assessed(Arc::new(ids.iter().map(|id| vulnerability(id)).collect()))
+}
+
+impl Machine {
+    pub fn with(mut self, [name, version, source]: [&str; 3], answer: PackageAnswer) -> Self {
+        self.installed.push(Installed {
+            package: package(name, version, source),
+            gap: None,
+            offer: None,
+        });
+        self.answers.push(answer);
+        self
+    }
+
+    /// The last package has an offer of the vendor.
+    pub fn offered(mut self, version: &str, answer: PackageAnswer) -> Self {
+        let last = self.installed.last_mut().unwrap();
+        let package = package(&last.package.name, version, "another-source");
+        last.offer = Some(Offer {
+            package,
+            is_of_vendor: true,
+        });
+        self.answers.push(answer);
+        self
+    }
+
+    pub fn held(mut self) -> Self {
+        self.installed.last_mut().unwrap().package.is_held = true;
+        self
+    }
+
+    /// The last package is from somebody else, so nothing says anything about it.
+    pub fn with_gap(mut self) -> Self {
+        self.installed.last_mut().unwrap().gap = Some(Gap::UnknownSource);
+        self.answers.pop();
+        self
+    }
+
+    pub fn software(installed: Option<Vec<Installed>>) -> Software {
+        Software {
+            system: System {
+                id: "ubuntu".to_owned(),
+                version: "24.04".to_owned(),
+                name: String::new(),
+                architecture: String::new(),
+                is_image_based: false,
+            },
+            are_updates_known: installed.is_some(),
+            installed,
+        }
+    }
+
+    pub fn evaluate(self, earlier: &Findings) -> Evaluation {
+        self.evaluate_at(earlier, NOW)
+    }
+
+    pub fn evaluate_at(self, earlier: &Findings, now: &str) -> Evaluation {
+        let software = Self::software(Some(self.installed));
+        assert_eq!(software.of_vendor().count(), self.answers.len());
+        evaluate(earlier, &software, &self.answers, source_of, now)
+    }
+
+    /// As it was when Infra found its Findings first.
+    pub fn before(self) -> Findings {
+        self.evaluate_at(&Findings::new(), BEFORE).findings
+    }
+}
+
+pub fn source_of(package: &Package) -> SourceInData {
+    let name = package
+        .source
+        .replace("linux-signed", "linux")
+        .replace("linux-meta", "linux");
+    SourceInData {
+        is_kernel: name.starts_with("linux"),
+        name,
+    }
+}

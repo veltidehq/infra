@@ -428,6 +428,209 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/machines/{id}/findings:
+    get:
+      operationId: getMachineFindings
+      summary: The Findings of a Machine in groups
+      description: >-
+        They are the ones of the last evaluation. The list of the Machines says in `assessment` what this means: a Machine without an
+        assessed package can have none, and its vulnerabilities are unknown, not absent.
+      x-access:
+        permission: view
+        limited_to_machines: true
+        recent_sign_in: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The `id` of the Machine.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Each group that has a Finding. It is empty for a Machine whose first match still runs.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineFindings"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/machines/{id}/findings/page:
+    get:
+      operationId: getFindingPage
+      summary: The Findings of one source package in one group
+      x-access:
+        permission: view
+        limited_to_machines: true
+        recent_sign_in: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The `id` of the Machine.
+          schema:
+            type: string
+            format: uuid
+        - name: source_package
+          in: query
+          required: true
+          description: The `source_package` of the row.
+          schema:
+            type: string
+        - name: group
+          in: query
+          required: true
+          description: The `group` of the row.
+          schema:
+            $ref: "#/components/schemas/FindingGroup"
+        - name: cursor
+          in: query
+          required: false
+          description: The `next_cursor` of the page before. Without it, the page has the first Findings.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: At most 25 Findings, the highest severity first, and then in the order of their IDs.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FindingPage"
+        "400":
+          description: "`invalid_request`: a parameter is missing, unknown or not readable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/machines/{id}/updates:
+    get:
+      operationId: getMachineUpdates
+      summary: The offered updates of a Machine
+      x-access:
+        permission: view
+        limited_to_machines: true
+        recent_sign_in: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The `id` of the Machine.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Each package with a higher version that the Machine can install. The one that closes the most serious Finding is first, and then the names decide.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineUpdates"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/machines/{id}/updates/findings:
+    get:
+      operationId: getUpdateFindingPage
+      summary: The Findings that one offered update closes
+      x-access:
+        permission: view
+        limited_to_machines: true
+        recent_sign_in: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The `id` of the Machine.
+          schema:
+            type: string
+            format: uuid
+        - name: name
+          in: query
+          required: true
+          description: The `name` of the package.
+          schema:
+            type: string
+        - name: architecture
+          in: query
+          required: true
+          description: The `architecture` of the package.
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          required: false
+          description: The `next_cursor` of the page before. Without it, the page has the first Findings.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: At most 25 Findings, in the order of the other pages. It is empty when nobody offers this update any more.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FindingPage"
+        "400":
+          description: "`invalid_request`: a parameter is missing, unknown or not readable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/join-proofs:
     get:
       operationId: listJoinProofs
@@ -719,7 +922,7 @@ components:
       enum: [activated, current, wrong_checksum, incomplete, from_the_future, older, unusable, no_space, unreachable, address_refused, failed]
     Machine:
       type: object
-      required: [id, name, joined_at, last_reported_at, seconds_since_report, is_reporting, revoked_at, conflict_since, possible_replacement_of]
+      required: [id, name, joined_at, last_reported_at, seconds_since_report, is_reporting, revoked_at, conflict_since, possible_replacement_of, assessment]
       properties:
         id:
           type: string
@@ -765,6 +968,220 @@ components:
           description: >-
             The `id` of an older Machine that joined with the same hardware ID, while a person must say if this is the same Machine. That
             one is in this list too. `null` without a question, and also when `revoked_at` or `conflict_since` is a time.
+        assessment:
+          $ref: "#/components/schemas/Assessment"
+    Assessment:
+      type: object
+      required: [state, is_release_ended, finding_count, update_count, not_assessed]
+      properties:
+        state:
+          type: string
+          enum: [waiting, assessed, no_data, no_packages]
+          description: >-
+            `waiting`: the first match of the Machine did not end yet. `assessed`: Infra assessed at least one package.
+            `no_data`: Infra has no vulnerability data for any package. `no_packages`: Infra does not know the packages.
+            Only `assessed` says something about the vulnerabilities. Else they are unknown, not absent.
+        is_release_ended:
+          type: boolean
+          description: The vendor gives no more security updates to the release of this Machine.
+        finding_count:
+          type: [integer, "null"]
+          minimum: 0
+          description: >-
+            How many Findings the Machine has. `null` when nobody knows it. Without an answer, the Findings of an earlier evaluation
+            stay, and then this is their number.
+        update_count:
+          type: [integer, "null"]
+          minimum: 0
+          description: How many packages have an offered update. `null` when nobody knows it.
+        not_assessed:
+          type: array
+          description: Packages of the vendor without an answer. The Inventory has the number of the other ones.
+          items:
+            type: object
+            required: [reason, count]
+            properties:
+              reason:
+                type: string
+                enum: [no_data, match_failed]
+              count:
+                type: integer
+                minimum: 1
+    MachineFindings:
+      type: object
+      required: [groups]
+      properties:
+        groups:
+          type: array
+          description: In the order of the enum of `FindingGroup`.
+          items:
+            type: object
+            required: [group, count, packages]
+            properties:
+              group:
+                $ref: "#/components/schemas/FindingGroup"
+              count:
+                type: integer
+                minimum: 1
+                description: Each Finding of the group counts, also those of a package with more than 10.
+              packages:
+                type: array
+                description: The package with the highest severity is first, and then the names decide.
+                items:
+                  $ref: "#/components/schemas/PackageFindings"
+    FindingGroup:
+      type: string
+      enum: [exploited, critical, high, medium, low, negligible, unknown]
+      description: A Finding is only in one group. One whose vulnerability somebody exploits is in `exploited`, with each severity.
+    PackageFindings:
+      type: object
+      required: [source_package, count, fixes, packages, findings]
+      properties:
+        source_package:
+          type: string
+          description: The source package as the vendor names it in its data.
+        count:
+          type: integer
+          minimum: 1
+        fixes:
+          type: object
+          description: How many of the Findings have each word of `FindingFix`.
+          required: [available, held, not_in_sources, not_released, refused]
+          properties:
+            available:
+              type: integer
+              minimum: 0
+            held:
+              type: integer
+              minimum: 0
+            not_in_sources:
+              type: integer
+              minimum: 0
+            not_released:
+              type: integer
+              minimum: 0
+            refused:
+              type: integer
+              minimum: 0
+        packages:
+          type: array
+          description: The installed packages that have one of these Findings.
+          items:
+            $ref: "#/components/schemas/InstalledPackage"
+        findings:
+          type: [array, "null"]
+          description: The highest severity first, and then in the order of their IDs. `null` when there are more than 10, which are pages of their own.
+          items:
+            $ref: "#/components/schemas/Finding"
+    InstalledPackage:
+      type: object
+      required: [name, version, architecture]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+        architecture:
+          type: string
+    Finding:
+      type: object
+      required: [id, severity, score, is_exploited, fix, state, open_since, packages]
+      properties:
+        id:
+          type: string
+          description: The CVE, or the advisory of the vendor when it names none.
+        severity:
+          type: string
+          enum: [critical, high, medium, low, negligible, unknown]
+          description: The word of the vendor. `unknown` when it gives none.
+        score:
+          type: [number, "null"]
+          description: The CVSS score. `null` when nobody gives one.
+        is_exploited:
+          type: boolean
+        fix:
+          $ref: "#/components/schemas/FindingFix"
+        state:
+          type: string
+          enum: [open]
+        open_since:
+          type: string
+          format: date-time
+          description: When Infra found it first, in UTC with microseconds, by the clock of the database.
+        packages:
+          type: array
+          description: The installed packages that have the vulnerability.
+          items:
+            $ref: "#/components/schemas/InstalledPackage"
+    FindingFix:
+      type: string
+      enum: [available, held, not_in_sources, not_released, refused]
+      description: >-
+        `available`: an offered version of each package does not have the vulnerability. For a kernel, one version is sufficient, also
+        an installed one. `held`: so it is, but somebody held a package. `not_in_sources`: the vendor has a fix, and the package
+        sources of the Machine do not offer it. `not_released`: the vendor has no fix. `refused`: the vendor will not fix it.
+    FindingPage:
+      type: object
+      required: [findings, next_cursor]
+      properties:
+        findings:
+          type: array
+          items:
+            $ref: "#/components/schemas/Finding"
+        next_cursor:
+          type: [string, "null"]
+          description: The `cursor` of the next page. `null` on the last page.
+    MachineUpdates:
+      type: object
+      required: [updates, missing, lists_from, are_lists_old]
+      properties:
+        updates:
+          type: [array, "null"]
+          description: "`null` when nobody knows the updates, and also before the first evaluation of the Machine."
+          items:
+            $ref: "#/components/schemas/OfferedUpdate"
+        missing:
+          type: [string, "null"]
+          enum: [failed, no_package_lists, no_systemd, unsupported_system, own_choice, no_boot_menu, other, null]
+          description: Why the Agent could not read the updates, with the words of `InventoryGap`.
+        lists_from:
+          type: [string, "null"]
+          format: date-time
+          description: >-
+            The time of the newest package list on the Machine, in UTC with microseconds. `null` when the Agent does not know it, for
+            example with `dnf`.
+        are_lists_old:
+          type: boolean
+          description: More than 7 days since `lists_from`, so newer versions are possibly missing.
+    OfferedUpdate:
+      type: object
+      required: [name, architecture, installed_versions, offered_version, is_held, is_assessed, finding_count, findings]
+      properties:
+        name:
+          type: string
+        architecture:
+          type: string
+        installed_versions:
+          type: array
+          items:
+            type: string
+        offered_version:
+          type: string
+        is_held:
+          type: boolean
+          description: Somebody held the package, so the Machine does not install the update.
+        is_assessed:
+          type: boolean
+          description: "`false` when nobody knows what the update closes, for example because it is not from the vendor."
+        finding_count:
+          type: integer
+          minimum: 0
+          description: How many Findings the offered version closes.
+        findings:
+          type: [array, "null"]
+          description: The Findings that it closes. `null` when there are more than 10, which are pages of their own.
+          items:
+            $ref: "#/components/schemas/Finding"
     ContinuedRecord:
       type: object
       required: [machine_id]

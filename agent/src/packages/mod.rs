@@ -16,6 +16,8 @@ pub use snap::snaps;
 pub struct Known {
     pub packages: Fact<Vec<Package>>,
     pub updates: Fact<Vec<Update>>,
+    /// `None` also for `dnf`, whose lists have the time of a publication that can be weeks old.
+    pub lists_age_seconds: Option<u64>,
     pub repository_version: Option<String>,
 }
 
@@ -36,6 +38,7 @@ pub async fn installed() -> Known {
     known.unwrap_or_else(|reason| Known {
         packages: Fact::Unknown(reason),
         updates: Fact::Unknown(reason),
+        lists_age_seconds: None,
         repository_version: None,
     })
 }

@@ -28,7 +28,8 @@ fn compare(schemas: &Value, schema: &Value, value: &Value, place: &str) -> Resul
         Some("array") => value.is_array(),
         Some("string") => value.is_string(),
         Some("boolean") => value.is_boolean(),
-        Some("integer") => value.is_i64(),
+        Some("integer") => value.is_i64() || value.is_u64(),
+        Some("number") => value.is_number(),
         other => {
             return Err(format!(
                 "{place}: this test does not know the type {other:?}"
@@ -103,6 +104,8 @@ async fn each_answer_has_the_fields_of_its_schema() {
     let examples = examples.chain(history::answer_examples());
     let examples = examples.chain(machines::answer_examples());
     let examples = examples.chain(vulndata::answer_examples());
+    let examples = examples.chain(list_of_machines::answer_examples());
+    let examples = examples.chain(findings::answer_examples());
     for (name, example) in examples.chain(inventory::answer_examples()) {
         compare(schemas, &schemas[name], &example, name).unwrap();
     }
@@ -152,7 +155,16 @@ async fn each_answer_has_the_fields_of_its_schema() {
         inventory::Error::Database("a cause for the log".to_owned()),
     ]
     .map(inventory::Error::into_response);
+    let of_the_findings = [
+        findings::Error::InvalidRequest,
+        findings::Error::NoMachine,
+        findings::Error::Machines(machines::Error::Random),
+        findings::Error::Inventory(inventory::Error::NoMachine),
+        findings::Error::Database("a cause for the log".to_owned()),
+    ]
+    .map(findings::Error::into_response);
     let answers = errors.into_iter().chain(of_the_history);
+    let answers = answers.chain(of_the_findings);
     let answers = answers.chain(of_the_inventory);
     let of_the_data = vulndata::Error::Database("a cause for the log".to_owned());
     let answers = answers.chain([of_the_data.into_response()]);

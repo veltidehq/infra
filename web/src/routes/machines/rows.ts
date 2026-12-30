@@ -2,7 +2,7 @@
 import type { Machine } from '#lib/api/client.js';
 import { needsCheck } from '#lib/needs-check.js';
 
-export const STATES = ['all', 'to-check', 'reporting', 'not-reporting'] as const;
+export const STATES = ['all', 'to-check', 'reporting', 'not-reporting', 'not-assessed'] as const;
 export type State = (typeof STATES)[number];
 
 export interface Filter {
@@ -11,10 +11,17 @@ export interface Filter {
 	search: string;
 }
 
-export const GROUPS = ['toCheck', 'reporting'] as const;
+export const GROUPS = ['toCheck', 'reporting', 'notAssessed'] as const;
 export type Group = (typeof GROUPS)[number];
 
-const groupOf = (machine: Machine): Group => (needsCheck(machine) ? 'toCheck' : 'reporting');
+/** No package has an answer. A Machine whose first match still runs is not one of them. */
+const isNotAssessed = ({ assessment: { state } }: Machine): boolean =>
+	state === 'no_data' || state === 'no_packages';
+
+function groupOf(machine: Machine): Group {
+	if (needsCheck(machine)) return 'toCheck';
+	return isNotAssessed(machine) ? 'notAssessed' : 'reporting';
+}
 
 function isInState(machine: Machine, state: State): boolean {
 	switch (state) {
@@ -26,6 +33,8 @@ function isInState(machine: Machine, state: State): boolean {
 			return machine.is_reporting;
 		case 'not-reporting':
 			return !machine.is_reporting;
+		case 'not-assessed':
+			return isNotAssessed(machine);
 	}
 }
 

@@ -11,9 +11,18 @@ const IDENTITY: &str = "/api/v1/machines/019b5000-0000-7000-8000-000000000001/id
 const REPLACEMENT: &str = "/api/v1/machines/019b5000-0000-7000-8000-000000000001/replacement";
 const YES: &str = r#"{"machine_id": "019b5000-0000-7000-8000-000000000002"}"#;
 
-const OPERATIONS_ABOUT_MACHINES: [(Method, &str); 6] = [
+const FINDINGS: &str = "/api/v1/machines/019b5000-0000-7000-8000-000000000001/findings";
+const FINDINGS_PAGE: &str = "/api/v1/machines/019b5000-0000-7000-8000-000000000001/findings/page?source_package=linux&group=high&cursor=4.CVE-2024-1";
+const UPDATES: &str = "/api/v1/machines/019b5000-0000-7000-8000-000000000001/updates";
+const UPDATE_PAGE: &str = "/api/v1/machines/019b5000-0000-7000-8000-000000000001/updates/findings?name=linux&architecture=amd64";
+
+const OPERATIONS_ABOUT_MACHINES: [(Method, &str); 10] = [
     (Method::GET, MACHINES),
     (Method::GET, INVENTORY),
+    (Method::GET, FINDINGS),
+    (Method::GET, FINDINGS_PAGE),
+    (Method::GET, UPDATES),
+    (Method::GET, UPDATE_PAGE),
     (Method::DELETE, MACHINE),
     (Method::DELETE, IDENTITY),
     (Method::POST, REPLACEMENT),
@@ -63,8 +72,10 @@ async fn no_operation_about_machines_runs_without_its_scope() {
     let pool = PgPool::connect_lazy("postgres://infra@127.0.0.1:1/infra").unwrap();
     let routes = machines::api_routes("infra.example:8443".to_owned());
     let routes = routes
+        .merge(list_of_machines::api_routes())
         .merge(inventory::api_routes())
-        .merge(actions::api_routes())
+        .merge(findings::api_routes())
+        .merge(actions::api_routes(jobs(&pool)))
         .layer(Extension(Person::LocalAccount))
         .with_state(pool);
     for (method, path) in OPERATIONS_ABOUT_MACHINES {
@@ -100,5 +111,50 @@ async fn an_address_without_an_id_is_no_machine_to_change() {
             let answer = api_for_administrator(1).oneshot(request).await.unwrap();
             assert_eq!(refusal(answer).await, refused(404, "not_found"), "{path}");
         }
+    }
+}
+
+/// The query comes before the database: with the database away, another order would answer `not_ready`.
+#[tokio::test(start_paused = true)]
+async fn a_page_of_findings_that_infra_cannot_read_is_refused_before_the_database() {
+    let api = api_for_administrator(1);
+    let unreadable = refused(400, "invalid_request");
+    let away = refused(503, "not_ready");
+    for (query, expected) in [
+        ("findings/page?source_package=linux&group=high", &away),
+        ("findings/page?source_package=linux&group=High", &unreadable),
+        ("findings/page?source_package=linux", &unreadable),
+        ("findings/page?group=high", &unreadable),
+        ("findings/page", &unreadable),
+        (
+            "findings/page?source_package=linux&group=high&cursor=",
+            &unreadable,
+        ),
+        (
+            "findings/page?source_package=linux&group=high&cursor=9.CVE-1",
+            &unreadable,
+        ),
+        (
+            "findings/page?source_package=linux&group=high&page=2",
+            &unreadable,
+        ),
+        (
+            "updates/findings?name=linux&architecture=amd64&cursor=5.CVE-1",
+            &away,
+        ),
+        ("updates/findings?name=linux", &unreadable),
+        (
+            "updates/findings?name=linux&architecture=amd64&cursor=CVE-1",
+            &unreadable,
+        ),
+        (
+            "updates/findings?name=linux&architecture=amd64&name=a",
+            &unreadable,
+        ),
+    ] {
+        let path = format!("{MACHINE}/{query}");
+        let request = api_request(Method::GET, &path, &[], None);
+        let answer = api.clone().oneshot(request).await.unwrap();
+        assert_eq!(refusal(answer).await, *expected, "{query}");
     }
 }

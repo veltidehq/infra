@@ -49,6 +49,13 @@ impl Data {
         Self::with(published_at, &replaced(&database, PACKAGE, "opensss")?)
     }
 
+    /// Good data that has the vulnerability of a kernel under another ID, so one is gone and another one is new.
+    pub fn with_another_id(published_at: Timestamp, id: &str, new: &str) -> TestResult<Self> {
+        let time = published_at.strftime("%Y-%m-%d %H:%M:%S").to_string();
+        let database = replaced(DATABASE, TIME, &time)?;
+        Self::with(published_at, &replaced(&database, id, new)?)
+    }
+
     pub fn with(published_at: Timestamp, database: &[u8]) -> TestResult<Self> {
         Ok(Self {
             published_at,

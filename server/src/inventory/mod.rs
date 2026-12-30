@@ -3,6 +3,7 @@
 
 mod answer;
 mod assessed;
+mod package_lists;
 mod reports;
 mod software;
 mod systems;
@@ -21,8 +22,9 @@ use tokio::time::timeout;
 use crate::history::Reason;
 use crate::machines;
 
+pub use package_lists::{PackageLists, package_lists};
 pub use reports::{ReportSaved, is_report_due, move_report, save};
-pub use software::{machines_with_report, software};
+pub use software::{Installed, Software, machines_with_report, software};
 
 // The web interface waits 5 s for an answer. The check of the session and the one of the Machine need time before this.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
@@ -121,3 +123,7 @@ pub fn api_routes() -> Router<PgPool> {
 /// Each value of each answer for a schema of the contract, for the test that compares the two.
 #[cfg(test)]
 pub use answer::answer_examples;
+
+/// For the tests of the Findings, which plant the software of a Machine.
+#[cfg(test)]
+pub use {assessed::Gap, software::Offer};

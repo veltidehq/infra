@@ -1,0 +1,95 @@
+//! AC8: how much space the Findings of 1,000 Machines need, how long their evaluation takes, and how fast the answers are.
+
+use std::time::{Duration, Instant};
+
+use sqlx::Executor;
+use uuid::Uuid;
+
+use crate::TestResult;
+use crate::vulnerability_data::Site;
+
+const COUNTS: &str = "SELECT format('%s Findings in %s rows with %s lists, %s changes',
+    (SELECT sum(finding_count) FROM findings.evaluations), (SELECT count(*) FROM findings.findings),
+    (SELECT count(*) FROM findings.lists), (SELECT count(*) FROM findings.changes))";
+const EVALUATED: &str = "SELECT count(*) FROM findings.evaluations WHERE state = 'assessed'";
+/// Another text after each write, also when the new row has the same content.
+const ROWS: &str = "SELECT md5(string_agg(one.place, ' ' ORDER BY one.place)) FROM (
+    SELECT concat(ctid, xmin) AS place FROM findings.findings
+    UNION ALL SELECT concat('l', ctid, xmin) FROM findings.lists
+    UNION ALL SELECT concat('c', ctid, xmin) FROM findings.changes
+    UNION ALL SELECT concat('e', ctid, xmin) FROM findings.evaluations) AS one";
+const LARGEST: &str = "SELECT machine_id, finding_count FROM findings.evaluations ORDER BY finding_count DESC LIMIT 1";
+/// One row for each Finding, and an own list in each row. Both without the changes.
+const OTHER_FORMS: &str = "CREATE SCHEMA measured;
+    CREATE TABLE measured.one_row_each AS SELECT machine_id, source_package, one ->> 'id' AS id, one ->> 'severity' AS severity,
+            (one ->> 'score')::real AS score, coalesce((one ->> 'is_exploited')::boolean, false) AS is_exploited,
+            one ->> 'fix' AS fix, state, open_since, one -> 'places' AS places
+        FROM findings.findings JOIN findings.lists AS list ON list.id = list_id, jsonb_array_elements(list.findings) AS one;
+    ALTER TABLE measured.one_row_each ADD PRIMARY KEY (machine_id, source_package, id);
+    CREATE TABLE measured.own_lists AS SELECT machine_id, source_package, state, open_since, packages, list.findings || '[]' AS findings
+        FROM findings.findings JOIN findings.lists AS list ON list.id = list_id;
+    ALTER TABLE measured.own_lists ADD PRIMARY KEY (machine_id, source_package, state, open_since);";
+const THEIR_SIZES: &str = "SELECT format('one row for each Finding %s kB, own lists %s kB, rows and shared lists %s kB',
+    pg_total_relation_size('measured.one_row_each') / 1024, pg_total_relation_size('measured.own_lists') / 1024,
+    (pg_total_relation_size('findings.findings') + pg_total_relation_size('findings.lists')) / 1024)";
+const LONGEST: Duration = Duration::from_secs(10 * 60);
+/// The limit of the Server for one answer.
+const ANSWER_LIMIT: Duration = Duration::from_secs(2);
+
+impl Site {
+    /// The slowest of three answers. The first one can find an empty cache.
+    async fn time_of(&mut self, path: &str) -> TestResult<(Duration, usize)> {
+        let (mut slowest, mut length) = (Duration::ZERO, 0);
+        for _ in 0..3 {
+            let begin = Instant::now();
+            let answer = self.browser.get(path).await?;
+            slowest = slowest.max(begin.elapsed());
+            length = answer.body.len();
+            assert_eq!(answer.status, 200, "{path}");
+        }
+        Ok((slowest, length))
+    }
+
+    /// Call it after the first evaluation of all 1,000 Machines.
+    pub async fn measure_findings(&mut self, is_real: bool) -> TestResult {
+        println!("{}", self.infra.database.text(COUNTS).await?);
+        assert_eq!(self.infra.database.number(EVALUATED).await?, 1000);
+        let rows = self.infra.database.text(ROWS).await?;
+
+        // Each start evaluates all Machines again.
+        self.infra.stop_program()?;
+        let begin = Instant::now();
+        self.start_again_with(&[]).await?;
+        self.wait_for_jobs(LONGEST).await?;
+        println!(
+            "a second evaluation without changes and the start: {:?}",
+            begin.elapsed()
+        );
+        assert!(
+            self.infra.database.text(ROWS).await? == rows,
+            "a write without news"
+        );
+
+        let largest = sqlx::query_as(LARGEST).fetch_one(&self.infra.database.pool);
+        let (machine, count): (Uuid, i32) = largest.await?;
+        println!("the largest Machine has {count} Findings");
+        for path in ["", "/findings", "/updates", "/inventory"] {
+            let path = if path.is_empty() {
+                "/api/v1/machines".to_owned()
+            } else {
+                format!("/api/v1/machines/{machine}{path}")
+            };
+            let (time, length) = self.time_of(&path).await?;
+            println!("{path}: {time:?}, {length} bytes");
+            assert!(time < ANSWER_LIMIT, "{path}: {time:?}");
+        }
+        if is_real {
+            let pool = &self.infra.database.pool;
+            pool.execute(sqlx::raw_sql(OTHER_FORMS)).await?;
+            println!("{}", self.infra.database.text(THEIR_SIZES).await?);
+            pool.execute(sqlx::raw_sql("DROP SCHEMA measured CASCADE"))
+                .await?;
+        }
+        Ok(())
+    }
+}

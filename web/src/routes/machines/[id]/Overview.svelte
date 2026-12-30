@@ -1,17 +1,16 @@
-<!-- The Overview of a Machine: the end or the conflict of its Agent, the question if it is an older one, its facts, what Infra will not assess, its services and its packages. -->
+<!-- The Overview of a Machine: its facts, the packages that are not assessed, its services and its packages. -->
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { type Inventory, type Report, getInventory, refusalOf } from '#lib/api/client.js';
+	import { notAssessedSentence } from '#lib/finding-words.js';
 	import { getMachineStatus } from '#lib/machines.svelte.js';
 	import { getSessionStatus } from '#lib/session.svelte.js';
 	import StaleText from '#lib/shell/StaleText.svelte';
 	import { DETAIL_TITLE, focusTitle } from '#lib/shell/titles.js';
-	import { agoInWords, dayAndTimeInWords, momentInWords, text } from '#lib/text.js';
+	import { agoInWords, momentInWords, text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
 	import { getOpenMachine } from '../open-machine.svelte.js';
-	import Conflict from './Conflict.svelte';
 	import FactTable from './FactTable.svelte';
-	import Replacement from './Replacement.svelte';
 
 	let { id }: { id: string } = $props();
 
@@ -106,6 +105,11 @@
 		if (managed_node) facts.push({ name: words.managedNode, value: words.clouds[managed_node] });
 		return facts;
 	});
+	/** The Inventory knows the packages of others, and the last evaluation those of the vendor without an answer. */
+	const notAssessed = $derived([
+		...(report?.not_assessed ?? []),
+		...(machine?.assessment.not_assessed ?? [])
+	]);
 	const services = $derived(
 		report?.services?.map(({ name, state, sub_state }) => [name, `${state} (${sub_state})`])
 	);
@@ -172,14 +176,6 @@
 <svelte:document onvisibilitychange={askAgain} />
 
 <div aria-busy={isAsking && !inventory}>
-	{#if machine?.revoked_at}
-		<p bind:this={opened.revokedLine} tabindex="-1" class="mt-5 max-w-[58ch]">
-			{words.revokedOn(dayAndTimeInWords(machine.revoked_at).day)}
-		</p>
-	{:else if machine?.conflict_since}
-		<Conflict since={machine.conflict_since} />
-	{/if}
-	<Replacement {machine} />
 	{#if inventory && stale}
 		<p class="mt-5 max-w-[58ch]"><StaleText words={stale} /></p>
 	{/if}
@@ -196,8 +192,8 @@
 				</dd>
 			{/each}
 		</dl>
-		{#if report.not_assessed.length}
-			<p class="mt-5 max-w-[58ch]">{words.notAssessed(report.not_assessed)}</p>
+		{#if notAssessed.length}
+			<p class="mt-5 max-w-[58ch]">{notAssessedSentence(notAssessed)}</p>
 		{/if}
 		<FactTable
 			title={words.services}

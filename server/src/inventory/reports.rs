@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::{ANSWER_LIMIT, Error, SAVE_LIMIT, in_time};
 use crate::machines::{self, ClientCertificate, Numbered};
 
-/// The job after each report that Infra saved.
+/// The job after each report that Infra saved, and after its move to another record.
 #[derive(Clone, Debug, Deserialize, JobArgs, Serialize)]
 #[river(kind = "report_saved")]
 pub struct ReportSaved {
@@ -85,10 +85,12 @@ pub async fn save(
     in_time(SAVE_LIMIT, save).await
 }
 
-/// The last report of `new` takes the place of the one of `old`. When `new` has none, both have none after this.
+/// The last report of `new` takes the place of the one of `old`, and `jobs` starts its next step for `old` in the same
+/// transaction. When `new` has none, both have none after this.
 /// NOTE: call it before the change of the two Machines, because a report also takes its row here first.
 pub async fn move_report(
     transaction: &mut Transaction<'_, Postgres>,
+    jobs: &Client,
     new: Uuid,
     old: Uuid,
 ) -> Result<(), Error> {
@@ -112,5 +114,7 @@ pub async fn move_report(
         .bind(old)
         .execute(connection)
         .await?;
+    let next = ReportSaved { machine: old };
+    jobs.insert(next).tx(transaction).await?;
     Ok(())
 }

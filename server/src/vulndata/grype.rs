@@ -11,7 +11,7 @@ use serde::de::IgnoredAny;
 use serde_json::json;
 
 use super::Error;
-use super::found::{self, Vulnerability};
+use super::found::{self, Found, Vulnerability};
 use super::package::{Package, Release};
 use super::program::{self, Limits};
 
@@ -38,6 +38,14 @@ pub struct Grype<'a> {
     pub work: &'a Path,
     /// The folder of one version of the data.
     pub data: &'a Path,
+}
+
+/// What the data says about some packages of one release.
+pub struct OfRelease {
+    /// Its vendor gives no more security updates.
+    pub is_ended: bool,
+    /// The vulnerabilities of each package, in the same order. `None` for a release without data.
+    pub packages: Option<Vec<Vec<Vulnerability>>>,
 }
 
 #[derive(Deserialize)]
@@ -79,13 +87,8 @@ impl Grype<'_> {
         judge(&said, published_at)
     }
 
-    /// The vulnerabilities of each package, in the same order. All packages have this release, and `None` is a release without
-    /// data. NOTE: an error can have words about a package, so nobody may write it to the log when there is one.
-    pub async fn find(
-        &self,
-        release: &Release,
-        packages: &[Package],
-    ) -> Result<Option<Vec<Vec<Vulnerability>>>, Error> {
+    /// All packages have this release. NOTE: an error can have words about a package, so nobody may write it to the log when there is one.
+    pub async fn find(&self, release: &Release, packages: &[Package]) -> Result<OfRelease, Error> {
         let (packages_file, template) = (self.work.join("packages.json"), self.work.join("answer"));
         let input = release.input(packages).to_string();
         tokio::fs::write(&packages_file, input).await?;
@@ -101,11 +104,17 @@ impl Grype<'_> {
         ];
         let said = self.run(&arguments, MATCH_LIMITS).await?;
         let controls = release.number_of_controls();
-        let mut found = found::read(&said, controls + packages.len())
+        let Found {
+            is_release_ended,
+            mut of_packages,
+        } = found::read(&said, controls + packages.len())
             .map_err(|cause| Error::Failed(cause.to_owned()))?;
-        let of_packages = found.split_off(controls);
-        let has_data = found.iter().any(|control| !control.is_empty());
-        Ok(has_data.then_some(of_packages))
+        let of_these = of_packages.split_off(controls);
+        let has_data = of_packages.iter().any(|control| !control.is_empty());
+        Ok(OfRelease {
+            is_ended: is_release_ended,
+            packages: has_data.then_some(of_these),
+        })
     }
 
     async fn run(&self, arguments: &[&OsStr], limits: Limits) -> Result<Vec<u8>, Error> {

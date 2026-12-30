@@ -1,5 +1,12 @@
 // Calls of the server API, with the types of its contract.
 import createClient from 'openapi-fetch';
+import { hasTexts, isListOrNull, isObject, isTextOrNull, isTime, isWordOf } from './checks.js';
+import {
+	isAssessment,
+	isFindingPage,
+	isMachineFindings,
+	isMachineUpdates
+} from './finding-checks.js';
 import type { components, paths } from './generated/schema.js';
 
 export type Session = components['schemas']['Session'];
@@ -11,6 +18,15 @@ export type MachineList = components['schemas']['MachineList'];
 /** What the last good report of a Machine says. NOTE: each text in it is from the Machine, so show it only as text. */
 export type Inventory = components['schemas']['Inventory'];
 export type Report = NonNullable<Inventory['report']>;
+/** What the last evaluation says about a Machine. Only the state `assessed` says something about its vulnerabilities. */
+export type Assessment = components['schemas']['Assessment'];
+export type MachineFindings = components['schemas']['MachineFindings'];
+export type PackageFindings = components['schemas']['PackageFindings'];
+export type FindingGroup = components['schemas']['FindingGroup'];
+export type Finding = components['schemas']['Finding'];
+export type FindingPage = components['schemas']['FindingPage'];
+export type MachineUpdates = components['schemas']['MachineUpdates'];
+export type OfferedUpdate = components['schemas']['OfferedUpdate'];
 export type VulnerabilityData = components['schemas']['VulnerabilityData'];
 export type JoinProof = components['schemas']['JoinProof'];
 export type JoinProofList = components['schemas']['JoinProofList'];
@@ -54,9 +70,6 @@ async function ask<T>(
 	}
 }
 
-const isObject = (data: unknown): data is Record<string, unknown> =>
-	typeof data === 'object' && data !== null;
-
 const isSession = (data: unknown): data is Session =>
 	isObject(data) &&
 	data.account === 'local' &&
@@ -89,11 +102,6 @@ const people: Record<HistoryEntry['person'], true> = {
 	infra: true,
 	agent: true
 };
-const isWordOf = (words: Record<string, true>, data: unknown) =>
-	typeof data === 'string' && Object.hasOwn(words, data);
-const isTextOrNull = (data: unknown) => data === null || typeof data === 'string';
-const isTime = (data: unknown) => typeof data === 'string' && !Number.isNaN(Date.parse(data));
-
 const isHistoryEntry = (data: unknown): data is HistoryEntry =>
 	isObject(data) &&
 	typeof data.id === 'string' &&
@@ -120,15 +128,11 @@ const isMachine = (data: unknown): data is Machine =>
 	typeof data.is_reporting === 'boolean' &&
 	(data.revoked_at === null || isTime(data.revoked_at)) &&
 	(data.conflict_since === null || isTime(data.conflict_since)) &&
-	isTextOrNull(data.possible_replacement_of);
+	isTextOrNull(data.possible_replacement_of) &&
+	isAssessment(data.assessment);
 
 const isMachineList = (data: unknown): data is MachineList =>
 	isObject(data) && Array.isArray(data.machines) && data.machines.every(isMachine);
-
-const isListOrNull = (isItem: (data: unknown) => boolean, data: unknown) =>
-	data === null || (Array.isArray(data) && data.every(isItem));
-const hasTexts = (data: unknown, ...names: string[]): data is Record<string, unknown> =>
-	isObject(data) && names.every((name) => typeof data[name] === 'string');
 
 const clouds: Record<NonNullable<Report['managed_node']>, true> = {
 	eks: true,
@@ -273,6 +277,51 @@ export function getInventory(id: string): Promise<Answer<Inventory>> {
 	return ask(
 		(signal) => client.GET('/api/v1/machines/{id}/inventory', { params, signal }),
 		isInventory
+	);
+}
+
+export function getMachineFindings(id: string): Promise<Answer<MachineFindings>> {
+	const params = { path: { id } };
+	return ask(
+		(signal) => client.GET('/api/v1/machines/{id}/findings', { params, signal }),
+		isMachineFindings
+	);
+}
+
+export function getMachineUpdates(id: string): Promise<Answer<MachineUpdates>> {
+	const params = { path: { id } };
+	return ask(
+		(signal) => client.GET('/api/v1/machines/{id}/updates', { params, signal }),
+		isMachineUpdates
+	);
+}
+
+const withCursor = (cursor: string | null) => (cursor === null ? {} : { cursor });
+
+/** The Findings of one package in one group, after the ones of `cursor`. `null` asks for the first ones. */
+export function getFindingPage(
+	id: string,
+	source_package: string,
+	group: FindingGroup,
+	cursor: string | null
+): Promise<Answer<FindingPage>> {
+	const params = { path: { id }, query: { source_package, group, ...withCursor(cursor) } };
+	return ask(
+		(signal) => client.GET('/api/v1/machines/{id}/findings/page', { params, signal }),
+		isFindingPage
+	);
+}
+
+/** The Findings that one offered update closes. */
+export function getUpdateFindingPage(
+	id: string,
+	{ name, architecture }: Pick<OfferedUpdate, 'name' | 'architecture'>,
+	cursor: string | null
+): Promise<Answer<FindingPage>> {
+	const params = { path: { id }, query: { name, architecture, ...withCursor(cursor) } };
+	return ask(
+		(signal) => client.GET('/api/v1/machines/{id}/updates/findings', { params, signal }),
+		isFindingPage
 	);
 }
 

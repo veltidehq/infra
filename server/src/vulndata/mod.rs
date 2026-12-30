@@ -2,6 +2,7 @@
 //! distinct package, and the answer for Settings.
 
 mod answer;
+mod assessment;
 mod check;
 mod found;
 mod grype;
@@ -30,6 +31,9 @@ use crate::history::Reason;
 use crate::outbound::{self, Outbound};
 use matching::Matching;
 
+pub use assessment::{Assessment, PackageAnswer, source_in_data};
+pub use found::{FixState, Severity, Vulnerability};
+pub use package::SourceInData;
 pub use program::{RUN_LIMITED, become_program};
 pub use versions::DataActivated;
 

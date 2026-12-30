@@ -12,6 +12,9 @@ const TEXT_LIMIT: usize = 255;
 const EXTENDED_UPDATES: [&str; 12] = [
     "8.1", "8.2", "8.4", "8.6", "8.8", "9.0", "9.2", "9.4", "9.6", "9.8", "10.0", "10.2",
 ];
+/// The channels of the data with longer updates: of Ubuntu and of RHEL.
+const ESM: &str = "+esm";
+const EUS: &str = "+eus";
 /// Old packages with many vulnerabilities in each release. Without a match for them, the release has no data.
 /// NOTE: Grype gives no error for a release that it does not know, only an empty answer.
 const CONTROLS: [&str; 2] = ["openssl", "glibc"];
@@ -22,6 +25,14 @@ pub type Key = [u8; 32];
 enum Format {
     Deb,
     Rpm,
+}
+
+/// The source package under which the vendor has a package in its data.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceInData {
+    pub name: String,
+    /// Several versions of a kernel can be installed, and a new version is often another package.
+    pub is_kernel: bool,
 }
 
 /// The release of the data for a package. Two packages of one Machine can have different ones.
@@ -58,12 +69,12 @@ impl Release {
                 let version = (is_version && numbers.len() > 1).then(|| whole.to_owned());
                 // For a build without this mark, the fixes of the channel would hide vulnerabilities.
                 let has_channel = package_version.contains("esm");
-                let version = version.map(|one| one + if has_channel { "+esm" } else { "" });
+                let version = version.map(|one| one + if has_channel { ESM } else { "" });
                 ("ubuntu", Format::Deb, version)
             }
             "debian" => ("debian", Format::Deb, major),
             "rhel" if is_extended_update(whole, package_version) => {
-                ("rhel", Format::Rpm, Some(format!("{whole}+eus")))
+                ("rhel", Format::Rpm, Some(format!("{whole}{EUS}")))
             }
             "rhel" => ("rhel", Format::Rpm, major),
             "rocky" => ("rocky", Format::Rpm, major),
@@ -85,6 +96,12 @@ impl Release {
             Some(version) => format!("{} {version}", self.system),
             None => self.system.to_owned(),
         }
+    }
+
+    /// Whether the vendor gives longer updates to a Machine with such a package than to each other one.
+    pub fn has_extended_updates(&self) -> bool {
+        let version = self.version.as_deref().unwrap_or_default();
+        version.ends_with(ESM) || version.ends_with(EUS)
     }
 
     pub fn number_of_controls(&self) -> usize {
@@ -203,10 +220,23 @@ impl Package {
         }
     }
 
+    pub fn source(&self) -> SourceInData {
+        SourceInData {
+            name: self.source_in_data().0,
+            is_kernel: self.is_kernel(),
+        }
+    }
+
     /// The source package that the vendor names in its data, and its version.
     fn source_in_data(&self) -> (String, &str) {
+        let is_deb = self.release.format == Format::Deb;
+        // The metapackage of a kernel of Ubuntu. NOTE: a version without a `-`, as on 22.04, is not the one of the kernel.
+        let meta = self.source.strip_prefix("linux-meta");
+        if let Some(rest) = meta.filter(|_| is_deb && self.version.contains('-')) {
+            return (format!("linux{rest}"), &self.version);
+        }
         let signed = self.source.strip_prefix("linux-signed");
-        match signed.filter(|_| self.release.format == Format::Deb) {
+        match signed.filter(|_| is_deb) {
             Some(rest) => {
                 let architectures = ["-amd64", "-arm64"];
                 let without = architectures.iter().find_map(|one| rest.strip_suffix(one));

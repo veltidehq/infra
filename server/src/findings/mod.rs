@@ -1,22 +1,49 @@
-//! The two jobs between a report, the Vulnerability Data and later the Findings: match one Machine, and all of them.
+//! The Findings of each Machine: the two jobs that match and evaluate one Machine or all of them, and the answers for the
+//! pages.
 
+mod answer;
+mod assessments;
+mod evaluate;
+mod fix;
+mod forms;
+mod groups;
+mod jobs;
+mod lists;
+mod rows;
+mod saved;
 mod turns;
 
 use std::fmt;
+use std::time::Duration;
 
-use riverqueue::{
-    BoxError, InsertOpts, Job, WorkCancelled, WorkContext, WorkOutcome, Worker, Workers,
-};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::json;
 use sqlx::PgPool;
-use uuid::Uuid;
+use tokio::time::timeout;
 
-use crate::inventory::{self, ReportSaved};
-use crate::vulndata::{self, DataActivated, VulnerabilityData};
-use turns::Turns;
+use crate::history::Reason;
+use crate::inventory;
+use crate::machines;
+use crate::vulndata;
 
-/// Why a job did not end. River keeps the text, so it has no part of a report.
+pub use assessments::{MachineAssessment, assessments};
+pub use jobs::workers;
+
+// The web interface waits 5 s for an answer. The check of the session and the one of the Machine need time before this.
+const ANSWER_LIMIT: Duration = Duration::from_secs(2);
+
+/// Why a job or an answer failed. River keeps the text, so it has no part of a report.
 #[derive(Debug)]
 pub enum Error {
+    /// A parameter that is not readable.
+    InvalidRequest,
+    NoMachine,
+    Machines(machines::Error),
+    /// The cause for the log, without data of a report.
+    Database(String),
     Inventory(inventory::Error),
     Data(vulndata::Error),
     Jobs(riverqueue::Error),
@@ -25,6 +52,10 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidRequest => formatter.write_str("the request is not readable"),
+            Self::NoMachine => formatter.write_str("no Machine has this ID"),
+            Self::Machines(error) => error.fmt(formatter),
+            Self::Database(cause) => write!(formatter, "the database failed: {cause}"),
             Self::Inventory(error) => error.fmt(formatter),
             Self::Data(error) => error.fmt(formatter),
             Self::Jobs(error) => write!(formatter, "River failed: {error}"),
@@ -33,6 +64,25 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// Keeps the SQLSTATE and not the text of an error, because that text can have a part of a report.
+impl From<sqlx::Error> for Error {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(match error {
+            sqlx::Error::Database(error) => {
+                format!("SQLSTATE {}", error.code().unwrap_or_default())
+            }
+            sqlx::Error::ColumnDecode { .. } => "a saved row is not readable".to_owned(),
+            _ => "the connection failed".to_owned(),
+        })
+    }
+}
+
+impl From<machines::Error> for Error {
+    fn from(error: machines::Error) -> Self {
+        Self::Machines(error)
+    }
+}
 
 impl From<inventory::Error> for Error {
     fn from(error: inventory::Error) -> Self {
@@ -52,97 +102,59 @@ impl From<riverqueue::Error> for Error {
     }
 }
 
-#[derive(Clone)]
-struct Findings {
-    pool: PgPool,
-    data: VulnerabilityData,
-    turns: Turns,
-}
-
-/// All jobs of this module, for the one client that works.
-pub fn workers(pool: PgPool, data: VulnerabilityData) -> Result<Workers, riverqueue::Error> {
-    let turns = Turns::default();
-    let findings = Findings { pool, data, turns };
-    let mut workers = Workers::new();
-    workers.add::<ReportSaved, _>(findings.clone())?;
-    workers.add::<DataActivated, _>(findings)?;
-    Ok(workers)
-}
-
-impl Worker<ReportSaved> for Findings {
-    type Error = BoxError;
-
-    async fn work(
-        &self,
-        context: WorkContext,
-        job: Job<ReportSaved>,
-    ) -> Result<WorkOutcome, BoxError> {
-        let machine = job.args.machine;
-        let ended = until_a_stop(&context, self.match_machine(machine)).await;
-        if let Some(Err(cause)) = &ended {
-            tracing::warn!(%machine, %cause, "a match did not end, and Infra tries again");
-        }
-        outcome_of(ended)
-    }
-}
-
-impl Worker<DataActivated> for Findings {
-    type Error = BoxError;
-
-    async fn work(
-        &self,
-        context: WorkContext,
-        _: Job<DataActivated>,
-    ) -> Result<WorkOutcome, BoxError> {
-        let ended = until_a_stop(&context, self.match_each_machine(&context)).await;
-        if let Some(Err(cause)) = &ended {
-            tracing::warn!(%cause, "the matches for new data did not start, and Infra tries again");
-        }
-        outcome_of(ended)
-    }
-}
-
-impl Findings {
-    async fn match_machine(&self, machine: Uuid) -> Result<(), Error> {
-        let Some(mut turn) = self.turns.begin(machine) else {
-            return Ok(());
-        };
-        loop {
-            // The report can have moved to another record since then.
-            if let Some(software) = inventory::software(&self.pool, machine).await? {
-                let (system, packages) = (&software.system, &software.packages);
-                self.data.match_packages(system, packages).await?;
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let (status, code, message) = match self {
+            Self::InvalidRequest => (
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Infra cannot read this request.",
+            ),
+            Self::NoMachine => (
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Infra has no Machine with this ID.",
+            ),
+            Self::Machines(error) => return error.into_response(),
+            Self::Inventory(error) => return error.into_response(),
+            Self::Data(_) | Self::Jobs(_) | Self::Database(_) => {
+                tracing::warn!(cause = %self, "a request about Findings failed");
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "not_ready",
+                    "The database does not answer.",
+                )
             }
-            if !turn.has_news() {
-                return Ok(());
-            }
-        }
-    }
-
-    async fn match_each_machine(&self, context: &WorkContext) -> Result<(), Error> {
-        self.data.remove_old_results().await?;
-        let machines = inventory::machines_with_report(&self.pool).await?;
-        // River refuses an empty list, and each job of River has its client.
-        let (false, Some(client)) = (machines.is_empty(), context.client()) else {
-            return Ok(());
         };
-        let jobs = machines.into_iter();
-        let jobs = jobs.map(|machine| (ReportSaved { machine }, InsertOpts::default()));
-        client.insert_many(jobs).await?;
-        Ok(())
+        let body = json!({"error": {"code": code, "message": message, "details": {}}});
+        let mut response = (status, Json(body)).into_response();
+        response.extensions_mut().insert(Reason {
+            code,
+            is_counted_attempt: false,
+        });
+        response
     }
 }
 
-/// `None` when the Server stops first. The end of the work also ends Grype.
-async fn until_a_stop<T>(context: &WorkContext, work: impl Future<Output = T>) -> Option<T> {
-    tokio::select! {
-        () = context.cancellation_token().cancelled() => None,
-        ended = work => Some(ended),
-    }
+async fn in_time<T>(answer: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    let answer = timeout(ANSWER_LIMIT, answer).await;
+    answer.map_err(|_| Error::Database("no answer in time".to_owned()))?
 }
 
-/// After a stop, the job is there for the next start, as if it did not run.
-fn outcome_of(ended: Option<Result<(), Error>>) -> Result<WorkOutcome, BoxError> {
-    ended.ok_or(WorkCancelled)??;
-    Ok(WorkOutcome::Complete)
+/// The operations of this module below `/api/v1`. `httpapi` closes each one that its list does not open.
+pub fn api_routes() -> Router<PgPool> {
+    Router::new()
+        .route("/machines/{id}/findings", get(answer::findings))
+        .route("/machines/{id}/findings/page", get(answer::findings_page))
+        .route("/machines/{id}/updates", get(answer::updates))
+        .route("/machines/{id}/updates/findings", get(answer::update_page))
+}
+
+#[cfg(test)]
+pub use assessments::examples as assessment_examples;
+
+/// Each value of each answer for a schema of the contract, for the test that compares the two.
+#[cfg(test)]
+pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
+    forms::tests::answer_examples()
 }

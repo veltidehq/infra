@@ -111,7 +111,7 @@ const DECIDE_ABOUT_A_MACHINE: Access = Access::SignedIn {
 
 /// Each operation of `api/openapi.yaml` with the same access and the same action. A test compares the two.
 /// NOTE: a route without a row here answers `not_found` to everybody.
-pub static OPERATIONS: [Operation; 15] = [
+pub static OPERATIONS: [Operation; 19] = [
     read("/api/v1/sign-in-methods", Access::Public),
     change(
         Method::POST,
@@ -129,6 +129,10 @@ pub static OPERATIONS: [Operation; 15] = [
     read("/api/v1/history-entries", VIEW),
     read("/api/v1/machines", VIEW_MACHINES),
     read("/api/v1/machines/{id}/inventory", VIEW_MACHINES),
+    read("/api/v1/machines/{id}/findings", VIEW_MACHINES),
+    read("/api/v1/machines/{id}/findings/page", VIEW_MACHINES),
+    read("/api/v1/machines/{id}/updates", VIEW_MACHINES),
+    read("/api/v1/machines/{id}/updates/findings", VIEW_MACHINES),
     change(
         Method::DELETE,
         "/api/v1/machines/{id}",

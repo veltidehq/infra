@@ -200,6 +200,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/machines/{id}/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Findings of a Machine in groups
+         * @description They are the ones of the last evaluation. The list of the Machines says in `assessment` what this means: a Machine without an assessed package can have none, and its vulnerabilities are unknown, not absent.
+         */
+        get: operations["getMachineFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/machines/{id}/findings/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Findings of one source package in one group */
+        get: operations["getFindingPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/machines/{id}/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The offered updates of a Machine */
+        get: operations["getMachineUpdates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/machines/{id}/updates/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Findings that one offered update closes */
+        get: operations["getUpdateFindingPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/join-proofs": {
         parameters: {
             query?: never;
@@ -368,6 +439,125 @@ export interface components {
              * @description The `id` of an older Machine that joined with the same hardware ID, while a person must say if this is the same Machine. That one is in this list too. `null` without a question, and also when `revoked_at` or `conflict_since` is a time.
              */
             possible_replacement_of: string | null;
+            assessment: components["schemas"]["Assessment"];
+        };
+        Assessment: {
+            /**
+             * @description `waiting`: the first match of the Machine did not end yet. `assessed`: Infra assessed at least one package. `no_data`: Infra has no vulnerability data for any package. `no_packages`: Infra does not know the packages. Only `assessed` says something about the vulnerabilities. Else they are unknown, not absent.
+             * @enum {string}
+             */
+            state: "waiting" | "assessed" | "no_data" | "no_packages";
+            /** @description The vendor gives no more security updates to the release of this Machine. */
+            is_release_ended: boolean;
+            /** @description How many Findings the Machine has. `null` when nobody knows it. Without an answer, the Findings of an earlier evaluation stay, and then this is their number. */
+            finding_count: number | null;
+            /** @description How many packages have an offered update. `null` when nobody knows it. */
+            update_count: number | null;
+            /** @description Packages of the vendor without an answer. The Inventory has the number of the other ones. */
+            not_assessed: {
+                /** @enum {string} */
+                reason: "no_data" | "match_failed";
+                count: number;
+            }[];
+        };
+        MachineFindings: {
+            /** @description In the order of the enum of `FindingGroup`. */
+            groups: {
+                group: components["schemas"]["FindingGroup"];
+                /** @description Each Finding of the group counts, also those of a package with more than 10. */
+                count: number;
+                /** @description The package with the highest severity is first, and then the names decide. */
+                packages: components["schemas"]["PackageFindings"][];
+            }[];
+        };
+        /**
+         * @description A Finding is only in one group. One whose vulnerability somebody exploits is in `exploited`, with each severity.
+         * @enum {string}
+         */
+        FindingGroup: "exploited" | "critical" | "high" | "medium" | "low" | "negligible" | "unknown";
+        PackageFindings: {
+            /** @description The source package as the vendor names it in its data. */
+            source_package: string;
+            count: number;
+            /** @description How many of the Findings have each word of `FindingFix`. */
+            fixes: {
+                available: number;
+                held: number;
+                not_in_sources: number;
+                not_released: number;
+                refused: number;
+            };
+            /** @description The installed packages that have one of these Findings. */
+            packages: components["schemas"]["InstalledPackage"][];
+            /** @description The highest severity first, and then in the order of their IDs. `null` when there are more than 10, which are pages of their own. */
+            findings: components["schemas"]["Finding"][] | null;
+        };
+        InstalledPackage: {
+            name: string;
+            version: string;
+            architecture: string;
+        };
+        Finding: {
+            /** @description The CVE, or the advisory of the vendor when it names none. */
+            id: string;
+            /**
+             * @description The word of the vendor. `unknown` when it gives none.
+             * @enum {string}
+             */
+            severity: "critical" | "high" | "medium" | "low" | "negligible" | "unknown";
+            /** @description The CVSS score. `null` when nobody gives one. */
+            score: number | null;
+            is_exploited: boolean;
+            fix: components["schemas"]["FindingFix"];
+            /** @enum {string} */
+            state: "open";
+            /**
+             * Format: date-time
+             * @description When Infra found it first, in UTC with microseconds, by the clock of the database.
+             */
+            open_since: string;
+            /** @description The installed packages that have the vulnerability. */
+            packages: components["schemas"]["InstalledPackage"][];
+        };
+        /**
+         * @description `available`: an offered version of each package does not have the vulnerability. For a kernel, one version is sufficient, also an installed one. `held`: so it is, but somebody held a package. `not_in_sources`: the vendor has a fix, and the package sources of the Machine do not offer it. `not_released`: the vendor has no fix. `refused`: the vendor will not fix it.
+         * @enum {string}
+         */
+        FindingFix: "available" | "held" | "not_in_sources" | "not_released" | "refused";
+        FindingPage: {
+            findings: components["schemas"]["Finding"][];
+            /** @description The `cursor` of the next page. `null` on the last page. */
+            next_cursor: string | null;
+        };
+        MachineUpdates: {
+            /** @description `null` when nobody knows the updates, and also before the first evaluation of the Machine. */
+            updates: components["schemas"]["OfferedUpdate"][] | null;
+            /**
+             * @description Why the Agent could not read the updates, with the words of `InventoryGap`.
+             * @enum {string|null}
+             */
+            missing: "failed" | "no_package_lists" | "no_systemd" | "unsupported_system" | "own_choice" | "no_boot_menu" | "other" | null;
+            /**
+             * Format: date-time
+             * @description The time of the newest package list on the Machine, in UTC with microseconds. `null` when the Agent does not know it, for example with `dnf`.
+             */
+            lists_from: string | null;
+            /** @description More than 7 days since `lists_from`, so newer versions are possibly missing. */
+            are_lists_old: boolean;
+        };
+        OfferedUpdate: {
+            name: string;
+            architecture: string;
+            installed_versions: string[];
+            offered_version: string;
+            /** @description Somebody held the package, so the Machine does not install the update. */
+            is_held: boolean;
+            /** @description `false` when nobody knows what the update closes, for example because it is not from the vendor. */
+            is_assessed: boolean;
+            /** @description How many Findings the offered version closes. */
+            finding_count: number;
+            /** @description The Findings that it closes. `null` when there are more than 10, which are pages of their own. */
+            findings: components["schemas"]["Finding"][] | null;
         };
         ContinuedRecord: {
             /**
@@ -973,6 +1163,182 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Inventory"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            /** @description `not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getMachineFindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of the Machine. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Each group that has a Finding. It is empty for a Machine whose first match still runs. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineFindings"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            /** @description `not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getFindingPage: {
+        parameters: {
+            query: {
+                /** @description The `source_package` of the row. */
+                source_package: string;
+                /** @description The `group` of the row. */
+                group: components["schemas"]["FindingGroup"];
+                /** @description The `next_cursor` of the page before. Without it, the page has the first Findings. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The `id` of the Machine. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description At most 25 Findings, the highest severity first, and then in the order of their IDs. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingPage"];
+                };
+            };
+            /** @description `invalid_request`: a parameter is missing, unknown or not readable. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            /** @description `not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getMachineUpdates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of the Machine. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Each package with a higher version that the Machine can install. The one that closes the most serious Finding is first, and then the names decide. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineUpdates"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            /** @description `not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getUpdateFindingPage: {
+        parameters: {
+            query: {
+                /** @description The `name` of the package. */
+                name: string;
+                /** @description The `architecture` of the package. */
+                architecture: string;
+                /** @description The `next_cursor` of the page before. Without it, the page has the first Findings. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The `id` of the Machine. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description At most 25 Findings, in the order of the other pages. It is empty when nobody offers this update any more. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingPage"];
+                };
+            };
+            /** @description `invalid_request`: a parameter is missing, unknown or not readable. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["SignedOut"];

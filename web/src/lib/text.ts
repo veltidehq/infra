@@ -2,9 +2,7 @@
 import {
 	type MissingPart,
 	type MissingReason,
-	type NotAssessedReason,
 	missingInWords,
-	notAssessedInWords,
 	partsInWords
 } from './report-words.js';
 
@@ -23,15 +21,16 @@ export const text = {
 	home: {
 		title: 'Home',
 		summary: 'Your Machines are on the page Machines.',
-		detailTitle: 'Nothing to show yet',
-		detail: 'This version of Infra finds no vulnerabilities and updates nothing.'
+		detailTitle: 'What this version shows',
+		detail:
+			'Open a Machine to see its Findings and the updates that its package sources offer. This version of Infra installs no update.'
 	},
 	machines: {
 		title: 'Machines',
 		summary: 'Each Machine that joined Infra is here.',
 		detailTitle: 'What this page shows',
 		detail:
-			'Open a Machine to see its system, its services and its packages. A Machine that joins again is a new one here. On the same hardware, Infra asks if it is the old one.',
+			'Open a Machine to see its Findings, its updates, its system, its services and its packages. A Machine that joins again is a new one here. On the same hardware, Infra asks if it is the old one.',
 		none: 'No Machines yet.',
 		ask: 'Ask an Administrator to add one.',
 		joinedOn: 'Joined on',
@@ -47,7 +46,7 @@ export const text = {
 		removed: (name: string) => `${name} was removed`,
 		/** Several kinds of change together. */
 		changes: (count: number) => `${count} changes in the list`,
-		groups: { toCheck: 'To check', reporting: 'Reporting' },
+		groups: { toCheck: 'To check', reporting: 'Reporting', notAssessed: 'Not assessed' },
 		lastReport: (ago: string) => `Last report ${ago}`,
 		notReporting: (ago: string) => `Not reporting. Last report ${ago}`,
 		neverReported: 'Not reporting. No report since it joined',
@@ -66,7 +65,8 @@ export const text = {
 				all: 'All',
 				'to-check': 'To check',
 				reporting: 'Reporting',
-				'not-reporting': 'Not reporting'
+				'not-reporting': 'Not reporting',
+				'not-assessed': 'Not assessed'
 			},
 			search: 'Search',
 			noMatch: (search: string) => `No Machines match “${search}”.`,
@@ -206,12 +206,6 @@ export const text = {
 			image_based: 'Infra can read this system but cannot update it. It is image-based.',
 			unsupported_system:
 				'Infra can read this system but cannot update it. Infra does not support it.'
-		},
-		/** "Infra will not assess 14 packages: 9 snaps, 5 from another repository." */
-		notAssessed: (gaps: { reason: NotAssessedReason; count: number }[]) => {
-			const count = gaps.reduce((sum, gap) => sum + gap.count, 0);
-			const reasons = gaps.map((gap) => notAssessedInWords[gap.reason](gap.count)).join(', ');
-			return `Infra will not assess ${count === 1 ? '1 package' : `${count} packages`}: ${reasons}.`;
 		},
 		services: 'Services',
 		packages: 'Packages',
@@ -454,6 +448,9 @@ export function timeInWords(time: number, now: number): string {
 	const isToday = new Date(time).toDateString() === new Date(now).toDateString();
 	return isToday ? clock.format(time) : `${day.format(time)}, ${clock.format(time)}`;
 }
+
+/** "23 Dec", in the time zone of the browser. */
+export const shortDayInWords = (time: string): string => day.format(new Date(time));
 
 /** "10 March 2026" and "09:12", in the time zone of the browser. */
 export function dayAndTimeInWords(time: string): { day: string; time: string } {

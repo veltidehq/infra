@@ -3,6 +3,9 @@
 mod offered;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::Path;
+use std::time::SystemTime;
 
 use infra_protocol::{Fact, ORIGINS_LIMIT, Package, Reason, clean};
 use tracing::warn;
@@ -16,6 +19,10 @@ const SHOW: [&str; 2] = [
     "--show",
     "--showformat=${db:Status-Want}\\t${db:Status-Status}\\t${Package}\\t${Version}\\t${Architecture}\\t${source:Package}\\t${source:Version}\\n",
 ];
+/// `apt` gives each file here the time of its publication.
+const LISTS: &str = "/var/lib/apt/lists";
+/// The one file there that is no list. Its time is the one of the first `apt-get update`.
+const LOCK: &str = "lock";
 const APT_CACHE: &str = "/usr/bin/apt-cache";
 const POLICY: [&str; 6] = question("policy");
 /// How many packages one `apt-cache` gets, because Linux limits the length of all arguments.
@@ -66,6 +73,7 @@ pub async fn installed() -> Result<Known, Reason> {
     let known = |versions: &BTreeMap<_, _>, updates| Known {
         packages: Fact::of_list(packages(&installed, versions)),
         updates,
+        lists_age_seconds: age_of_lists(Path::new(LISTS), SystemTime::now()),
         repository_version: None,
     };
     let Ok((sources, tables)) = answers else {
@@ -85,6 +93,21 @@ pub async fn installed() -> Result<Known, Reason> {
         Fact::of_list(updates(&offered, &read_shown(&said)))
     };
     Ok(known(&versions, updates))
+}
+
+/// The age of the newest list in seconds. `None` without a list, or when nobody can read the folder.
+fn age_of_lists(folder: &Path, now: SystemTime) -> Option<u64> {
+    let published = |file: io::Result<std::fs::DirEntry>| {
+        let file = file.ok().filter(|file| file.file_name() != LOCK)?;
+        let file = file.metadata().ok().filter(std::fs::Metadata::is_file)?;
+        file.modified().ok()
+    };
+    let newest = std::fs::read_dir(folder)
+        .ok()?
+        .filter_map(published)
+        .max()?;
+    // A time in the future is from a wrong clock, and then the list is new.
+    Some(now.duration_since(newest).unwrap_or_default().as_secs())
 }
 
 /// What `apt-cache policy` says about its package sources, and then about each package.

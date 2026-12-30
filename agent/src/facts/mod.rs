@@ -44,6 +44,7 @@ pub async fn collect() -> Result<Facts, Error> {
         services: services::read().await,
         packages: known.packages,
         updates: known.updates,
+        package_lists_age_seconds: known.lists_age_seconds,
         snaps: packages::snaps().await,
     })
 }

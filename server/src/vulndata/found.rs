@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// One line of JSON for each match. It never changes, so no data of a Machine can be a part of it.
+/// One line of JSON for each match, and then one for each alert. It never changes, so no data of a Machine can be a part of it.
 pub const TEMPLATE: &str = "{{range .Matches}}\
 {{$own := list}}{{range .Vulnerability.Cvss}}{{$own = append $own .Metrics.BaseScore}}{{end}}\
 {{$exploited := list}}{{range .Vulnerability.KnownExploited}}{{$exploited = append $exploited .CVE}}{{end}}\
@@ -14,7 +14,10 @@ pub const TEMPLATE: &str = "{{range .Matches}}\
 {{$related = append $related (list .ID $scores)}}{{end}}\
 {{toJson (list .Artifact.ID .Vulnerability.ID .Vulnerability.Severity $own .Vulnerability.Fix.State \
 .Vulnerability.Fix.Versions $exploited $related)}}
-{{end}}";
+{{end}}{{range .AlertsByPackage}}{{range .Alerts}}{{toJson .Type}}
+{{end}}{{end}}";
+/// The alert of each package of a release that its vendor does not support any more. Infra has no use for the other alerts.
+const RELEASE_ENDED: &str = "distro-eol";
 const CVE: &str = "CVE-";
 
 /// The result of one package for one version of the data.
@@ -51,20 +54,35 @@ pub enum FixState {
 }
 
 /// NOTE: the database keeps this, so a later field needs a default.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Vulnerability {
     /// The CVE, or the advisory when it names none.
     pub id: String,
     pub severity: Severity,
     /// The highest CVSS score of the vendor, or else of the CVE itself.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub score: Option<f64>,
     pub fix: FixState,
     /// Each version with a fix. NOTE: several advisories can repair one CVE step by step, and only Grype compares versions.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixed_in: Vec<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_exploited: bool,
+}
+
+/// What Grype said about packages of one release.
+#[derive(Debug, PartialEq)]
+pub struct Found {
+    pub is_release_ended: bool,
+    /// The vulnerabilities of each package.
+    pub of_packages: Vec<Vec<Vulnerability>>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Line {
+    Alert(String),
+    Match(Match),
 }
 
 #[derive(Deserialize)]
@@ -82,13 +100,21 @@ struct Match {
     related: Vec<(String, Vec<f64>)>,
 }
 
-/// The vulnerabilities of each package of an input with `packages` entries. The error has no part of the answer.
-pub fn read(said: &[u8], packages: usize) -> Result<Vec<Vec<Vulnerability>>, &'static str> {
+/// The answer for an input with `packages` entries. The error has no part of it.
+pub fn read(said: &[u8], packages: usize) -> Result<Found, &'static str> {
+    let mut is_release_ended = false;
     let mut found = vec![BTreeMap::new(); packages];
     let lines = said.split(|sign| *sign == b'\n');
     for line in lines.filter(|line| !line.trim_ascii().is_empty()) {
         // An unknown word fails here, so that Infra never shows a guess.
-        let one: Match = serde_json::from_slice(line).map_err(|_| "a match is not readable")?;
+        let line = serde_json::from_slice(line).map_err(|_| "a match is not readable")?;
+        let one = match line {
+            Line::Match(one) => one,
+            Line::Alert(kind) => {
+                is_release_ended |= kind == RELEASE_ENDED;
+                continue;
+            }
+        };
         let place: usize = one.package.parse().map_err(|_| "a match has no place")?;
         let of_package = found.get_mut(place).ok_or("a match has no package")?;
         for vulnerability in one.vulnerabilities() {
@@ -99,7 +125,10 @@ pub fn read(said: &[u8], packages: usize) -> Result<Vec<Vec<Vulnerability>>, &'s
         }
     }
     let lists = found.into_iter().map(|one| one.into_values().collect());
-    Ok(lists.collect())
+    Ok(Found {
+        is_release_ended,
+        of_packages: lists.collect(),
+    })
 }
 
 impl Match {
@@ -151,122 +180,4 @@ impl Vulnerability {
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::{Value, json};
-
-    use super::*;
-
-    fn read_lines(lines: &[Value]) -> Result<Vec<Vec<Vulnerability>>, &'static str> {
-        let text: Vec<_> = lines.iter().map(Value::to_string).collect();
-        read(text.join("\n").as_bytes(), 3)
-    }
-
-    #[test]
-    fn each_match_belongs_to_its_package() {
-        let found = read_lines(&[
-            json!([
-                "2",
-                "CVE-2",
-                "High",
-                [7.5, 8.1],
-                "fixed",
-                ["1.2"],
-                ["CVE-2"],
-                [["CVE-2", [9.8]]]
-            ]),
-            json!(["0", "CVE-1", "", [], "", null, [], [["CVE-1", [4.0, 5.5]]]]),
-            json!(["2", "CVE-1", "Negligible", [0], "wont-fix", [], [], []]),
-        ]);
-        let found = found.unwrap();
-        let expected = json!([
-            [{"id": "CVE-1", "severity": "Unknown", "score": 5.5, "fix": "unknown"}],
-            [],
-            [
-                {"id": "CVE-1", "severity": "Negligible", "fix": "wont-fix"},
-                {"id": "CVE-2", "severity": "High", "score": 8.1, "fix": "fixed", "fixed_in": ["1.2"], "is_exploited": true},
-            ],
-        ]);
-        assert_eq!(json!(found), expected);
-        // An empty answer is one empty line.
-        assert_eq!(read(b"\n", 1), Ok(vec![Vec::new()]));
-        assert_eq!(read(b"", 1), Ok(vec![Vec::new()]));
-    }
-
-    #[test]
-    fn an_advisory_gives_one_entry_for_each_of_its_cves() {
-        let related = json!([["CVE-1", [5.0]], ["CVE-2", [9.0]]]);
-        let found = read_lines(&[
-            json!([
-                "0",
-                "ALAS2023-2",
-                "Medium",
-                [],
-                "fixed",
-                ["1.10"],
-                ["CVE-2"],
-                related
-            ]),
-            json!([
-                "0",
-                "ALAS2023-1",
-                "High",
-                [],
-                "fixed",
-                ["1.9"],
-                [],
-                [["CVE-1", [5.0]]]
-            ]),
-            json!(["0", "ALAS2023-3", "Low", [], "fixed", ["1.3"], [], []]),
-        ]);
-        let expected = json!([
-            {"id": "ALAS2023-3", "severity": "Low", "fix": "fixed", "fixed_in": ["1.3"]},
-            // Both fixes stay, because only the last of them repairs all of it.
-            {"id": "CVE-1", "severity": "High", "score": 5.0, "fix": "fixed", "fixed_in": ["1.10", "1.9"]},
-            {"id": "CVE-2", "severity": "Medium", "score": 9.0, "fix": "fixed", "fixed_in": ["1.10"], "is_exploited": true},
-        ]);
-        assert_eq!(json!(found.unwrap()[0]), expected);
-    }
-
-    /// In each order, because Grype can say them in each one.
-    #[test]
-    fn two_advisories_for_one_cve_give_the_worst_of_both() {
-        let related = |score: f64| json!([["CVE-1", [score]]]);
-        let one = json!([
-            "0",
-            "A-1",
-            "Low",
-            [],
-            "fixed",
-            ["1.2"],
-            ["CVE-1"],
-            related(4.0)
-        ]);
-        let other = json!(["0", "A-2", "High", [], "not-fixed", [], [], related(7.0)]);
-        let expected = json!([{"id": "CVE-1", "severity": "High", "score": 7.0, "fix": "not-fixed",
-            "fixed_in": ["1.2"], "is_exploited": true}]);
-        for lines in [[one.clone(), other.clone()], [other, one]] {
-            assert_eq!(json!(read_lines(&lines).unwrap()[0]), expected);
-        }
-    }
-
-    #[test]
-    fn an_answer_that_infra_does_not_know_fails() {
-        let good = json!(["0", "CVE-1", "High", [], "fixed", [], [], []]);
-        assert!(read_lines(std::slice::from_ref(&good)).is_ok());
-        for (place, bad) in [
-            (0, json!("3")),
-            (0, json!("-1")),
-            (0, json!("a")),
-            (2, json!("Severe")),
-            (2, json!("high")),
-            (4, json!("maybe")),
-            (5, json!("1.2")),
-            (7, json!(null)),
-        ] {
-            let mut line = good.clone();
-            line[place] = bad.clone();
-            assert!(read_lines(&[line]).is_err(), "{place} {bad}");
-        }
-        assert!(read(b"[\"0\", \"CVE-1\"", 1).is_err(), "a part of a line");
-    }
-}
+mod tests;

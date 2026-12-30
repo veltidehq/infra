@@ -115,7 +115,14 @@ const machine = {
 	is_reporting: true,
 	revoked_at: null,
 	conflict_since: null,
-	possible_replacement_of: null
+	possible_replacement_of: null,
+	assessment: {
+		state: 'waiting',
+		is_release_ended: false,
+		finding_count: null,
+		update_count: null,
+		not_assessed: []
+	}
 };
 const silent = {
 	...machine,

@@ -46,6 +46,9 @@ pub struct Facts {
     pub services: Fact<Vec<Service>>,
     pub packages: Fact<Vec<Package>>,
     pub updates: Fact<Vec<Update>>,
+    /// How old the package lists of `apt` are. NOTE: an age and no time, because the clock of a Machine can be wrong.
+    #[serde(default)]
+    pub package_lists_age_seconds: Option<u64>,
     pub snaps: Fact<Vec<Snap>>,
 }
 

@@ -10,6 +10,7 @@ import {
 	hold,
 	test
 } from './built-interface';
+import { type Assessment, assessment } from './findings';
 import { NOW } from './join-proofs';
 import { type Machine, type Report, installed, letTimePass, machine, report } from './machines';
 
@@ -82,7 +83,7 @@ test('a row opens the page of its Machine with its facts', async ({ page, server
 		['cron.service', 'active (running)'],
 		['backup.service', 'failed (failed)']
 	]);
-	await expect(detail(page).getByText(/will not assess/)).toHaveCount(0);
+	await expect(detail(page).getByText(/not assessed/)).toHaveCount(0);
 	expect(await countLimeButtons(page)).toBe(0);
 	expect(new Set(server.machines.inventoriesAsked)).toEqual(new Set([all[1].id]));
 
@@ -137,7 +138,7 @@ test('a Machine that runs virtual machines, or a managed node, says so', async (
 	}
 });
 
-test('each package has its facts, and why Infra will not assess it', async ({ page, server }) => {
+test('each package has its facts, and why it is not assessed', async ({ page, server }) => {
 	const packages = [
 		installed('bash', { offered_version: '1.0-2', is_held: true }),
 		installed('docker-ce', { origins: ['Docker', ''], not_assessed: 'other_source' }),
@@ -155,7 +156,7 @@ test('each package has its facts, and why Infra will not assess it', async ({ pa
 	await open(page, server, report({ packages, snaps, not_assessed }));
 	await expectSeen(
 		detail(page).getByText(
-			'Infra will not assess 4 packages: 2 snaps, 1 from another repository, 1 from an unknown repository.',
+			'4 packages are not assessed: 2 snaps, 1 from another repository, 1 from an unknown repository.',
 			{ exact: true }
 		)
 	);
@@ -176,8 +177,31 @@ test('one package and another system have their own words', async ({ page, serve
 	const packages = [installed('bash', { not_assessed: 'unsupported_system' })];
 	const not_assessed: Report['not_assessed'] = [{ reason: 'unsupported_system', count: 1 }];
 	await open(page, server, report({ packages, not_assessed }));
-	const sentence = 'Infra will not assess 1 package: 1 on a system that Infra does not support.';
+	const sentence = '1 package is not assessed: 1 on a system that Infra does not support.';
 	await expectSeen(detail(page).getByText(sentence, { exact: true }));
+});
+
+test('the packages without an answer count with the others, and an ended release says so', async ({
+	page,
+	server
+}) => {
+	const one = await open(
+		page,
+		server,
+		report({ not_assessed: [{ reason: 'other_source', count: 1200 }] })
+	);
+	const not_assessed: Assessment['not_assessed'] = [
+		{ reason: 'no_data', count: 2 },
+		{ reason: 'match_failed', count: 1 }
+	];
+	const ended = 'This release gets no more security updates.';
+	await expect(detail(page).getByText(ended)).toHaveCount(0);
+	server.machines.assessments.set(one.id, assessment({ not_assessed, is_release_ended: true }));
+	await page.reload();
+	const sentence =
+		'1,203 packages are not assessed: 1,200 from another repository, 2 without vulnerability data, 1 that Infra could not match.';
+	await expectSeen(detail(page).getByText(sentence, { exact: true }));
+	await expectSeen(detail(page).getByText(ended, { exact: true }));
 });
 
 test('a missing part has its reason in its place, and never an empty table', async ({

@@ -2,14 +2,16 @@
 import type { Page, Route } from '@playwright/test';
 import type { components } from '#lib/api/generated/schema.js';
 import type { Answer } from './built-interface';
+import { type Assessment, PretendFindings, assessment, waiting } from './findings';
 import { refuse } from './join-proofs';
+import type { Report } from './reports';
 import { done, refusals } from './server-answers';
+
+export { type Report, installed, report } from './reports';
 
 type Session = components['schemas']['Session'];
 
 export type Machine = components['schemas']['Machine'];
-export type Report = NonNullable<components['schemas']['Inventory']['report']>;
-type Package = components['schemas']['Package'];
 
 /** A Machine without a report that joined at `joined_at`, which is in UTC with microseconds, as the real server gives it. */
 export function machine(name: string, joined_at = '2026-03-09T14:30:00.123456Z'): Machine {
@@ -22,7 +24,8 @@ export function machine(name: string, joined_at = '2026-03-09T14:30:00.123456Z')
 		is_reporting: true,
 		revoked_at: null,
 		conflict_since: null,
-		possible_replacement_of: null
+		possible_replacement_of: null,
+		assessment: waiting
 	};
 }
 
@@ -54,52 +57,6 @@ export const askedAbout = (one: Machine, old: Machine): Machine => ({
 	...one,
 	possible_replacement_of: old.id
 });
-
-export function installed(name: string, change: Partial<Package> = {}): Package {
-	return {
-		name,
-		version: '1.0-1',
-		architecture: 'amd64',
-		source: name,
-		module_stream: null,
-		origins: ['Ubuntu'],
-		is_held: false,
-		offered_version: null,
-		not_assessed: null,
-		...change
-	};
-}
-
-/** The report of a small Machine with Ubuntu. */
-export function report(change: Partial<Report> = {}): Report {
-	return {
-		reported_at: '2026-03-10T09:10:00.123456Z',
-		agent_version: '0.1.0',
-		system: {
-			id: 'ubuntu',
-			version: '24.04',
-			name: 'Ubuntu 24.04.3 LTS',
-			architecture: 'x86_64',
-			is_image_based: false
-		},
-		boot_id: '337a9d79-6201-46d3-a4f3-c66113d57a95',
-		running_kernel: '6.8.0-88-generic',
-		next_kernel: '6.8.0-90-generic',
-		virtual_machines: 0,
-		managed_node: null,
-		repository_version: null,
-		cannot_update: null,
-		services: [
-			{ name: 'cron.service', state: 'active', sub_state: 'running' },
-			{ name: 'backup.service', state: 'failed', sub_state: 'failed' }
-		],
-		packages: [installed('bash')],
-		snaps: [],
-		gaps: [],
-		not_assessed: [],
-		...change
-	};
-}
 
 /** An answer that the contract does not permit, so it is not from this version of Infra. */
 export const badMachine =
@@ -137,6 +94,11 @@ export class Machines {
 	/** Takes the place of the answer of the list, also of a refusal. */
 	answer: Answer | undefined;
 
+	/** The Findings and the updates of each Machine. */
+	readonly known = new PretendFindings();
+	/** What the last evaluation says, by the ID. Without one here, a Machine with a report has no Finding and no update. */
+	readonly assessments = new Map<string, Assessment>();
+
 	/** The last report of a Machine, by its ID. A Machine without one here did not report yet. */
 	readonly reports = new Map<string, Report>();
 	/** The ID of each question for an Inventory, also without success. */
@@ -171,6 +133,13 @@ export class Machines {
 	handle(route: Route, session: Session | undefined): Promise<void> {
 		this.asked += 1;
 		return (this.answer ?? this.#refusalOf(session) ?? this.list)(route);
+	}
+
+	/** The Findings and the updates of one Machine. */
+	handleFindings(route: Route, session: Session | undefined): Promise<void> {
+		const id = new URL(route.request().url()).pathname.split('/').at(4);
+		const isKnown = this.all.some((machine) => machine.id === id);
+		return this.known.handle(route, isKnown, this.#refusalOf(session));
 	}
 
 	/** The Inventory of one Machine. */
@@ -281,9 +250,11 @@ export class Machines {
 	/** The list has the time of the same report as the Inventory. */
 	#withReport(one: Machine): Machine {
 		const reported_at = this.reports.get(one.id)?.reported_at;
-		if (!reported_at) return one;
+		const known = this.assessments.get(one.id);
+		if (!reported_at) return known ? { ...one, assessment: known } : one;
 		return {
 			...one,
+			assessment: known ?? assessment(),
 			last_reported_at: reported_at,
 			seconds_since_report: one.seconds_since_report ?? 0
 		};

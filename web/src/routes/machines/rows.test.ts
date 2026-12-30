@@ -13,7 +13,14 @@ const machine = (name: string, is_reporting = true): Machine => ({
 	is_reporting,
 	revoked_at: null,
 	conflict_since: null,
-	possible_replacement_of: null
+	possible_replacement_of: null,
+	assessment: {
+		state: 'assessed',
+		is_release_ended: false,
+		finding_count: 0,
+		update_count: 0,
+		not_assessed: []
+	}
 });
 const list = [machine('web-01'), machine('DB-01', false), machine('web-02', false), machine('app')];
 const names = (filter: Filter) =>
@@ -28,6 +35,32 @@ test('To check is before Reporting, and an empty group is hidden', () => {
 	expect(names({ ...all, state: 'reporting' })).toEqual([reporting]);
 	expect(names({ ...all, search: 'app' })).toEqual([['reporting', 'app']]);
 	expect(names({ ...all, search: 'nothing' })).toEqual([]);
+});
+
+test('a Machine without an assessed package is in Not assessed, and never looks good', () => {
+	const known = machine('web-05');
+	const one = (state: Machine['assessment']['state'], change: Partial<Machine> = {}): Machine => ({
+		...known,
+		...change,
+		assessment: { ...known.assessment, state, finding_count: null }
+	});
+	for (const state of ['no_data', 'no_packages'] as const) {
+		const unknown = one(state);
+		const statesOf = STATES.filter((state) => fits(unknown, { ...all, state }));
+		expect(statesOf).toEqual(['all', 'reporting', 'not-assessed']);
+		expect(groupsOf([unknown, known], all)).toEqual([
+			{ group: 'reporting', rows: [known] },
+			{ group: 'notAssessed', rows: [unknown] }
+		]);
+		expect(changesOf([one('waiting')], [unknown], all).moved).toBe(1);
+		// A Machine is only in the first group that fits.
+		const silent = one(state, { is_reporting: false });
+		expect(groupsOf([silent], all)).toEqual([{ group: 'toCheck', rows: [silent] }]);
+		expect(fits(silent, { ...all, state: 'not-assessed' })).toBe(true);
+	}
+	// The first match still runs, and nobody knows its end.
+	expect(groupsOf([one('waiting')], all)[0]?.group).toBe('reporting');
+	expect(fits(one('waiting'), { ...all, state: 'not-assessed' })).toBe(false);
 });
 
 test('a revoked Machine is in To check and in Not reporting', () => {
@@ -76,7 +109,7 @@ test('a search finds a part of a name, without capitals and spaces around it', (
 test('the filter goes through its address, and an unknown state means All', () => {
 	const read = (query: string) => readFilter(new URLSearchParams(query));
 	expect(queryOf(all)).toBe('');
-	for (const state of ['to-check', 'reporting', 'not-reporting'] as const) {
+	for (const state of ['to-check', 'reporting', 'not-reporting', 'not-assessed'] as const) {
 		expect(queryOf({ state, search: '' })).toBe(`state=${state}`);
 		expect(read(`state=${state}`)).toEqual({ state, search: '' });
 	}

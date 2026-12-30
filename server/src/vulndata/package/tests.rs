@@ -215,7 +215,8 @@ fn a_kernel_image_has_the_source_of_its_kernel() {
         ("linux-signed-hwe-6.8", ["linux-hwe-6.8", signed]),
         ("linux-signed-aws", ["linux-aws", signed]),
         ("linux", ["linux", "6.12.100+1"]),
-        ("linux-meta", ["linux-meta", "6.12.100+1"]),
+        ("linux-meta", ["linux", signed]),
+        ("linux-meta-hwe-6.8", ["linux-hwe-6.8", signed]),
         ("nginx", ["nginx", "6.12.100+1"]),
     ] {
         assert_eq!(source("debian", name), expected, "{name}");
@@ -225,4 +226,33 @@ fn a_kernel_image_has_the_source_of_its_kernel() {
         ["", ""],
         "an rpm has another entry"
     );
+}
+
+/// On 22.04, the version of the metapackage is another one than the version of its kernel.
+#[test]
+fn a_metapackage_with_a_version_of_its_own_is_no_kernel_of_the_data() {
+    for (version, expected) in [
+        ("6.8.0-55.57", "linux"),
+        ("6.8.0-55.57~22.04.1", "linux"),
+        ("5.15.0.91.88", "linux-meta"),
+    ] {
+        let mut package = package("ubuntu", "24.04", version);
+        package.source = "linux-meta".to_owned();
+        let source = package.source();
+        assert_eq!((&*source.name, source.is_kernel), (expected, true));
+    }
+}
+
+#[test]
+fn only_a_channel_has_extended_updates() {
+    for (id, version, package_version, expected) in [
+        ("ubuntu", "20.04", "1-1", false),
+        ("ubuntu", "20.04", "1-1+esm1", true),
+        ("rhel", "9.4", "1-1.el9_4", true),
+        ("rhel", "9.4", "1-1.el9", false),
+        ("debian", "", "1-1esm", false),
+    ] {
+        let package = package(id, version, package_version);
+        assert_eq!(package.release.has_extended_updates(), expected, "{id}");
+    }
 }

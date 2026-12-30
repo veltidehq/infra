@@ -29,13 +29,35 @@ const SAVE_RESULTS: &str = "INSERT INTO vulndata.results
     LEFT JOIN vulndata.vulnerability_sets AS list ON list.digest = new.digest
     ON CONFLICT DO NOTHING";
 
+const SAVE_ENDED_RELEASE: &str = "INSERT INTO vulndata.ended_releases (release, data_version_id)
+    VALUES ($1, $2) ON CONFLICT DO NOTHING";
+
 // The version before the active one stays, so that somebody can compare the two.
 const END_OLD_RESULTS: &str = "DELETE FROM vulndata.results WHERE data_version_id NOT IN (
+        SELECT id FROM vulndata.data_versions ORDER BY is_active DESC, activated_at DESC LIMIT 2)";
+const END_OLD_RELEASES: &str = "DELETE FROM vulndata.ended_releases WHERE data_version_id NOT IN (
         SELECT id FROM vulndata.data_versions ORDER BY is_active DESC, activated_at DESC LIMIT 2)";
 const END_OLD_SETS: &str = "DELETE FROM vulndata.vulnerability_sets AS list
     WHERE NOT EXISTS (SELECT FROM vulndata.results WHERE vulnerability_set_id = list.id)";
 const END_OLD_PACKAGES: &str = "DELETE FROM vulndata.packages AS package
     WHERE NOT EXISTS (SELECT FROM vulndata.results WHERE package_id = package.id)";
+
+/// The answer for the packages of one part, which all have one release when Grype ran.
+pub struct Matched {
+    pub is_release_ended: bool,
+    /// One for each package, in the same order.
+    pub states: Vec<State>,
+}
+
+impl Matched {
+    /// Without a run of Grype, nobody knows more about the release.
+    pub fn of(states: Vec<State>) -> Self {
+        Self {
+            is_release_ended: false,
+            states,
+        }
+    }
+}
 
 impl State {
     fn word(&self) -> &'static str {
@@ -78,7 +100,10 @@ impl VulnerabilityData {
         &self,
         version: Uuid,
         packages: &[Package],
-        states: &[State],
+        Matched {
+            is_release_ended,
+            states,
+        }: &Matched,
     ) -> Result<(), Error> {
         let keys: Vec<_> = packages.iter().map(|one| one.key().to_vec()).collect();
         let column =
@@ -105,7 +130,7 @@ impl VulnerabilityData {
         sqlx::query(HOLD).execute(&mut *transaction).await?;
         sqlx::query(SAVE_PACKAGES)
             .bind(&keys)
-            .bind(releases)
+            .bind(&releases)
             .bind(column(|one| &one.name))
             .bind(column(|one| &one.version))
             .bind(column(|one| &one.architecture))
@@ -119,13 +144,23 @@ impl VulnerabilityData {
         let save_results = sqlx::query(SAVE_RESULTS).bind(version).bind(&keys);
         let save_results = save_results.bind(words).bind(digests);
         save_results.execute(&mut *transaction).await?;
+        if let Some(release) = releases.first().filter(|_| *is_release_ended) {
+            let save = sqlx::query(SAVE_ENDED_RELEASE).bind(release).bind(version);
+            save.execute(&mut *transaction).await?;
+        }
         Ok(transaction.commit().await?)
     }
 
     /// Removes the results of each version of the data before the last two.
     pub async fn remove_old_results(&self) -> Result<(), Error> {
         let mut transaction = self.pool.begin().await?;
-        for statement in [HOLD, END_OLD_RESULTS, END_OLD_SETS, END_OLD_PACKAGES] {
+        for statement in [
+            HOLD,
+            END_OLD_RESULTS,
+            END_OLD_RELEASES,
+            END_OLD_SETS,
+            END_OLD_PACKAGES,
+        ] {
             sqlx::query(statement).execute(&mut *transaction).await?;
         }
         Ok(transaction.commit().await?)

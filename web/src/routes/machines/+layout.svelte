@@ -17,6 +17,7 @@
 	import { ignoreHeldEnter } from '../settings/joining/held-enter';
 	import AddMachine from './AddMachine.svelte';
 	import Filters from './Filters.svelte';
+	import { type Tab, tabOf } from './[id]/tabs';
 	import MachineList from './MachineList.svelte';
 	import NoData from './NoData.svelte';
 	import { OpenMachine, setOpenMachine } from './open-machine.svelte.js';
@@ -66,6 +67,7 @@
 		return joined ? words.newOnes(joined) : '';
 	});
 	const openId = $derived(page.params.id);
+	const openTab = $derived(tabOf(page.route.id));
 	/** The newest list can have the open Machine before its row is there. */
 	const openName = $derived(newest.get(openId ?? '')?.name);
 	const hasSteps = $derived(
@@ -124,7 +126,7 @@
 	/** A new state is a step of Back, and a search is none. */
 	function writeAddress(replace: boolean) {
 		sayCount();
-		goto(resolve(pathOf(openId)), { replace, reset: false });
+		goto(resolve(pathOf(openId, openTab)), { replace, reset: false });
 	}
 
 	function say(sentence: string) {
@@ -136,9 +138,9 @@
 		if (shown) say(words.count(groups.reduce((sum, { rows }) => sum + rows.length, 0)));
 	}
 
-	/** The list, or the page of one Machine, with the filter. */
-	function pathOf(id?: string) {
-		const path: Path = id ? `machines/${id}` : 'machines';
+	/** The list, or a tab of one Machine, with the filter. */
+	function pathOf(id?: string, tab: Tab = '') {
+		const path: Path = id ? `machines/${id}${tab}` : 'machines';
 		return query ? (`${path}?${query}` as const) : path;
 	}
 

@@ -43,9 +43,12 @@ fn vulnerability_data(pool: &PgPool) -> VulnerabilityData {
         folder: "/no-such-folder".into(),
         grype: "/bin/false".into(),
     };
+    VulnerabilityData::new(pool.clone(), jobs(pool), settings, "/bin/false".into()).unwrap()
+}
+
+fn jobs(pool: &PgPool) -> riverqueue::Client {
     let database = riverqueue::database::PostgresDatabase::new(pool.clone());
-    let jobs = riverqueue::Client::builder(database).build().unwrap();
-    VulnerabilityData::new(pool.clone(), jobs, settings, "/bin/false".into()).unwrap()
+    riverqueue::Client::builder(database).build().unwrap()
 }
 
 fn server(web: &Path, port: u16) -> Router {
@@ -53,16 +56,19 @@ fn server(web: &Path, port: u16) -> Router {
     let (_state, has_lock) = watch::channel(true);
     let pool = PgPool::connect_lazy(&url).unwrap();
     let origin = HeaderValue::from_static(INFRA);
-    let data = vulnerability_data(&pool);
-    let agent_address = "infra.example:8443".to_owned();
+    let (data, jobs) = (vulnerability_data(&pool), jobs(&pool));
+    let addresses = Addresses {
+        origin,
+        of_agents: "infra.example:8443".to_owned(),
+    };
     router(
         pool,
         has_lock,
-        origin,
-        agent_address,
+        addresses,
         web,
         TaskTracker::new(),
         data,
+        jobs,
     )
 }
 
@@ -408,8 +414,10 @@ fn api_for_administrator(port: u16) -> Router {
         access::api_routes()
             .merge(history::api_routes())
             .merge(machines::api_routes("infra.example:8443".to_owned()))
+            .merge(list_of_machines::api_routes())
             .merge(inventory::api_routes())
-            .merge(actions::api_routes())
+            .merge(findings::api_routes())
+            .merge(actions::api_routes(jobs(&pool)))
             .merge(vulndata::api_routes(vulnerability_data(&pool))),
         &OPERATIONS,
         move |_| async move { Ok(administrator()) },

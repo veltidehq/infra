@@ -1,6 +1,7 @@
 //! The HTTP routes: health, readiness, the API and the web interface.
 
 mod connections;
+mod list_of_machines;
 mod operations;
 mod refused;
 
@@ -17,6 +18,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use riverqueue::Client;
 use serde_json::{Value, json};
 use sqlx::{ConnectOptions, PgPool};
 use tokio::sync::watch;
@@ -27,6 +29,7 @@ use tower_http::set_header::{SetResponseHeader, SetResponseHeaderLayer};
 
 use crate::access::{self, Session};
 use crate::actions;
+use crate::findings;
 use crate::history::{self, Person, Reason, Refusal};
 use crate::inventory;
 use crate::machines;
@@ -124,23 +127,29 @@ impl IntoResponse for Error {
     }
 }
 
+pub struct Addresses {
+    /// The `Origin` that a browser sends for a request from a page of Infra.
+    pub origin: HeaderValue,
+    /// The host and the port in the command that joins a Machine.
+    pub of_agents: String,
+}
+
 #[derive(Clone)]
 struct Database {
     pool: PgPool,
     has_lock: watch::Receiver<bool>,
 }
 
-/// `origin` is the `Origin` that a browser sends for a request from a page of Infra.
-/// `agent_address` is the host and the port in the command that joins a Machine.
+/// `jobs` only starts a job in the transaction of a change.
 /// `changes` gets each change that still runs, also when its browser left. Wait for them before the program ends.
 pub fn router(
     pool: PgPool,
     has_lock: watch::Receiver<bool>,
-    origin: HeaderValue,
-    agent_address: String,
+    addresses: Addresses,
     web: &Path,
     changes: TaskTracker,
     data: VulnerabilityData,
+    jobs: Client,
 ) -> Router {
     let files = |folder| ServeDir::new(web.join(folder)).append_index_html_on_directories(false);
     let immutable = files("_app/immutable");
@@ -158,15 +167,17 @@ pub fn router(
     let api = api(
         access::api_routes()
             .merge(history::api_routes())
-            .merge(machines::api_routes(agent_address))
+            .merge(machines::api_routes(addresses.of_agents))
+            .merge(list_of_machines::api_routes())
             .merge(inventory::api_routes())
-            .merge(actions::api_routes())
+            .merge(findings::api_routes())
+            .merge(actions::api_routes(jobs))
             .merge(vulndata::api_routes(data)),
         &OPERATIONS,
         find_session,
         record_refusal,
         pool.clone(),
-        origin,
+        addresses.origin,
         changes,
     );
     let router = Router::new()

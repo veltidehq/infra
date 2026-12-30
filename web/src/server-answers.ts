@@ -13,6 +13,12 @@ const WITHDRAW_PROOF = 'DELETE /api/v1/join-proofs/{id}';
 const JOINING = [PROOFS, CREATE_PROOF, WITHDRAW_PROOF];
 const MACHINES = 'GET /api/v1/machines';
 const INVENTORY = 'GET /api/v1/machines/{id}/inventory';
+const FINDINGS = 'GET /api/v1/machines/{id}/findings';
+const FINDING_PAGE = 'GET /api/v1/machines/{id}/findings/page';
+const UPDATES = 'GET /api/v1/machines/{id}/updates';
+const UPDATE_PAGE = 'GET /api/v1/machines/{id}/updates/findings';
+/** What the tabs of one Machine ask for. */
+const TABS = [INVENTORY, FINDINGS, FINDING_PAGE, UPDATES, UPDATE_PAGE];
 const REVOKE = 'DELETE /api/v1/machines/{id}/identity';
 const REMOVE = 'DELETE /api/v1/machines/{id}';
 const YES = 'POST /api/v1/machines/{id}/replacement';
@@ -33,6 +39,10 @@ export const done = {
 	[WITHDRAW_PROOF]: 204,
 	[MACHINES]: 200,
 	[INVENTORY]: 200,
+	[FINDINGS]: 200,
+	[FINDING_PAGE]: 200,
+	[UPDATES]: 200,
+	[UPDATE_PAGE]: 200,
 	[REVOKE]: 204,
 	[REMOVE]: 204,
 	[YES]: 204,
@@ -53,14 +63,14 @@ export const refusals = {
 			DATA,
 			...JOINING,
 			MACHINES,
-			INVENTORY,
+			...TABS,
 			...CHANGES
 		]
 	},
 	signedOut: {
 		status: 401,
 		code: 'signed_out',
-		from: [SESSION, SIGN_OUT, HISTORY, DATA, ...JOINING, MACHINES, INVENTORY, ...CHANGES]
+		from: [SESSION, SIGN_OUT, HISTORY, DATA, ...JOINING, MACHINES, ...TABS, ...CHANGES]
 	},
 	signInRefused: { status: 401, code: 'sign_in_refused', from: [SIGN_IN] },
 	tooManyAttempts: { status: 429, code: 'too_many_attempts', from: [SIGN_IN] },
@@ -69,9 +79,9 @@ export const refusals = {
 	forbidden: {
 		status: 403,
 		code: 'forbidden',
-		from: [DATA, ...JOINING, MACHINES, INVENTORY, ...CHANGES]
+		from: [DATA, ...JOINING, MACHINES, ...TABS, ...CHANGES]
 	},
-	noMachine: { status: 404, code: 'not_found', from: [INVENTORY, ...CHANGES] },
+	noMachine: { status: 404, code: 'not_found', from: [...TABS, ...CHANGES] },
 	notOpen: { status: 409, code: 'replacement_not_open', from: [YES] },
 	signInTooOld: { status: 403, code: 'sign_in_too_old', from: [CREATE_PROOF, WITHDRAW_PROOF] },
 	endNotPermitted: { status: 400, code: 'end_not_permitted', from: [CREATE_PROOF] }

@@ -1,13 +1,10 @@
 //! Which Machines Infra knows: the question for one, and the list, the first that joined first, with those that do not report, whose Agent is revoked, whose identity two Agents use, or that are possibly a new installation of an older one. Version 1 is for 1,000 Machines, so it has no pages.
 
-use axum::Json;
-use axum::extract::{Extension, State};
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use super::{Error, in_time};
-use crate::history::Scope;
 
 // A Machine misses three reports in 3 hours, because its Agent reports about every 56 minutes. The absences of the Server do
 // not count. The last one can be without a row yet: `presence.rs` records it some seconds after the database is back.
@@ -50,8 +47,8 @@ const RECORD_REPORT: &str =
     "UPDATE machines.machines SET last_reported_at = $2::timestamptz WHERE id = $1";
 
 #[derive(FromRow, Serialize)]
-struct Machine {
-    id: String,
+pub struct Machine {
+    pub id: String,
     /// Text of an Agent, so the page shows it only as text.
     name: String,
     joined_at: String,
@@ -67,19 +64,9 @@ struct Machine {
     possible_replacement_of: Option<String>,
 }
 
-#[derive(Serialize)]
-pub struct MachineList {
-    machines: Vec<Machine>,
-}
-
-/// NOTE: without the scope from the access check, axum does not run this. Now the only scope is all Machines.
-pub async fn list(
-    State(pool): State<PgPool>,
-    Extension(_scope): Extension<Scope>,
-) -> Result<Json<MachineList>, Error> {
-    let read = async { Ok(sqlx::query_as(MACHINES).fetch_all(&pool).await?) };
-    let machines = in_time(read).await?;
-    Ok(Json(MachineList { machines }))
+/// NOTE: the caller has the scope of the person. Now the only one is all Machines.
+pub async fn list(pool: &PgPool) -> Result<Vec<Machine>, Error> {
+    in_time(async { Ok(sqlx::query_as(MACHINES).fetch_all(pool).await?) }).await
 }
 
 /// False also for a Machine that somebody removed.
@@ -99,9 +86,9 @@ pub async fn record_report(
     Ok(())
 }
 
-/// Each value of the answer for a schema of the contract, for the test that compares the two.
+/// Each value of a Machine, for the test that compares the contract.
 #[cfg(test)]
-pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
+pub fn examples() -> Vec<Machine> {
     let new = Machine {
         id: Uuid::now_v7().to_string(),
         name: "web-01".to_owned(),
@@ -157,6 +144,5 @@ pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
         conflict_since: None,
         possible_replacement_of: Some(in_conflict.id.clone()),
     };
-    let machines = vec![new, silent, revoked, in_conflict, reinstalled];
-    vec![("MachineList", serde_json::json!(MachineList { machines }))]
+    vec![new, silent, revoked, in_conflict, reinstalled]
 }

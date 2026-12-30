@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::found::State;
 use super::grype::Grype;
 use super::package::{Key, Package, Release};
+use super::results::Matched;
 use super::versions::{Active, empty};
 use super::{Error, VulnerabilityData};
 
@@ -155,9 +156,9 @@ impl VulnerabilityData {
                     Next::Part(part) => part,
                 }
             };
-            match self.states_of(&active, &part.packages).await {
-                Ok(Some(states)) => {
-                    let saved = self.save_results(part.version, &part.packages, &states);
+            match self.match_part(&active, &part.packages).await {
+                Ok(Some(matched)) => {
+                    let saved = self.save_results(part.version, &part.packages, &matched);
                     saved.await?;
                 }
                 Ok(None) => halves.extend(part.halves()),
@@ -205,20 +206,20 @@ impl VulnerabilityData {
     }
 
     /// `None` when Grype works, but not with these packages, and there is more than one.
-    async fn states_of(
+    async fn match_part(
         &self,
         active: &Active,
         packages: &[Package],
-    ) -> Result<Option<Vec<State>>, Error> {
+    ) -> Result<Option<Matched>, Error> {
         let decided: Option<Vec<_>> = packages.iter().map(Package::decided).collect();
-        if decided.is_some() {
-            return Ok(decided);
+        if let Some(states) = decided {
+            return Ok(Some(Matched::of(states)));
         }
         let Some(first) = packages.first() else {
-            return Ok(Some(Vec::new()));
+            return Ok(Some(Matched::of(Vec::new())));
         };
         let error = match self.find(active, &first.release, packages).await {
-            Ok(states) => return Ok(Some(states)),
+            Ok(matched) => return Ok(Some(matched)),
             // The control packages need less space, so they would not show it.
             Err(Error::NoSpace) => return Err(Error::NoSpace),
             Err(error) => error.to_string(),
@@ -229,7 +230,7 @@ impl VulnerabilityData {
         tracing::warn!(cause, packages = number, "Grype failed for a part");
         // With an error here, Grype itself does not work, and nobody can say anything about the packages.
         self.find(active, &first.release, &[]).await?;
-        Ok((number == 1).then(|| vec![State::MatchFailed]))
+        Ok((number == 1).then(|| Matched::of(vec![State::MatchFailed])))
     }
 
     /// One run of Grype with a new folder for its files.
@@ -238,7 +239,7 @@ impl VulnerabilityData {
         active: &Active,
         release: &Release,
         packages: &[Package],
-    ) -> Result<Vec<State>, Error> {
+    ) -> Result<Matched, Error> {
         let folder = Folder(self.runs().join(Uuid::now_v7().to_string()));
         tokio::fs::create_dir_all(&folder.0).await?;
         let grype = Grype {
@@ -247,9 +248,13 @@ impl VulnerabilityData {
             work: &folder.0,
             data: &self.files_of(&active.checksum),
         };
-        Ok(match grype.find(release, packages).await? {
-            Some(found) => found.into_iter().map(State::Assessed).collect(),
-            None => vec![State::NoData; packages.len()],
+        let found = grype.find(release, packages).await?;
+        Ok(Matched {
+            is_release_ended: found.is_ended,
+            states: match found.packages {
+                Some(found) => found.into_iter().map(State::Assessed).collect(),
+                None => vec![State::NoData; packages.len()],
+            },
         })
     }
 }

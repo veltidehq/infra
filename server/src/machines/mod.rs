@@ -34,7 +34,7 @@ pub use client_certificate::{AgentName, ClientCertificate};
 pub use ended::{read_id, remove};
 pub use identity::ensure_identity;
 pub use join::join;
-pub use list::{is_known, record_report};
+pub use list::{Machine, is_known, list, record_report};
 pub use presence::{keep as keep_presence, record as record_presence};
 pub use replacement::{Question, continue_record, question_of};
 pub use sessions::{Numbered, admit, open_session};
@@ -263,7 +263,6 @@ async fn in_time<T>(answer: impl Future<Output = Result<T, Error>>) -> Result<T,
 /// `agent_address` is the host and the port in the command that joins a Machine.
 pub fn api_routes(agent_address: String) -> Router<PgPool> {
     Router::new()
-        .route("/machines", get(list::list))
         .route("/machines/{id}/identity", delete(ended::revoke))
         .route("/machines/{id}/replacement", delete(replacement::decline))
         .route("/join-proofs", get(proofs::list).post(proofs::create))
@@ -273,8 +272,11 @@ pub fn api_routes(agent_address: String) -> Router<PgPool> {
 
 /// Each value of each answer for a schema of the contract, for the test that compares the two.
 #[cfg(test)]
+pub use list::examples as machine_examples;
+
+#[cfg(test)]
 pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
-    [proofs::answer_examples(), list::answer_examples()].concat()
+    proofs::answer_examples()
 }
 
 #[cfg(test)]
