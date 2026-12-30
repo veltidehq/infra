@@ -27,6 +27,7 @@ const start = [
 	'Skip to the list',
 	'Skip to the detail',
 	'Home',
+	'Findings',
 	'Machines',
 	'History',
 	'Settings',

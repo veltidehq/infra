@@ -71,7 +71,7 @@ test('History is between Machines and Settings, and says that nobody can change 
 }) => {
 	await page.goto('/');
 	const link = sidebar(page).getByRole('link', { name: 'History' });
-	const names = ['Home', 'Machines', 'History', 'Settings'];
+	const names = ['Home', 'Findings', 'Machines', 'History', 'Settings'];
 	await expect(sidebar(page).getByRole('link')).toHaveText(names);
 	await link.click();
 	await expect(page).toHaveURL('/history');

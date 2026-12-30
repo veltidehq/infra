@@ -11,7 +11,7 @@ use crate::vulndata::Severity;
 
 /// A package with more Findings than this in one group is one row, which opens pages of them.
 pub const MOST_ROWS: usize = 10;
-const PAGE_SIZE: usize = 25;
+pub const PAGE_SIZE: usize = 25;
 
 /// In the order of the page.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -43,10 +43,14 @@ pub struct OfGroup<'a> {
 impl Group {
     /// An exploited vulnerability is only in the first group.
     pub fn of(finding: &Finding) -> Self {
-        if finding.is_exploited {
+        Self::with(finding.severity, finding.is_exploited)
+    }
+
+    pub fn with(severity: Severity, is_exploited: bool) -> Self {
+        if is_exploited {
             return Self::Exploited;
         }
-        match finding.severity {
+        match severity {
             Severity::Critical => Self::Critical,
             Severity::High => Self::High,
             Severity::Medium => Self::Medium,
@@ -88,6 +92,12 @@ pub fn groups(findings: &Findings) -> Vec<OfGroup<'_>> {
     groups.collect()
 }
 
+/// Whether each sign can be in the ID of a CVE or of an advisory.
+pub fn is_id(text: &str) -> bool {
+    let is_sign = |sign: char| sign.is_ascii_alphanumeric() || "-:._".contains(sign);
+    !text.is_empty() && text.chars().all(is_sign)
+}
+
 /// The last Finding of the page before: the number of its severity, and its ID.
 /// NOTE: no place in the list, so a list that changes between two pages breaks nothing.
 pub struct Cursor {
@@ -102,13 +112,9 @@ const fn number_of(severity: Severity) -> u8 {
 impl Cursor {
     pub fn read(text: &str) -> Result<Self, Error> {
         let (severity, id) = text.split_once('.').ok_or(Error::InvalidRequest)?;
-        let is_id = |sign: char| sign.is_ascii_alphanumeric() || "-:._".contains(sign);
         let is_number = severity.len() == 1;
         let severity = severity.parse().map_err(|_| Error::InvalidRequest)?;
-        let is_good = is_number
-            && severity <= number_of(Severity::Critical)
-            && !id.is_empty()
-            && id.chars().all(is_id);
+        let is_good = is_number && severity <= number_of(Severity::Critical) && is_id(id);
         let id = id.to_owned();
         is_good
             .then_some(Self { severity, id })

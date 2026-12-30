@@ -41,6 +41,13 @@ const fixes: Record<Finding['fix'], true> = {
 	not_released: true,
 	refused: true
 };
+const vendors: Record<Schemas['VulnerabilityDetail']['vendors'][number]['vendor'], true> = {
+	ubuntu: true,
+	debian: true,
+	red_hat: true,
+	oracle: true,
+	amazon: true
+};
 const missing: Record<NonNullable<Schemas['MachineUpdates']['missing']>, true> = {
 	failed: true,
 	no_package_lists: true,
@@ -67,26 +74,27 @@ export const isAssessment = (data: unknown): data is Schemas['Assessment'] =>
 
 const isInstalled = (data: unknown) => hasTexts(data, 'name', 'version', 'architecture');
 
+const isScoreOrNull = (data: unknown) => data === null || typeof data === 'number';
+
 const isFinding = (data: unknown) =>
 	hasTexts(data, 'id') &&
 	isWordOf(severities, data.severity) &&
-	(data.score === null || typeof data.score === 'number') &&
+	isScoreOrNull(data.score) &&
 	typeof data.is_exploited === 'boolean' &&
 	isWordOf(fixes, data.fix) &&
 	data.state === 'open' &&
 	isTime(data.open_since) &&
 	isListOf(isInstalled, data.packages);
 
-const isOfPackage = (data: unknown) => {
-	if (!hasTexts(data, 'source_package') || !isObject(data.fixes)) return false;
-	const { fixes: counts } = data as { fixes: Record<string, unknown> };
-	return (
-		isCount(data.count) &&
-		Object.keys(fixes).every((fix) => isCount(counts[fix])) &&
-		isListOf(isInstalled, data.packages) &&
-		isListOrNull(isFinding, data.findings)
-	);
-};
+const isFixes = (data: unknown) =>
+	isObject(data) && Object.keys(fixes).every((fix) => isCount(data[fix]));
+
+const isOfPackage = (data: unknown) =>
+	hasTexts(data, 'source_package') &&
+	isCount(data.count) &&
+	isFixes(data.fixes) &&
+	isListOf(isInstalled, data.packages) &&
+	isListOrNull(isFinding, data.findings);
 
 export const isMachineFindings = (data: unknown): data is Schemas['MachineFindings'] =>
 	isObject(data) &&
@@ -116,3 +124,64 @@ export const isMachineUpdates = (data: unknown): data is Schemas['MachineUpdates
 	(data.missing === null || isWordOf(missing, data.missing)) &&
 	(data.lists_from === null || isTime(data.lists_from)) &&
 	typeof data.are_lists_old === 'boolean';
+
+const hasCounts = (data: unknown, ...names: string[]): data is Record<string, unknown> =>
+	isObject(data) && names.every((name) => isCount(data[name]));
+
+/** What both lists of the page Findings have. */
+const isList = (data: unknown): data is Record<string, unknown> =>
+	hasCounts(data, 'page', 'page_count', 'row_count', 'first_row') &&
+	hasCounts(data.counts, 'vulnerabilities', 'findings', 'machines', 'need_attention') &&
+	hasCounts(data.machines, 'all', 'not_assessed', 'waiting') &&
+	isListOf(
+		(one) => hasTexts(one, 'id', 'system', 'release') && isCount(one.machine_count),
+		data.systems
+	);
+
+const isVulnerability = (data: unknown): data is Record<string, unknown> =>
+	hasTexts(data, 'id') &&
+	isWordOf(severities, data.severity) &&
+	isScoreOrNull(data.score) &&
+	typeof data.is_exploited === 'boolean' &&
+	isListOf((name) => typeof name === 'string', data.source_packages) &&
+	isCount(data.machine_count) &&
+	isFixes(data.fixes);
+
+const isMany = (data: unknown) => hasCounts(data, 'count', 'machine_count') && isFixes(data.fixes);
+
+const isRow = (data: unknown) =>
+	hasTexts(data, 'source_package') &&
+	(data.many === null ? isVulnerability(data.vulnerability) : isMany(data.many));
+
+export const isFindingsByVulnerability = (
+	data: unknown
+): data is Schemas['FindingsByVulnerability'] =>
+	isList(data) &&
+	isListOf(
+		(one) =>
+			hasCounts(one, 'count', 'more') && isWordOf(groups, one.group) && isListOf(isRow, one.rows),
+		data.groups
+	);
+
+export const isFindingsByMachine = (data: unknown): data is Schemas['FindingsByMachine'] =>
+	isList(data) &&
+	isListOf(
+		(one) =>
+			hasTexts(one, 'id', 'name') &&
+			isTextOrNull(one.system) &&
+			isTextOrNull(one.release) &&
+			hasCounts(one, 'finding_count', 'attention_count'),
+		data.rows
+	);
+
+export const isVulnerabilityDetail = (data: unknown): data is Schemas['VulnerabilityDetail'] =>
+	isVulnerability(data) &&
+	isListOf(
+		(one) =>
+			isObject(one) &&
+			isWordOf(vendors, one.vendor) &&
+			isWordOf(severities, one.severity) &&
+			isScoreOrNull(one.score) &&
+			isCount(one.machine_count),
+		data.vendors
+	);

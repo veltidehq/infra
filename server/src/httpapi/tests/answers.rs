@@ -158,6 +158,7 @@ async fn each_answer_has_the_fields_of_its_schema() {
     let of_the_findings = [
         findings::Error::InvalidRequest,
         findings::Error::NoMachine,
+        findings::Error::NoVulnerability,
         findings::Error::Machines(machines::Error::Random),
         findings::Error::Inventory(inventory::Error::NoMachine),
         findings::Error::Database("a cause for the log".to_owned()),

@@ -43,6 +43,8 @@ const MACHINES: &str = "WITH absences AS (
 const IS_KNOWN: &str =
     "SELECT EXISTS (SELECT FROM machines.machines WHERE id = $1 AND removed_at IS NULL)";
 
+const NAMES: &str = "SELECT id, name FROM machines.machines WHERE removed_at IS NULL ORDER BY id";
+
 const RECORD_REPORT: &str =
     "UPDATE machines.machines SET last_reported_at = $2::timestamptz WHERE id = $1";
 
@@ -73,6 +75,13 @@ pub async fn list(pool: &PgPool) -> Result<Vec<Machine>, Error> {
 pub async fn is_known(database: impl PgExecutor<'_>, id: Uuid) -> Result<bool, Error> {
     let known = sqlx::query_scalar(IS_KNOWN).bind(id);
     in_time(async { Ok(known.fetch_one(database).await?) }).await
+}
+
+/// The ID and the name of each Machine that Infra knows, without the times of `list`.
+/// NOTE: the caller has the scope of the person. Now the only one is all Machines.
+pub async fn names(database: impl PgExecutor<'_>) -> Result<Vec<(Uuid, String)>, Error> {
+    let names = sqlx::query_as(NAMES);
+    in_time(async { Ok(names.fetch_all(database).await?) }).await
 }
 
 /// `reported_at` is a time as PostgreSQL writes it. NOTE: only `inventory::save` calls this, in the transaction of the report.

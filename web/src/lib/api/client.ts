@@ -4,8 +4,11 @@ import { hasTexts, isListOrNull, isObject, isTextOrNull, isTime, isWordOf } from
 import {
 	isAssessment,
 	isFindingPage,
+	isFindingsByMachine,
+	isFindingsByVulnerability,
 	isMachineFindings,
-	isMachineUpdates
+	isMachineUpdates,
+	isVulnerabilityDetail
 } from './finding-checks.js';
 import type { components, paths } from './generated/schema.js';
 
@@ -27,6 +30,15 @@ export type Finding = components['schemas']['Finding'];
 export type FindingPage = components['schemas']['FindingPage'];
 export type MachineUpdates = components['schemas']['MachineUpdates'];
 export type OfferedUpdate = components['schemas']['OfferedUpdate'];
+/** The page Findings. NOTE: the name of a Machine and of a package is text of a Machine, so show it only as text. */
+export type FindingsByVulnerability = components['schemas']['FindingsByVulnerability'];
+export type FindingsByMachine = components['schemas']['FindingsByMachine'];
+export type VulnerabilityRow = components['schemas']['VulnerabilityRow'];
+export type VulnerabilityDetail = components['schemas']['VulnerabilityDetail'];
+export type Fixes = components['schemas']['Fixes'];
+export type FindingQuestion = NonNullable<
+	paths['/api/v1/findings/by-vulnerability']['get']['parameters']['query']
+>;
 export type VulnerabilityData = components['schemas']['VulnerabilityData'];
 export type JoinProof = components['schemas']['JoinProof'];
 export type JoinProofList = components['schemas']['JoinProofList'];
@@ -322,6 +334,32 @@ export function getUpdateFindingPage(
 	return ask(
 		(signal) => client.GET('/api/v1/machines/{id}/updates/findings', { params, signal }),
 		isFindingPage
+	);
+}
+
+export function getFindingsByVulnerability(
+	query: FindingQuestion
+): Promise<Answer<FindingsByVulnerability>> {
+	return ask(
+		(signal) => client.GET('/api/v1/findings/by-vulnerability', { params: { query }, signal }),
+		isFindingsByVulnerability
+	);
+}
+
+export function getFindingsByMachine(
+	query: Omit<FindingQuestion, 'group' | 'source_package'>
+): Promise<Answer<FindingsByMachine>> {
+	return ask(
+		(signal) => client.GET('/api/v1/findings/by-machine', { params: { query }, signal }),
+		isFindingsByMachine
+	);
+}
+
+export function getVulnerability(id: string): Promise<Answer<VulnerabilityDetail>> {
+	const params = { path: { id } };
+	return ask(
+		(signal) => client.GET('/api/v1/vulnerabilities/{id}', { params, signal }),
+		isVulnerabilityDetail
 	);
 }
 

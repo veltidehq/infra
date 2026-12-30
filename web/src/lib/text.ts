@@ -23,7 +23,7 @@ export const text = {
 		summary: 'Your Machines are on the page Machines.',
 		detailTitle: 'What this version shows',
 		detail:
-			'Open a Machine to see its Findings and the updates that its package sources offer. This version of Infra installs no update.'
+			'The page Findings shows what to fix first, and where. Open a Machine to see its Findings and the updates that its package sources offer. This version of Infra installs no update.'
 	},
 	machines: {
 		title: 'Machines',

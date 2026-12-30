@@ -3,6 +3,8 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import type { Session } from '#lib/api/client.js';
+	import { browseWords } from '#lib/finding-words.js';
+	import { countInWords } from '#lib/report-words.js';
 	import { text } from '#lib/text.js';
 	import * as Tooltip from '#lib/ui/tooltip/index.js';
 	import Icon from './Icon.svelte';
@@ -14,19 +16,33 @@
 		session: Session | undefined;
 		/** How many Machines need a check. */
 		machinesToCheck: number;
+		/** How many vulnerabilities need attention. */
+		needAttention: number;
 		onsignout: () => void;
 	}
-	let { session, machinesToCheck, onsignout }: Props = $props();
+	let { session, machinesToCheck, needAttention, onsignout }: Props = $props();
 
 	const items = [
 		{ path: '/', icon: 'home', label: text.home.title },
+		{ path: '/findings', icon: 'eye', label: browseWords.title },
 		{ path: '/machines', icon: 'machines', label: text.machines.title },
 		{ path: '/history', icon: 'clock', label: text.history.title },
 		{ path: '/settings', icon: 'settings', label: text.settings.title }
 	] as const;
 
-	/** The only item with a badge now. */
-	const badgeOf = (path: string) => (path === '/machines' ? machinesToCheck : 0);
+	/** The number, the words for it, and the filter of the page that shows these ones. Without one, the item has no badge. */
+	const badges = $derived<Record<string, { count: string; words: string; query: string } | false>>({
+		'/findings': needAttention > 0 && {
+			count: countInWords(needAttention),
+			words: browseWords.needAttention(needAttention),
+			query: '?state=needs-attention'
+		},
+		'/machines': machinesToCheck > 0 && {
+			count: `${machinesToCheck}`,
+			words: text.machines.toCheck(machinesToCheck),
+			query: '?state=to-check'
+		}
+	});
 
 	function current(path: string): 'page' | 'true' | undefined {
 		if (page.url.pathname === path) return 'page';
@@ -44,10 +60,8 @@
 	<Tooltip.Provider>
 		<ul>
 			{#each items as item (item.path)}
-				{const badge = $derived(badgeOf(item.path))}
-				{const name = $derived(
-					badge ? `${item.label}, ${text.machines.toCheck(badge)}` : item.label
-				)}
+				{const badge = $derived(badges[item.path])}
+				{const name = $derived(badge ? `${item.label}, ${badge.words}` : item.label)}
 				<li
 					class={item.path === '/settings'
 						? 'mt-3 pt-3 before:mx-5 before:mb-3 before:block before:border-t before:border-ink-line xl:before:mx-7'
@@ -61,7 +75,7 @@
 									{...props}
 									type={undefined}
 									aria-describedby={undefined}
-									href="{resolve(item.path)}{badge ? '?state=to-check' : ''}"
+									href="{resolve(item.path)}{badge ? badge.query : ''}"
 									aria-label={badge ? name : undefined}
 									aria-current={current(item.path)}
 									class="relative flex min-h-nav-item items-center gap-3.5 px-[26px] -outline-offset-2 outline-lime duration-160 hover:bg-ink-2 hover:text-on-ink aria-[current]:bg-lime aria-[current]:font-semibold aria-[current]:text-ink aria-[current]:outline-ink motion-safe:transition-colors xl:px-7"
@@ -74,7 +88,7 @@
 											aria-hidden="true"
 											class="min-w-5 rounded-pill bg-ink-2 px-1.5 text-center text-meta font-semibold text-lime max-xl:absolute max-xl:top-1.5 max-xl:right-3 xl:ml-auto forced-colors:border forced-colors:bg-transparent"
 										>
-											{badge}
+											{badge.count}
 										</span>
 									{/if}
 								</a>

@@ -1,37 +1,50 @@
-<!-- Says above the Machines that Infra has no Vulnerability Data, because missing data must never look good. -->
+<!-- Says above a list that Infra has no Vulnerability Data, or only old data, because missing data must never look good. -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { getVulnerabilityData, refusalOf } from '#lib/api/client.js';
 	import { dataWords as words } from '#lib/data-words.js';
 	import { getSessionStatus } from '#lib/session.svelte.js';
-	import SpokenWords from '#lib/shell/SpokenWords.svelte';
-	import TroubleText from '#lib/shell/TroubleText.svelte';
-	import { PAGE_TITLE, focusTitle } from '#lib/shell/titles.js';
+	import SpokenWords from './SpokenWords.svelte';
+	import StaleText from './StaleText.svelte';
+	import TroubleText from './TroubleText.svelte';
+	import { PAGE_TITLE, focusTitle } from './titles.js';
 
 	const ASK_EVERY_MS = 4000;
+	/** With data, only its age can change. */
+	const ASK_FOR_AGE_MS = 60_000;
+
+	/** The page also says the age of old data. */
+	let { hasAge = false }: { hasAge?: boolean } = $props();
 
 	const session = getSessionStatus();
 	/** `unknown` until Infra answers, and then the page says nothing. */
 	let known = $state<'unknown' | 'missing' | 'arrived' | 'there'>('unknown');
 	let line = $state<HTMLElement>();
+	/** Seconds since the publication of old data. */
+	let oldSince = $state<number>();
+	let askedAt = 0;
 	let isAsking = false;
 	let isAlive = true;
 
 	async function ask() {
-		if (isAsking || known === 'there' || known === 'arrived') return;
+		const hasData = known === 'there' || known === 'arrived';
+		if (isAsking || (hasData && (!hasAge || Date.now() - askedAt < ASK_FOR_AGE_MS))) return;
 		isAsking = true;
+		askedAt = Date.now();
 		const answer = await getVulnerabilityData();
 		const refusal = refusalOf(answer);
 		if (refusal === 'signed_out' || refusal === 'forbidden') await session.ask();
 		isAsking = false;
 		if (!isAlive || !answer || !('data' in answer)) return;
-		if (!answer.data.active) {
+		const { active } = answer.data;
+		oldSince = active?.is_old ? active.seconds_since_publication : undefined;
+		if (!active) {
 			known = 'missing';
 			return;
 		}
 		const hadFocus = line?.contains(document.activeElement);
-		known = known === 'missing' ? 'arrived' : 'there';
+		known = known === 'missing' || known === 'arrived' ? 'arrived' : 'there';
 		await tick();
 		// The link went away.
 		if (hadFocus) focusTitle(PAGE_TITLE);
@@ -74,4 +87,7 @@
 			<p class="col-start-1 row-start-1">{words.arrived}</p>
 		{/if}
 	</div>
+{/if}
+{#if hasAge && oldSince !== undefined}
+	<p class="mb-5 px-list-gutter"><StaleText words={words.old(oldSince)} /></p>
 {/if}

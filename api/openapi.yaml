@@ -631,6 +631,128 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/findings/by-vulnerability:
+    get:
+      operationId: listFindingsByVulnerability
+      summary: The vulnerabilities of all Machines in groups
+      description: >-
+        `severity`, `is_exploited`, `system` and `search` select Findings. Then the Findings of one vulnerability are one row, and `state` and
+        `group` select rows. So each number counts only the Machines whose Finding fits. Each vulnerability is only in its first group and
+        below one source package. The rows are in the order of their group, then the higher severity, more Machines, the source package and the ID.
+      x-access:
+        permission: view
+        limited_to_machines: true
+        recent_sign_in: false
+      parameters:
+        - $ref: "#/components/parameters/FindingState"
+        - $ref: "#/components/parameters/FindingSeverity"
+        - $ref: "#/components/parameters/FindingIsExploited"
+        - $ref: "#/components/parameters/FindingSystem"
+        - $ref: "#/components/parameters/FindingSearch"
+        - name: group
+          in: query
+          required: false
+          description: Only this group.
+          schema:
+            $ref: "#/components/schemas/FindingGroup"
+        - name: source_package
+          in: query
+          required: false
+          description: Only with `group`. The vulnerabilities of the row `many` with this source package, each one as its own row.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/ListPage"
+      responses:
+        "200":
+          description: A page with at most 25 rows. The other parts are about the whole list.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FindingsByVulnerability"
+        "400":
+          $ref: "#/components/responses/InvalidFilter"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/findings/by-machine:
+    get:
+      operationId: listFindingsByMachine
+      summary: The Machines that have a Finding
+      description: >-
+        With the same filter as the list by vulnerability. The Machine with the most critical or actively exploited Findings is first, and
+        then the number of all its Findings decides.
+      x-access:
+        permission: view
+        limited_to_machines: true
+        recent_sign_in: false
+      parameters:
+        - $ref: "#/components/parameters/FindingState"
+        - $ref: "#/components/parameters/FindingSeverity"
+        - $ref: "#/components/parameters/FindingIsExploited"
+        - $ref: "#/components/parameters/FindingSystem"
+        - $ref: "#/components/parameters/FindingSearch"
+        - $ref: "#/components/parameters/ListPage"
+      responses:
+        "200":
+          description: A page with at most 25 Machines. The other parts are about the whole list.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FindingsByMachine"
+        "400":
+          $ref: "#/components/responses/InvalidFilter"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/vulnerabilities/{id}:
+    get:
+      operationId: getVulnerability
+      summary: One vulnerability on all Machines
+      x-access:
+        permission: view
+        limited_to_machines: true
+        recent_sign_in: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The CVE, or the advisory of the vendor when it names none.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Its numbers without a filter, and the word of each vendor.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VulnerabilityDetail"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`not_found`: no Machine has this vulnerability, or the ID has other signs than an ID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/join-proofs:
     get:
       operationId: listJoinProofs
@@ -743,6 +865,55 @@ components:
       description: Always `no-store`.
       schema:
         type: string
+  parameters:
+    FindingState:
+      name: state
+      in: query
+      required: false
+      description: >-
+        `main_list`, also without this parameter: each open Finding. `needs_attention`: only the vulnerabilities that are critical or
+        actively exploited. Each new state of a Finding gets its own value.
+      schema:
+        type: string
+        enum: [main_list, needs_attention]
+    FindingSeverity:
+      name: severity
+      in: query
+      required: false
+      description: Only Findings with this word of the vendor.
+      schema:
+        $ref: "#/components/schemas/Severity"
+    FindingIsExploited:
+      name: is_exploited
+      in: query
+      required: false
+      schema:
+        type: boolean
+    FindingSystem:
+      name: system
+      in: query
+      required: false
+      description: The `id` of a system in the answer, for example `ubuntu-24.04`. One that no Machine has gives an empty list.
+      schema:
+        type: string
+    FindingSearch:
+      name: search
+      in: query
+      required: false
+      description: >-
+        A part of the ID, or a part of the name of a source package or of an installed one, which gives each Finding of the source package. A
+        whole ID finds only this one, and no longer one. Small and capital letters are the same, and spaces around it do not count.
+      schema:
+        type: string
+        maxLength: 100
+    ListPage:
+      name: page
+      in: query
+      required: false
+      description: From 1. A page after the last one gives the last one.
+      schema:
+        type: integer
+        minimum: 1
   securitySchemes:
     session:
       type: apiKey
@@ -752,6 +923,12 @@ components:
   responses:
     InvalidRequest:
       description: "`invalid_request`: Infra cannot read the body or a parameter, or the cursor is the ID of no entry."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InvalidFilter:
+      description: "`invalid_request`: a parameter is unknown or not readable."
       content:
         application/json:
           schema:
@@ -1044,25 +1221,7 @@ components:
           type: integer
           minimum: 1
         fixes:
-          type: object
-          description: How many of the Findings have each word of `FindingFix`.
-          required: [available, held, not_in_sources, not_released, refused]
-          properties:
-            available:
-              type: integer
-              minimum: 0
-            held:
-              type: integer
-              minimum: 0
-            not_in_sources:
-              type: integer
-              minimum: 0
-            not_released:
-              type: integer
-              minimum: 0
-            refused:
-              type: integer
-              minimum: 0
+          $ref: "#/components/schemas/Fixes"
         packages:
           type: array
           description: The installed packages that have one of these Findings.
@@ -1073,6 +1232,290 @@ components:
           description: The highest severity first, and then in the order of their IDs. `null` when there are more than 10, which are pages of their own.
           items:
             $ref: "#/components/schemas/Finding"
+    Severity:
+      type: string
+      enum: [critical, high, medium, low, negligible, unknown]
+      description: The word of the vendor, and the highest one when several count. `unknown` when nobody gives one.
+    Fixes:
+      type: object
+      description: >-
+        How many have each word of `FindingFix`. For a row of one Machine and for `many`, they are Findings and vulnerabilities, each one of
+        `many` with its most frequent word. For one vulnerability, they are Machines, each one with its worst word.
+      required: [available, held, not_in_sources, not_released, refused]
+      properties:
+        available:
+          type: integer
+          minimum: 0
+        held:
+          type: integer
+          minimum: 0
+        not_in_sources:
+          type: integer
+          minimum: 0
+        not_released:
+          type: integer
+          minimum: 0
+        refused:
+          type: integer
+          minimum: 0
+    ListCounts:
+      type: object
+      description: How many things the whole list has, and not only this page.
+      required: [vulnerabilities, findings, machines, need_attention]
+      properties:
+        vulnerabilities:
+          type: integer
+          minimum: 0
+        findings:
+          type: integer
+          minimum: 0
+        machines:
+          type: integer
+          minimum: 0
+        need_attention:
+          type: integer
+          minimum: 0
+          description: The vulnerabilities that are critical or actively exploited in this list.
+    FindingsByVulnerability:
+      type: object
+      required: [counts, systems, machines, page, page_count, row_count, first_row, groups]
+      properties:
+        counts:
+          $ref: "#/components/schemas/ListCounts"
+        systems:
+          type: array
+          description: Each supported system that a Machine has, for the filter `system`. For the whole install, not for the filter.
+          items:
+            type: object
+            required: [id, system, release, machine_count]
+            properties:
+              id:
+                type: string
+              system:
+                type: string
+                description: The `ID` of `os-release`, for example `ubuntu`.
+              release:
+                type: string
+              machine_count:
+                type: integer
+                minimum: 1
+        machines:
+          type: object
+          description: For the whole install, not for the filter.
+          required: [all, not_assessed, waiting]
+          properties:
+            all:
+              type: integer
+              minimum: 0
+            not_assessed:
+              type: integer
+              minimum: 0
+              description: Machines without an answer for any package. Their vulnerabilities are unknown, not absent.
+            waiting:
+              type: integer
+              minimum: 0
+              description: Machines whose first match did not end yet.
+        page:
+          type: integer
+          minimum: 1
+        page_count:
+          type: integer
+          minimum: 1
+        row_count:
+          type: integer
+          minimum: 0
+          description: The rows of all pages. A row can have many vulnerabilities.
+        first_row:
+          type: integer
+          minimum: 0
+          description: The number of the first row of this page, from 1. 0 without a row.
+        groups:
+          type: array
+          description: The groups of this page, in the order of the enum of `FindingGroup`.
+          items:
+            type: object
+            required: [group, count, more, rows]
+            properties:
+              group:
+                $ref: "#/components/schemas/FindingGroup"
+              count:
+                type: integer
+                minimum: 1
+                description: All vulnerabilities of the group, also those on other pages.
+              more:
+                type: integer
+                minimum: 0
+                description: The vulnerabilities of the group after this page.
+              rows:
+                type: array
+                items:
+                  $ref: "#/components/schemas/VulnerabilityRow"
+    VulnerabilityRow:
+      type: object
+      description: Either `vulnerability` or `many` is `null`.
+      required: [source_package, vulnerability, many]
+      properties:
+        source_package:
+          type: string
+          description: The source package as the vendor names it in its data, on the most Machines.
+        vulnerability:
+          type: [object, "null"]
+          required: [id, severity, score, is_exploited, source_packages, machine_count, fixes]
+          properties:
+            id:
+              type: string
+              description: The CVE, or the advisory of the vendor when it names none.
+            severity:
+              $ref: "#/components/schemas/Severity"
+            score:
+              type: [number, "null"]
+              description: The highest CVSS score. `null` when nobody gives one.
+            is_exploited:
+              type: boolean
+            source_packages:
+              type: array
+              description: The one on the most Machines is first, and then the names decide.
+              items:
+                type: string
+            machine_count:
+              type: integer
+              minimum: 1
+            fixes:
+              $ref: "#/components/schemas/Fixes"
+        many:
+          type: [object, "null"]
+          description: More than 10 vulnerabilities of the package in this group. The parameter `source_package` gives them.
+          required: [count, machine_count, fixes]
+          properties:
+            count:
+              type: integer
+              minimum: 1
+            machine_count:
+              type: integer
+              minimum: 1
+              description: The Machines that have at least one of them.
+            fixes:
+              $ref: "#/components/schemas/Fixes"
+    FindingsByMachine:
+      type: object
+      required: [counts, systems, machines, page, page_count, row_count, first_row, rows]
+      properties:
+        counts:
+          $ref: "#/components/schemas/ListCounts"
+        systems:
+          type: array
+          description: Each supported system that a Machine has, for the filter `system`. For the whole install, not for the filter.
+          items:
+            type: object
+            required: [id, system, release, machine_count]
+            properties:
+              id:
+                type: string
+              system:
+                type: string
+                description: The `ID` of `os-release`, for example `ubuntu`.
+              release:
+                type: string
+              machine_count:
+                type: integer
+                minimum: 1
+        machines:
+          type: object
+          description: For the whole install, not for the filter.
+          required: [all, not_assessed, waiting]
+          properties:
+            all:
+              type: integer
+              minimum: 0
+            not_assessed:
+              type: integer
+              minimum: 0
+              description: Machines without an answer for any package. Their vulnerabilities are unknown, not absent.
+            waiting:
+              type: integer
+              minimum: 0
+              description: Machines whose first match did not end yet.
+        page:
+          type: integer
+          minimum: 1
+        page_count:
+          type: integer
+          minimum: 1
+        row_count:
+          type: integer
+          minimum: 0
+          description: The rows of all pages. A row can have many vulnerabilities.
+        first_row:
+          type: integer
+          minimum: 0
+          description: The number of the first row of this page, from 1. 0 without a row.
+        rows:
+          type: array
+          items:
+            type: object
+            required: [id, name, system, release, finding_count, attention_count]
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+                description: The host name that the Agent sent. Show it only as text.
+              system:
+                type: [string, "null"]
+                description: "`null` until the next evaluation of the Machine."
+              release:
+                type: [string, "null"]
+              finding_count:
+                type: integer
+                minimum: 1
+                description: Its Findings that fit the filter.
+              attention_count:
+                type: integer
+                minimum: 0
+                description: The ones of them that are critical or actively exploited.
+    VulnerabilityDetail:
+      type: object
+      required: [id, severity, score, is_exploited, source_packages, machine_count, fixes, vendors]
+      properties:
+        id:
+          type: string
+          description: The CVE, or the advisory of the vendor when it names none.
+        severity:
+          $ref: "#/components/schemas/Severity"
+        score:
+          type: [number, "null"]
+          description: The highest CVSS score. `null` when nobody gives one.
+        is_exploited:
+          type: boolean
+        source_packages:
+          type: array
+          description: The one on the most Machines is first, and then the names decide.
+          items:
+            type: string
+        machine_count:
+          type: integer
+          minimum: 1
+        fixes:
+          $ref: "#/components/schemas/Fixes"
+        vendors:
+          type: array
+          description: The most serious word is first. A Machine whose system Infra does not know yet has no vendor here.
+          items:
+            type: object
+            required: [vendor, severity, score, machine_count]
+            properties:
+              vendor:
+                type: string
+                enum: [ubuntu, debian, red_hat, oracle, amazon]
+                description: "`red_hat` is also the vendor of the data for Rocky Linux and AlmaLinux."
+              severity:
+                $ref: "#/components/schemas/Severity"
+              score:
+                type: [number, "null"]
+              machine_count:
+                type: integer
+                minimum: 1
     InstalledPackage:
       type: object
       required: [name, version, architecture]
@@ -1091,9 +1534,7 @@ components:
           type: string
           description: The CVE, or the advisory of the vendor when it names none.
         severity:
-          type: string
-          enum: [critical, high, medium, low, negligible, unknown]
-          description: The word of the vendor. `unknown` when it gives none.
+          $ref: "#/components/schemas/Severity"
         score:
           type: [number, "null"]
           description: The CVSS score. `null` when nobody gives one.

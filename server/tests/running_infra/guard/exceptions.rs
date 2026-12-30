@@ -205,6 +205,8 @@ pub const EXCEPTIONS: [Exception; 32] = [
             "match_failed_count",
             "updates",
             "update_count",
+            "system",
+            "release",
         ],
         reason: "each further evaluation",
     },

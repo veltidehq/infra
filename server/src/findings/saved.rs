@@ -11,7 +11,7 @@ use super::evaluate::{Evaluation, Findings, State, evaluate};
 use super::fix::Update;
 use super::lists::{Digest, Entry, Lists};
 use super::rows::{Rows, load, rows_of};
-use crate::inventory::Software;
+use crate::inventory::{Software, SystemRelease, release_of};
 use crate::machines;
 use crate::vulndata::{Assessment, Severity, source_in_data};
 
@@ -32,12 +32,13 @@ const SAVE_CHANGES: &str = "INSERT INTO findings.changes
     SELECT id, $1, source_package, CASE WHEN is_new THEN NULL ELSE 'open' END, CASE WHEN is_new THEN 'open' END, $2, $3, list_id
     FROM unnest($4::uuid[], $5::text[], $6::boolean[], $7::bigint[]) AS new (id, source_package, is_new, list_id)";
 const SAVE_EVALUATION: &str = "INSERT INTO findings.evaluations AS last (machine_id, data_version_id, state,
-        is_release_ended, finding_count, no_data_count, match_failed_count, updates, update_count)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        is_release_ended, finding_count, no_data_count, match_failed_count, updates, update_count, system, release)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
     ON CONFLICT (machine_id) DO UPDATE SET data_version_id = excluded.data_version_id, state = excluded.state,
         is_release_ended = excluded.is_release_ended, finding_count = excluded.finding_count,
         no_data_count = excluded.no_data_count, match_failed_count = excluded.match_failed_count,
-        updates = excluded.updates, update_count = excluded.update_count
+        updates = excluded.updates, update_count = excluded.update_count,
+        system = excluded.system, release = excluded.release
     WHERE last IS DISTINCT FROM excluded";
 const FORGET: &str = "DELETE FROM findings.evaluations WHERE machine_id = $1";
 
@@ -122,9 +123,13 @@ pub async fn save_evaluation(
             .map(with_id)
             .collect::<Result<Vec<_>, _>>()
     });
-    let updates = updates.transpose()?;
-    let of_data = (assessment.data_version, is_ended);
-    save_state(&mut transaction, machine, &evaluation, of_data, updates).await?;
+    let state = SavedState {
+        data_version: assessment.data_version,
+        is_release_ended: is_ended,
+        release: release_of(&software.system),
+        updates: updates.transpose()?,
+    };
+    save_state(&mut transaction, machine, &evaluation, state).await?;
     Ok(transaction.commit().await?)
 }
 
@@ -245,12 +250,19 @@ fn with_lists(
         .collect())
 }
 
+/// What the row of a Machine has besides its evaluation.
+struct SavedState {
+    data_version: Option<Uuid>,
+    is_release_ended: bool,
+    release: Option<SystemRelease>,
+    updates: Option<Vec<SavedUpdate>>,
+}
+
 async fn save_state(
     connection: &mut PgConnection,
     machine: Uuid,
     evaluation: &Evaluation,
-    (data_version, is_release_ended): (Option<Uuid>, bool),
-    updates: Option<Vec<SavedUpdate>>,
+    saved: SavedState,
 ) -> Result<(), Error> {
     let state = match evaluation.state {
         State::Assessed => "assessed",
@@ -258,17 +270,21 @@ async fn save_state(
         State::NoPackages => "no_packages",
     };
     let findings = evaluation.findings.values().map(|one| one.findings.len());
+    let updates = saved.updates.as_ref();
+    let (system, release) = saved.release.map(|one| (one.system, one.release)).unzip();
     let count = |number: usize| i32::try_from(number).unwrap_or(i32::MAX);
     sqlx::query(SAVE_EVALUATION)
         .bind(machine)
-        .bind(data_version)
+        .bind(saved.data_version)
         .bind(state)
-        .bind(is_release_ended)
+        .bind(saved.is_release_ended)
         .bind(count(findings.sum()))
         .bind(count(evaluation.not_assessed.no_data))
         .bind(count(evaluation.not_assessed.match_failed))
-        .bind(updates.as_ref().map(Json))
-        .bind(updates.as_ref().map(|updates| count(updates.len())))
+        .bind(updates.map(Json))
+        .bind(updates.map(|updates| count(updates.len())))
+        .bind(system)
+        .bind(release)
         .execute(connection)
         .await?;
     Ok(())

@@ -1,6 +1,14 @@
 // Tests that the page takes the answers about Findings of the contract, and refuses each other one.
 import { expect, test } from 'vitest';
-import { isAssessment, isFindingPage, isMachineFindings, isMachineUpdates } from './finding-checks';
+import {
+	isAssessment,
+	isFindingPage,
+	isFindingsByMachine,
+	isFindingsByVulnerability,
+	isMachineFindings,
+	isMachineUpdates,
+	isVulnerabilityDetail
+} from './finding-checks';
 
 const installed = { name: 'openssl', version: '3.0-1', architecture: 'amd64' };
 const finding = {
@@ -109,4 +117,69 @@ test('a wrong group, cursor or part of the updates is refused', () => {
 		{ updates: [{ ...update, finding_count: null }] }
 	])
 		expect(isMachineUpdates({ ...updates, ...change }), JSON.stringify(change)).toBe(false);
+});
+
+const vulnerability = {
+	id: 'CVE-2024-1',
+	severity: 'high',
+	score: null,
+	is_exploited: false,
+	source_packages: ['openssl'],
+	machine_count: 1,
+	fixes
+};
+const row = { source_package: 'openssl', vulnerability, many: null };
+const many = { ...row, vulnerability: null, many: { count: 11, machine_count: 2, fixes } };
+const list = {
+	counts: { vulnerabilities: 12, findings: 12, machines: 2, need_attention: 0 },
+	systems: [{ id: 'debian-13', system: 'debian', release: '13', machine_count: 2 }],
+	machines: { all: 2, not_assessed: 0, waiting: 0 },
+	page: 1,
+	page_count: 1,
+	row_count: 2,
+	first_row: 1
+};
+const ofRows = (...rows: object[]) => ({
+	...list,
+	groups: [{ group: 'high', count: 12, more: 0, rows }]
+});
+const machine = {
+	id: 'a',
+	name: 'web-01',
+	system: null,
+	release: null,
+	finding_count: 6,
+	attention_count: 0
+};
+const vendor = { vendor: 'red_hat', severity: 'low', score: 3.1, machine_count: 1 };
+
+test('each good answer about all Machines is taken', () => {
+	expect(isFindingsByVulnerability(ofRows(row, many))).toBe(true);
+	expect(isFindingsByVulnerability({ ...list, groups: [] })).toBe(true);
+	expect(isFindingsByMachine({ ...list, rows: [machine] })).toBe(true);
+	expect(isVulnerabilityDetail({ ...vulnerability, vendors: [vendor] })).toBe(true);
+});
+
+test('a wrong part of an answer about all Machines is refused', () => {
+	for (const change of [
+		{ counts: { ...list.counts, need_attention: undefined } },
+		{ machines: undefined },
+		{ systems: [{ id: 'debian-13' }] },
+		{ page_count: -1 }
+	]) {
+		const name = JSON.stringify(change);
+		expect(isFindingsByVulnerability({ ...ofRows(row), ...change }), name).toBe(false);
+		expect(isFindingsByMachine({ ...list, rows: [machine], ...change }), name).toBe(false);
+	}
+	for (const wrong of [
+		{ ...row, vulnerability: null },
+		{ ...row, many: undefined },
+		{ ...row, vulnerability: { ...vulnerability, severity: 'red' } },
+		{ ...row, vulnerability: { ...vulnerability, source_packages: [1] } },
+		{ ...many, many: { ...many.many, fixes: {} } }
+	])
+		expect(isFindingsByVulnerability(ofRows(wrong)), JSON.stringify(wrong)).toBe(false);
+	expect(isFindingsByMachine({ ...list, rows: [{ ...machine, system: 1 }] })).toBe(false);
+	for (const vendors of [undefined, [{ ...vendor, vendor: 'suse' }]])
+		expect(isVulnerabilityDetail({ ...vulnerability, vendors })).toBe(false);
 });

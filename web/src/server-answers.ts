@@ -17,6 +17,11 @@ const FINDINGS = 'GET /api/v1/machines/{id}/findings';
 const FINDING_PAGE = 'GET /api/v1/machines/{id}/findings/page';
 const UPDATES = 'GET /api/v1/machines/{id}/updates';
 const UPDATE_PAGE = 'GET /api/v1/machines/{id}/updates/findings';
+const BY_VULNERABILITY = 'GET /api/v1/findings/by-vulnerability';
+const BY_MACHINE = 'GET /api/v1/findings/by-machine';
+const VULNERABILITY = 'GET /api/v1/vulnerabilities/{id}';
+/** What the page Findings asks for. The badge asks for the first one. */
+const BROWSE = [BY_VULNERABILITY, BY_MACHINE, VULNERABILITY];
 /** What the tabs of one Machine ask for. */
 const TABS = [INVENTORY, FINDINGS, FINDING_PAGE, UPDATES, UPDATE_PAGE];
 const REVOKE = 'DELETE /api/v1/machines/{id}/identity';
@@ -43,6 +48,9 @@ export const done = {
 	[FINDING_PAGE]: 200,
 	[UPDATES]: 200,
 	[UPDATE_PAGE]: 200,
+	[BY_VULNERABILITY]: 200,
+	[BY_MACHINE]: 200,
+	[VULNERABILITY]: 200,
 	[REVOKE]: 204,
 	[REMOVE]: 204,
 	[YES]: 204,
@@ -63,6 +71,7 @@ export const refusals = {
 			DATA,
 			...JOINING,
 			MACHINES,
+			...BROWSE,
 			...TABS,
 			...CHANGES
 		]
@@ -70,7 +79,7 @@ export const refusals = {
 	signedOut: {
 		status: 401,
 		code: 'signed_out',
-		from: [SESSION, SIGN_OUT, HISTORY, DATA, ...JOINING, MACHINES, ...TABS, ...CHANGES]
+		from: [SESSION, SIGN_OUT, HISTORY, DATA, ...JOINING, MACHINES, ...BROWSE, ...TABS, ...CHANGES]
 	},
 	signInRefused: { status: 401, code: 'sign_in_refused', from: [SIGN_IN] },
 	tooManyAttempts: { status: 429, code: 'too_many_attempts', from: [SIGN_IN] },
@@ -79,8 +88,10 @@ export const refusals = {
 	forbidden: {
 		status: 403,
 		code: 'forbidden',
-		from: [DATA, ...JOINING, MACHINES, ...TABS, ...CHANGES]
+		from: [DATA, ...JOINING, MACHINES, ...BROWSE, ...TABS, ...CHANGES]
 	},
+	invalidFilter: { status: 400, code: 'invalid_request', from: [BY_VULNERABILITY, BY_MACHINE] },
+	noVulnerability: { status: 404, code: 'not_found', from: [VULNERABILITY] },
 	noMachine: { status: 404, code: 'not_found', from: [...TABS, ...CHANGES] },
 	notOpen: { status: 409, code: 'replacement_not_open', from: [YES] },
 	signInTooOld: { status: 403, code: 'sign_in_too_old', from: [CREATE_PROOF, WITHDRAW_PROOF] },

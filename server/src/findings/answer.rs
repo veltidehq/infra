@@ -22,7 +22,7 @@ use crate::inventory;
 use crate::machines;
 
 // All reads of one answer see the same evaluation, also when the next one ends between them.
-const ONE_MOMENT: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY";
+pub const ONE_MOMENT: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY";
 const UPDATES: &str = "SELECT updates FROM findings.evaluations WHERE machine_id = $1";
 const LISTS: &str = "SELECT id, findings FROM findings.lists WHERE id = ANY ($1)";
 
@@ -80,14 +80,14 @@ async fn read_lists(
         .collect())
 }
 
-fn json(answer: impl Serialize) -> Result<Json<serde_json::Value>, Error> {
+pub fn json(answer: impl Serialize) -> Result<Json<serde_json::Value>, Error> {
     let answer = serde_json::to_value(answer);
     Ok(Json(answer.map_err(|_| {
         Error::Database("an answer is no JSON".to_owned())
     })?))
 }
 
-type Answer = Result<Json<serde_json::Value>, Error>;
+pub type Answer = Result<Json<serde_json::Value>, Error>;
 
 /// NOTE: without the scope from the access check, axum does not run this. Now the only scope is all Machines.
 pub async fn findings(

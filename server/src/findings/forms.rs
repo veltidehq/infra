@@ -1,5 +1,6 @@
 //! The forms of the answers, as the contract has them, and how the Findings and the updates get them.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -47,7 +48,7 @@ pub struct OfPackage<'a> {
 }
 
 /// How many Findings have each of the five words.
-#[derive(Default, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Fixes {
     available: usize,
     held: usize,
@@ -87,19 +88,38 @@ impl Fixes {
     fn of(shown: &[Shown]) -> Self {
         let mut fixes = Self::default();
         for one in shown {
-            *match one.finding.fix {
-                Fix::Available => &mut fixes.available,
-                Fix::Held => &mut fixes.held,
-                Fix::NotInSources => &mut fixes.not_in_sources,
-                Fix::NotReleased => &mut fixes.not_released,
-                Fix::Refused => &mut fixes.refused,
-            } += 1;
+            fixes.add(one.finding.fix, 1);
         }
         fixes
     }
+
+    pub fn add(&mut self, fix: Fix, number: usize) {
+        *match fix {
+            Fix::Available => &mut self.available,
+            Fix::Held => &mut self.held,
+            Fix::NotInSources => &mut self.not_in_sources,
+            Fix::NotReleased => &mut self.not_released,
+            Fix::Refused => &mut self.refused,
+        } += number;
+    }
+
+    /// The most frequent word. The first of the five decides a tie.
+    pub fn most_frequent(&self) -> Fix {
+        let all = [
+            (self.available, Fix::Available),
+            (self.held, Fix::Held),
+            (self.not_in_sources, Fix::NotInSources),
+            (self.not_released, Fix::NotReleased),
+            (self.refused, Fix::Refused),
+        ];
+        let most = all
+            .into_iter()
+            .max_by_key(|(number, fix)| (*number, Reverse(*fix)));
+        most.map_or(Fix::Available, |(_, fix)| fix)
+    }
 }
 
-const fn word_of(severity: Severity) -> &'static str {
+pub const fn word_of(severity: Severity) -> &'static str {
     match severity {
         Severity::Critical => "critical",
         Severity::High => "high",

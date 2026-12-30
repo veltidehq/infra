@@ -8,7 +8,7 @@ The machine counterpart to Armoury. Armoury shows which shipped software is vuln
 
 Container images and application packages belong to Dependencies.
 
-Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Its Agent then stays connected and reports each hour. Infra shows the system, the kernel, the services and the packages of each Machine. It also gets [the Vulnerability Data](#vulnerability-data) by itself and [compares each package with it](#how-packages-are-matched). The page of a Machine shows [its Findings and its offered updates](#findings-and-updates-of-a-machine). Infra updates nothing yet.
+Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Its Agent then stays connected and reports each hour. Infra shows the system, the kernel, the services and the packages of each Machine. It also gets [the Vulnerability Data](#vulnerability-data) by itself and [compares each package with it](#how-packages-are-matched). The page of a Machine shows [its Findings and its offered updates](#findings-and-updates-of-a-machine), and the page Findings shows [what to fix first on all Machines](#findings-of-all-machines). Infra updates nothing yet.
 
 ## Start Infra
 
@@ -240,6 +240,18 @@ The page of a Machine has the tabs Overview, Findings and Updates. After each ma
 - **Updates:** each version that the package sources offer, with its hold and the Findings that it fixes. A Finding does not count when another package has it too and has no fix. The update for the most serious Finding is first. An update from somebody else than the vendor is not assessed.
 - **What Infra keeps:** one change for each group of Findings that came or went together, with its cause: a change on the Machine, or new Vulnerability Data. The database refuses to change or delete it. No page shows these changes yet, and the History has no entry for a Finding.
 - **Space in the database:** about 80 MB for 1,000 test Machines with 11.6 million Findings, most of them of kernels. Machines with the same packages share one list. The saved changes only grow.
+
+### Findings of all Machines
+
+The page Findings shows all open Findings in one list, by CVE or by Machine. The item in the sidebar has a badge with the number of CVEs that need attention: each one that is critical or actively exploited on at least one Machine.
+
+- **By CVE:** each CVE is one row, also with several packages or vendors. It has the highest severity of its Machines, the next step for most of them, and the number of its Machines. The actively exploited ones are first, then the severity, then the number of Machines decides. A package with more than 10 CVEs in one group is one row that opens them.
+- **By Machine:** the Machine with the most critical or actively exploited Findings is first, and then the number of all its Findings decides. A row opens its Findings.
+- **The filters:** state, severity, actively exploited, system, and a search for a CVE or a package. They choose Findings before Infra joins them to rows, so each number and each severity counts only the Machines that fit. The search for a package takes the name of a source package or of an installed one, and shows each Finding of the source package. The whole ID of a CVE finds only this one. The address of the page has the filter.
+- **One CVE** shows the severity and the score of each vendor. For Rocky Linux and AlmaLinux, both come from Red Hat, because Grype compares them with its data.
+- **What is missing:** the page says how many Machines are not assessed or wait for their first match, and it warns when the Vulnerability Data is older than 7 days. Oracle Linux and Amazon Linux publish a vulnerability only with its fix, and the page says this too.
+- **An open list** asks again each minute. New numbers come in place, and rows move only after "Update the list".
+- **Limits:** the state has only Open now, and nobody can accept a risk yet. The Server calculates the list at each request and keeps a short copy of the lists in memory. With 1,000 test Machines and 11.6 million Findings, an answer needs about 0.1 s, and the first one after a start 0.5 s. If this first one needs more than 2 s, the page shows "Try again", and the next one is faster.
 
 ### The History
 

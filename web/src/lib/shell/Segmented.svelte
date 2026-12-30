@@ -2,19 +2,25 @@
 <script lang="ts" generics="T extends string">
 	interface Props {
 		title: string;
+		/** Only a screen reader gets the title. */
+		isTitleHidden?: boolean;
 		options: { value: T; label: string }[];
 		value: T;
 		onchange: (value: T) => void;
 	}
-	let { title, options, value, onchange }: Props = $props();
+	let { title, isTitleHidden = false, options, value, onchange }: Props = $props();
 	const titleId = $props.id();
 </script>
 
-<h3 id={titleId} class="text-cell-heading">{title}</h3>
+{#if !isTitleHidden}<h3 id={titleId} class="text-cell-heading">{title}</h3>{/if}
 <div
 	role="group"
-	aria-labelledby={titleId}
-	class="mt-3 inline-flex gap-1 rounded-md border border-rule bg-canvas p-[3px]"
+	aria-labelledby={isTitleHidden ? undefined : titleId}
+	aria-label={isTitleHidden ? title : undefined}
+	class={[
+		'inline-flex gap-1 rounded-md border border-rule bg-canvas p-[3px]',
+		!isTitleHidden && 'mt-3'
+	]}
 >
 	{#each options as option (option.value)}
 		<button

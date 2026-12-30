@@ -1,6 +1,7 @@
 // Opens the built interface with a pretend server, for the browser tests.
 import { type Locator, type Page, type Route, expect, test as base } from '@playwright/test';
 import type { components } from '#lib/api/generated/schema.js';
+import { PretendAllFindings } from './all-findings';
 import { JoinProofs } from './join-proofs';
 import { Machines } from './machines';
 import { done, refusals } from './server-answers';
@@ -167,6 +168,8 @@ export class Server {
 	joining = new JoinProofs();
 	/** The Machines that joined. None at the start, as on a new Server. */
 	machines = new Machines();
+	/** The Findings of all Machines. None at the start, so no page has a badge about them. */
+	allFindings = new PretendAllFindings();
 	/** Infra has data at the start, so no page has a line about it. */
 	data = new PretendData();
 
@@ -223,6 +226,8 @@ export class Server {
 			case 'GET /api/v1/machines':
 				return this.machines.handle(route, session);
 			default:
+				if (/^GET \/api\/v1\/(findings|vulnerabilities)\//.test(operation))
+					return this.allFindings.handle(route, session);
 				if (operation.endsWith('/replacement')) return this.machines.decide(route, session);
 				if (operation.startsWith('DELETE /api/v1/machines/'))
 					return this.machines.end(route, session);

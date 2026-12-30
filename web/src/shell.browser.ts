@@ -4,6 +4,7 @@ import { answers, expect, test } from './built-interface';
 
 const pages = [
 	{ path: '/', name: 'Home', summary: 'Your Machines are on the page Machines.' },
+	{ path: '/findings', name: 'Findings', summary: 'What to fix first, and where.' },
 	{ path: '/machines', name: 'Machines', summary: 'Each Machine that joined Infra is here.' },
 	{
 		path: '/history',
@@ -18,6 +19,8 @@ const pages = [
 ];
 const allPaths = [
 	'/',
+	'/findings',
+	'/findings/CVE-2024-1',
 	'/machines',
 	'/history',
 	'/settings',

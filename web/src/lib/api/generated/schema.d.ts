@@ -271,6 +271,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/findings/by-vulnerability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The vulnerabilities of all Machines in groups
+         * @description `severity`, `is_exploited`, `system` and `search` select Findings. Then the Findings of one vulnerability are one row, and `state` and `group` select rows. So each number counts only the Machines whose Finding fits. Each vulnerability is only in its first group and below one source package. The rows are in the order of their group, then the higher severity, more Machines, the source package and the ID.
+         */
+        get: operations["listFindingsByVulnerability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/findings/by-machine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Machines that have a Finding
+         * @description With the same filter as the list by vulnerability. The Machine with the most critical or actively exploited Findings is first, and then the number of all its Findings decides.
+         */
+        get: operations["listFindingsByMachine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vulnerabilities/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One vulnerability on all Machines */
+        get: operations["getVulnerability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/join-proofs": {
         parameters: {
             query?: never;
@@ -479,18 +536,151 @@ export interface components {
             /** @description The source package as the vendor names it in its data. */
             source_package: string;
             count: number;
-            /** @description How many of the Findings have each word of `FindingFix`. */
-            fixes: {
-                available: number;
-                held: number;
-                not_in_sources: number;
-                not_released: number;
-                refused: number;
-            };
+            fixes: components["schemas"]["Fixes"];
             /** @description The installed packages that have one of these Findings. */
             packages: components["schemas"]["InstalledPackage"][];
             /** @description The highest severity first, and then in the order of their IDs. `null` when there are more than 10, which are pages of their own. */
             findings: components["schemas"]["Finding"][] | null;
+        };
+        /**
+         * @description The word of the vendor, and the highest one when several count. `unknown` when nobody gives one.
+         * @enum {string}
+         */
+        Severity: "critical" | "high" | "medium" | "low" | "negligible" | "unknown";
+        /** @description How many have each word of `FindingFix`. For a row of one Machine and for `many`, they are Findings and vulnerabilities, each one of `many` with its most frequent word. For one vulnerability, they are Machines, each one with its worst word. */
+        Fixes: {
+            available: number;
+            held: number;
+            not_in_sources: number;
+            not_released: number;
+            refused: number;
+        };
+        /** @description How many things the whole list has, and not only this page. */
+        ListCounts: {
+            vulnerabilities: number;
+            findings: number;
+            machines: number;
+            /** @description The vulnerabilities that are critical or actively exploited in this list. */
+            need_attention: number;
+        };
+        FindingsByVulnerability: {
+            counts: components["schemas"]["ListCounts"];
+            /** @description Each supported system that a Machine has, for the filter `system`. For the whole install, not for the filter. */
+            systems: {
+                id: string;
+                /** @description The `ID` of `os-release`, for example `ubuntu`. */
+                system: string;
+                release: string;
+                machine_count: number;
+            }[];
+            /** @description For the whole install, not for the filter. */
+            machines: {
+                all: number;
+                /** @description Machines without an answer for any package. Their vulnerabilities are unknown, not absent. */
+                not_assessed: number;
+                /** @description Machines whose first match did not end yet. */
+                waiting: number;
+            };
+            page: number;
+            page_count: number;
+            /** @description The rows of all pages. A row can have many vulnerabilities. */
+            row_count: number;
+            /** @description The number of the first row of this page, from 1. 0 without a row. */
+            first_row: number;
+            /** @description The groups of this page, in the order of the enum of `FindingGroup`. */
+            groups: {
+                group: components["schemas"]["FindingGroup"];
+                /** @description All vulnerabilities of the group, also those on other pages. */
+                count: number;
+                /** @description The vulnerabilities of the group after this page. */
+                more: number;
+                rows: components["schemas"]["VulnerabilityRow"][];
+            }[];
+        };
+        /** @description Either `vulnerability` or `many` is `null`. */
+        VulnerabilityRow: {
+            /** @description The source package as the vendor names it in its data, on the most Machines. */
+            source_package: string;
+            vulnerability: {
+                /** @description The CVE, or the advisory of the vendor when it names none. */
+                id: string;
+                severity: components["schemas"]["Severity"];
+                /** @description The highest CVSS score. `null` when nobody gives one. */
+                score: number | null;
+                is_exploited: boolean;
+                /** @description The one on the most Machines is first, and then the names decide. */
+                source_packages: string[];
+                machine_count: number;
+                fixes: components["schemas"]["Fixes"];
+            } | null;
+            /** @description More than 10 vulnerabilities of the package in this group. The parameter `source_package` gives them. */
+            many: {
+                count: number;
+                /** @description The Machines that have at least one of them. */
+                machine_count: number;
+                fixes: components["schemas"]["Fixes"];
+            } | null;
+        };
+        FindingsByMachine: {
+            counts: components["schemas"]["ListCounts"];
+            /** @description Each supported system that a Machine has, for the filter `system`. For the whole install, not for the filter. */
+            systems: {
+                id: string;
+                /** @description The `ID` of `os-release`, for example `ubuntu`. */
+                system: string;
+                release: string;
+                machine_count: number;
+            }[];
+            /** @description For the whole install, not for the filter. */
+            machines: {
+                all: number;
+                /** @description Machines without an answer for any package. Their vulnerabilities are unknown, not absent. */
+                not_assessed: number;
+                /** @description Machines whose first match did not end yet. */
+                waiting: number;
+            };
+            page: number;
+            page_count: number;
+            /** @description The rows of all pages. A row can have many vulnerabilities. */
+            row_count: number;
+            /** @description The number of the first row of this page, from 1. 0 without a row. */
+            first_row: number;
+            rows: {
+                /** Format: uuid */
+                id: string;
+                /** @description The host name that the Agent sent. Show it only as text. */
+                name: string;
+                /** @description `null` until the next evaluation of the Machine. */
+                system: string | null;
+                release: string | null;
+                /** @description Its Findings that fit the filter. */
+                finding_count: number;
+                /** @description The ones of them that are critical or actively exploited. */
+                attention_count: number;
+            }[];
+        };
+        VulnerabilityDetail: {
+            /** @description The CVE, or the advisory of the vendor when it names none. */
+            id: string;
+            severity: components["schemas"]["Severity"];
+            /** @description The highest CVSS score. `null` when nobody gives one. */
+            score: number | null;
+            is_exploited: boolean;
+            /** @description The one on the most Machines is first, and then the names decide. */
+            source_packages: string[];
+            machine_count: number;
+            fixes: components["schemas"]["Fixes"];
+            /** @description The most serious word is first. A Machine whose system Infra does not know yet has no vendor here. */
+            vendors: {
+                /**
+                 * @description `red_hat` is also the vendor of the data for Rocky Linux and AlmaLinux.
+                 * @enum {string}
+                 */
+                vendor: "ubuntu" | "debian" | "red_hat" | "oracle" | "amazon";
+                severity: components["schemas"]["Severity"];
+                score: number | null;
+                machine_count: number;
+            }[];
         };
         InstalledPackage: {
             name: string;
@@ -500,11 +690,7 @@ export interface components {
         Finding: {
             /** @description The CVE, or the advisory of the vendor when it names none. */
             id: string;
-            /**
-             * @description The word of the vendor. `unknown` when it gives none.
-             * @enum {string}
-             */
-            severity: "critical" | "high" | "medium" | "low" | "negligible" | "unknown";
+            severity: components["schemas"]["Severity"];
             /** @description The CVSS score. `null` when nobody gives one. */
             score: number | null;
             is_exploited: boolean;
@@ -728,6 +914,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description `invalid_request`: a parameter is unknown or not readable. */
+        InvalidFilter: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description `signed_out`: there is no session, or it ended. */
         SignedOut: {
             headers: {
@@ -783,7 +978,19 @@ export interface components {
             };
         };
     };
-    parameters: never;
+    parameters: {
+        /** @description `main_list`, also without this parameter: each open Finding. `needs_attention`: only the vulnerabilities that are critical or actively exploited. Each new state of a Finding gets its own value. */
+        FindingState: "main_list" | "needs_attention";
+        /** @description Only Findings with this word of the vendor. */
+        FindingSeverity: components["schemas"]["Severity"];
+        FindingIsExploited: boolean;
+        /** @description The `id` of a system in the answer, for example `ubuntu-24.04`. One that no Machine has gives an empty list. */
+        FindingSystem: string;
+        /** @description A part of the ID, or a part of the name of a source package or of an installed one, which gives each Finding of the source package. A whole ID finds only this one, and no longer one. Small and capital letters are the same, and spaces around it do not count. */
+        FindingSearch: string;
+        /** @description From 1. A page after the last one gives the last one. */
+        ListPage: number;
+    };
     requestBodies: never;
     headers: {
         /** @description Always `no-store`. */
@@ -1344,6 +1551,120 @@ export interface operations {
             401: components["responses"]["SignedOut"];
             403: components["responses"]["Forbidden"];
             /** @description `not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listFindingsByVulnerability: {
+        parameters: {
+            query?: {
+                /** @description `main_list`, also without this parameter: each open Finding. `needs_attention`: only the vulnerabilities that are critical or actively exploited. Each new state of a Finding gets its own value. */
+                state?: components["parameters"]["FindingState"];
+                /** @description Only Findings with this word of the vendor. */
+                severity?: components["parameters"]["FindingSeverity"];
+                is_exploited?: components["parameters"]["FindingIsExploited"];
+                /** @description The `id` of a system in the answer, for example `ubuntu-24.04`. One that no Machine has gives an empty list. */
+                system?: components["parameters"]["FindingSystem"];
+                /** @description A part of the ID, or a part of the name of a source package or of an installed one, which gives each Finding of the source package. A whole ID finds only this one, and no longer one. Small and capital letters are the same, and spaces around it do not count. */
+                search?: components["parameters"]["FindingSearch"];
+                /** @description Only this group. */
+                group?: components["schemas"]["FindingGroup"];
+                /** @description Only with `group`. The vulnerabilities of the row `many` with this source package, each one as its own row. */
+                source_package?: string;
+                /** @description From 1. A page after the last one gives the last one. */
+                page?: components["parameters"]["ListPage"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page with at most 25 rows. The other parts are about the whole list. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingsByVulnerability"];
+                };
+            };
+            400: components["responses"]["InvalidFilter"];
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listFindingsByMachine: {
+        parameters: {
+            query?: {
+                /** @description `main_list`, also without this parameter: each open Finding. `needs_attention`: only the vulnerabilities that are critical or actively exploited. Each new state of a Finding gets its own value. */
+                state?: components["parameters"]["FindingState"];
+                /** @description Only Findings with this word of the vendor. */
+                severity?: components["parameters"]["FindingSeverity"];
+                is_exploited?: components["parameters"]["FindingIsExploited"];
+                /** @description The `id` of a system in the answer, for example `ubuntu-24.04`. One that no Machine has gives an empty list. */
+                system?: components["parameters"]["FindingSystem"];
+                /** @description A part of the ID, or a part of the name of a source package or of an installed one, which gives each Finding of the source package. A whole ID finds only this one, and no longer one. Small and capital letters are the same, and spaces around it do not count. */
+                search?: components["parameters"]["FindingSearch"];
+                /** @description From 1. A page after the last one gives the last one. */
+                page?: components["parameters"]["ListPage"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page with at most 25 Machines. The other parts are about the whole list. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingsByMachine"];
+                };
+            };
+            400: components["responses"]["InvalidFilter"];
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getVulnerability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The CVE, or the advisory of the vendor when it names none. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Its numbers without a filter, and the word of each vendor. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VulnerabilityDetail"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            /** @description `not_found`: no Machine has this vulnerability, or the ID has other signs than an ID. */
             404: {
                 headers: {
                     [name: string]: unknown;

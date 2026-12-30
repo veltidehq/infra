@@ -26,6 +26,7 @@ pub use assessed::Gap;
 pub use package_lists::{PackageLists, package_lists};
 pub use reports::{ReportSaved, is_report_due, move_report, save};
 pub use software::{Installed, Software, machines_with_report, software};
+pub use systems::{SystemRelease, release_of};
 
 // The web interface waits 5 s for an answer. The check of the session and the one of the Machine need time before this.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);

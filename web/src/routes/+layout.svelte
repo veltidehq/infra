@@ -4,6 +4,7 @@
 	import { tick, untrack } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
+	import { AttentionStatus, setAttentionStatus } from '#lib/attention.svelte.js';
 	import { MachineStatus, setMachineStatus } from '#lib/machines.svelte.js';
 	import { ServerStatus } from '#lib/server-status.svelte.js';
 	import { SessionStatus, setSessionStatus } from '#lib/session.svelte.js';
@@ -12,8 +13,11 @@
 	import SignIn from '#lib/shell/SignIn.svelte';
 	import { DETAIL_TITLE, PAGE_TITLE, focusTitle, isControlFocused } from '#lib/shell/titles.js';
 	import { text } from '#lib/text.js';
+	import { isWhole, readFilter } from './findings/filter';
 
 	const ASK_EVERY_MS = 30_000;
+	/** Each question for it reads the Findings of all Machines. */
+	const ASK_FOR_ATTENTION_MS = 60_000;
 
 	let { children } = $props();
 	const server = new ServerStatus();
@@ -21,6 +25,8 @@
 	setSessionStatus(session);
 	const machines = new MachineStatus();
 	setMachineStatus(machines);
+	const attention = new AttentionStatus();
+	setAttentionStatus(attention);
 	let hasShownShell = $state(false);
 	let signOutFailures = $state(0);
 	const skipLinks = [
@@ -32,6 +38,13 @@
 		if (document.visibilityState !== 'visible') return;
 		server.ask();
 		askForMachines();
+	}
+
+	/** For the badge. The page Findings has the number in its own answer, unless it shows only a part of the list. */
+	function askForAttention() {
+		const isOnFindings = page.route.id?.startsWith('/findings');
+		const asksItself = isOnFindings && isWhole(readFilter(page.url.searchParams));
+		if (session.current && !asksItself && document.visibilityState === 'visible') attention.ask();
 	}
 
 	/**
@@ -61,6 +74,7 @@
 		server.ask();
 		session.ask();
 		askForMachines();
+		askForAttention();
 		// A row that opened still has the focus, unless a narrow window hides the list.
 		if (type !== 'enter' && !isControlFocused()) focusTitle(PAGE_TITLE, DETAIL_TITLE);
 	});
@@ -69,16 +83,29 @@
 	});
 	const isOpen = $derived(Boolean(session.current));
 	$effect(() => {
-		if (isOpen) untrack(askForMachines);
-		else machines.forget();
+		if (isOpen) {
+			untrack(askForMachines);
+			untrack(askForAttention);
+		} else {
+			machines.forget();
+			attention.forget();
+		}
 	});
 	$effect(() => {
-		const timer = setInterval(askWhenVisible, ASK_EVERY_MS);
-		return () => clearInterval(timer);
+		const timers = [
+			setInterval(askWhenVisible, ASK_EVERY_MS),
+			setInterval(askForAttention, ASK_FOR_ATTENTION_MS)
+		];
+		return () => timers.forEach(clearInterval);
 	});
 </script>
 
-<svelte:document onvisibilitychange={askWhenVisible} />
+<svelte:document
+	onvisibilitychange={() => {
+		askWhenVisible();
+		askForAttention();
+	}}
+/>
 
 {#if session.closed}
 	<SignIn closed={session.closed} takesFocus={hasShownShell} onsignin={signIn} />
@@ -92,7 +119,12 @@
 		</a>
 	{/each}
 	<div class="flex min-h-dvh">
-		<Sidebar session={session.current} machinesToCheck={machines.toCheck} onsignout={signOut} />
+		<Sidebar
+			session={session.current}
+			machinesToCheck={machines.toCheck}
+			needAttention={attention.count}
+			onsignout={signOut}
+		/>
 		<div class="flex min-w-0 flex-1 flex-col">
 			<p role="status" class="sr-only">
 				{server.hasReturned && !session.cause ? text.server.returned : ''}

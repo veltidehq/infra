@@ -16,7 +16,7 @@
 		list?: Snippet;
 		/** The rows open nothing, so a narrow window shows the list and then the detail. */
 		hasClosedRows?: boolean;
-		listWidth?: 'lg:w-list' | 'lg:w-list-history';
+		listWidth?: 'lg:w-list' | 'lg:w-list-history' | 'lg:w-list-wide';
 		children: Snippet;
 	}
 	let {

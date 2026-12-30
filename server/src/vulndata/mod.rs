@@ -11,6 +11,7 @@ mod matching;
 mod package;
 mod program;
 mod results;
+mod vendor;
 mod versions;
 
 use std::fmt;
@@ -35,6 +36,7 @@ pub use assessment::{Assessment, PackageAnswer, source_in_data};
 pub use found::{FixState, Severity, Vulnerability};
 pub use package::SourceInData;
 pub use program::{RUN_LIMITED, become_program};
+pub use vendor::Vendor;
 pub use versions::DataActivated;
 
 /// The settings of this module, which `main` checked.

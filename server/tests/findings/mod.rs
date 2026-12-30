@@ -7,6 +7,7 @@ use crate::TestResult;
 use crate::vulnerability_data::Site;
 use crate::vulnerability_data::reported::package;
 
+mod browse;
 mod changes;
 mod measured;
 mod moved;

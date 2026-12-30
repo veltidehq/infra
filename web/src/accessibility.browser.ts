@@ -123,6 +123,7 @@ for (const theme of ['light', 'dark']) {
 			const isOneColumn = size.width < 1024;
 			const start = [
 				'Home',
+				'Findings',
 				'Machines',
 				'History',
 				'Settings',

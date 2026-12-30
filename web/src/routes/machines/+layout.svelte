@@ -9,6 +9,7 @@
 	import { getMachineStatus } from '#lib/machines.svelte.js';
 	import { getSessionStatus } from '#lib/session.svelte.js';
 	import Columns from '#lib/shell/Columns.svelte';
+	import DataLine from '#lib/shell/DataLine.svelte';
 	import ErrorPage from '#lib/shell/ErrorPage.svelte';
 	import SpokenWords from '#lib/shell/SpokenWords.svelte';
 	import { DETAIL_TITLE, PAGE_TITLE, focusTitle } from '#lib/shell/titles.js';
@@ -19,7 +20,6 @@
 	import Filters from './Filters.svelte';
 	import { type Tab, tabOf } from './[id]/tabs';
 	import MachineList from './MachineList.svelte';
-	import NoData from './NoData.svelte';
 	import { OpenMachine, setOpenMachine } from './open-machine.svelte.js';
 	import { type Filter, changesOf, fits, groupsOf, queryOf, readFilter } from './rows';
 
@@ -217,7 +217,7 @@
 	>
 		{#snippet list()}
 			<SpokenWords spoken={said} />
-			<NoData />
+			<DataLine />
 			{#if shown?.length}
 				<Filters {filter} {empty} onchange={changeFilter} />
 			{/if}

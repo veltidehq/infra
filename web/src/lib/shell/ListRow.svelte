@@ -9,10 +9,14 @@
 		/** The part of the address after `?`. */
 		query?: string;
 		title: string;
+		/** An ID after the title, in a lighter colour. */
+		id?: string;
+		/** A number at the right, for example "20 Machines". */
+		count?: string;
 		secondLine: string | Snippet;
 		isSelected: boolean;
 	}
-	let { path, query = '', title, secondLine, isSelected }: Props = $props();
+	let { path, query = '', title, id, count, secondLine, isSelected }: Props = $props();
 </script>
 
 <!-- Safari does not focus a link on a click, and a row that opens must keep the focus. -->
@@ -21,10 +25,25 @@
 	href="{resolve(path)}{query && `?${query}`}"
 	onclick={(event) => event.currentTarget.focus({ preventScroll: true })}
 	aria-current={isSelected ? 'true' : undefined}
-	class="group relative block px-list-gutter py-row-y -outline-offset-2 duration-160 before:absolute before:inset-x-list-gutter before:top-0 before:border-t before:border-rule hover:bg-row-hover motion-safe:transition-colors lg:aria-[current]:bg-forest lg:aria-[current]:text-on-forest lg:aria-[current]:outline-lime lg:aria-[current]:before:hidden"
+	class="group relative flex flex-wrap items-start gap-x-4 px-list-gutter py-row-y -outline-offset-2 duration-160 before:absolute before:inset-x-list-gutter before:top-0 before:border-t before:border-rule hover:bg-row-hover motion-safe:transition-colors lg:aria-[current]:bg-forest lg:aria-[current]:text-on-forest lg:aria-[current]:outline-lime lg:aria-[current]:before:hidden"
 >
-	<span class="block text-row-title wrap-anywhere">{title}</span>
-	<span class="mt-1 block text-second-line text-text-2 lg:group-aria-[current]:text-sage">
-		{#if typeof secondLine === 'string'}{secondLine}{:else}{@render secondLine()}{/if}
+	<!-- In a narrow window, the number goes below the words. -->
+	<span class="block min-w-0 flex-1 basis-40">
+		<span class="block text-row-title wrap-anywhere">
+			{title}
+			{#if id}
+				<span class="font-normal text-text-3 lg:group-aria-[current]:text-sage">{id}</span>
+			{/if}
+		</span>
+		<span class="mt-1 block text-second-line text-text-2 lg:group-aria-[current]:text-sage">
+			{#if typeof secondLine === 'string'}{secondLine}{:else}{@render secondLine()}{/if}
+		</span>
 	</span>
+	{#if count}
+		<span
+			class="shrink-0 text-second-line text-text-2 max-sm:mt-1 lg:group-aria-[current]:text-sage-hi"
+		>
+			{count}
+		</span>
+	{/if}
 </a>

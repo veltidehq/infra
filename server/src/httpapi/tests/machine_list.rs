@@ -16,13 +16,20 @@ const FINDINGS_PAGE: &str = "/api/v1/machines/019b5000-0000-7000-8000-0000000000
 const UPDATES: &str = "/api/v1/machines/019b5000-0000-7000-8000-000000000001/updates";
 const UPDATE_PAGE: &str = "/api/v1/machines/019b5000-0000-7000-8000-000000000001/updates/findings?name=linux&architecture=amd64";
 
-const OPERATIONS_ABOUT_MACHINES: [(Method, &str); 10] = [
+const BY_VULNERABILITY: &str = "/api/v1/findings/by-vulnerability?state=needs_attention&severity=high&is_exploited=true&system=ubuntu-24.04&search=libssl&group=exploited&source_package=linux&page=2";
+const BY_MACHINE: &str = "/api/v1/findings/by-machine?system=rocky-9&page=2";
+const VULNERABILITY: &str = "/api/v1/vulnerabilities/CVE-2024-53104";
+
+const OPERATIONS_ABOUT_MACHINES: [(Method, &str); 13] = [
     (Method::GET, MACHINES),
     (Method::GET, INVENTORY),
     (Method::GET, FINDINGS),
     (Method::GET, FINDINGS_PAGE),
     (Method::GET, UPDATES),
     (Method::GET, UPDATE_PAGE),
+    (Method::GET, BY_VULNERABILITY),
+    (Method::GET, BY_MACHINE),
+    (Method::GET, VULNERABILITY),
     (Method::DELETE, MACHINE),
     (Method::DELETE, IDENTITY),
     (Method::POST, REPLACEMENT),
@@ -156,5 +163,33 @@ async fn a_page_of_findings_that_infra_cannot_read_is_refused_before_the_databas
         let request = api_request(Method::GET, &path, &[], None);
         let answer = api.clone().oneshot(request).await.unwrap();
         assert_eq!(refusal(answer).await, *expected, "{query}");
+    }
+}
+
+/// Without a question to the database, which is away.
+#[tokio::test(start_paused = true)]
+async fn a_filter_of_the_findings_that_infra_cannot_read_is_refused_before_the_database() {
+    let api = api_for_administrator(1);
+    for query in [
+        "by-vulnerability?severity=red",
+        "by-vulnerability?source_package=linux",
+        "by-vulnerability?tag=web",
+        "by-machine?group=high",
+        "by-machine?page=0",
+    ] {
+        let path = format!("/api/v1/findings/{query}");
+        let request = api_request(Method::GET, &path, &[], None);
+        let answer = api.clone().oneshot(request).await.unwrap();
+        assert_eq!(
+            refusal(answer).await,
+            refused(400, "invalid_request"),
+            "{query}"
+        );
+    }
+    for id in ["CVE%201", "%00", "%FF", "%2F"] {
+        let path = format!("/api/v1/vulnerabilities/{id}");
+        let request = api_request(Method::GET, &path, &[], None);
+        let answer = api.clone().oneshot(request).await.unwrap();
+        assert_eq!(refusal(answer).await, refused(404, "not_found"), "{id}");
     }
 }

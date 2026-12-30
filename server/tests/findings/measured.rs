@@ -50,6 +50,36 @@ impl Site {
         Ok((slowest, length))
     }
 
+    /// The page Findings. After a start, the first request reads each list, and it can be too late for its limit with real data.
+    async fn measure_all_machines(&mut self) -> TestResult {
+        let by_cve = "/api/v1/findings/by-vulnerability";
+        for attempt in 1.. {
+            let begin = Instant::now();
+            let status = self.browser.get(by_cve).await?.status;
+            println!(
+                "{by_cve}: request {attempt} after the start: {:?}, {status}",
+                begin.elapsed()
+            );
+            if status == 200 {
+                break;
+            }
+            assert!(attempt < 4, "{by_cve}: no request helps the next one");
+        }
+        for path in [
+            by_cve,
+            &format!("{by_cve}?search=libssl"),
+            &format!("{by_cve}?system=ubuntu-24.04&severity=medium&page=2"),
+            &format!("{by_cve}?group=medium&source_package=linux"),
+            "/api/v1/findings/by-machine",
+            "/api/v1/vulnerabilities/CVE-2024-53104",
+        ] {
+            let (time, length) = self.time_of(path).await?;
+            println!("{path}: {time:?}, {length} bytes");
+            assert!(time < ANSWER_LIMIT, "{path}: {time:?}");
+        }
+        Ok(())
+    }
+
     /// Call it after the first evaluation of all 1,000 Machines.
     pub async fn measure_findings(&mut self, is_real: bool) -> TestResult {
         println!("{}", self.infra.database.text(COUNTS).await?);
@@ -83,6 +113,7 @@ impl Site {
             println!("{path}: {time:?}, {length} bytes");
             assert!(time < ANSWER_LIMIT, "{path}: {time:?}");
         }
+        self.measure_all_machines().await?;
         if is_real {
             let pool = &self.infra.database.pool;
             pool.execute(sqlx::raw_sql(OTHER_FORMS)).await?;

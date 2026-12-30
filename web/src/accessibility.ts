@@ -26,7 +26,7 @@ export async function expectNoFailure(page: Page, state: string) {
 /** The names in Tab order. Each stop must have a visible ring and a target of 24px or more. */
 export async function tabThrough(page: Page): Promise<string[]> {
 	const names: string[] = [];
-	for (let step = 0; step < 15; step += 1) {
+	for (let step = 0; step < 20; step += 1) {
 		await page.keyboard.press('Tab');
 		const focus = await describeFocus(page);
 		if (!focus) return names;

@@ -1,5 +1,11 @@
 // The words for Findings, their fix, the offered updates, and what is not assessed.
-import type { Finding, FindingGroup, PackageFindings } from './api/client.js';
+import type {
+	Finding,
+	FindingGroup,
+	Fixes,
+	PackageFindings,
+	VulnerabilityDetail
+} from './api/client.js';
 import {
 	type AnyReason,
 	type MissingReason,
@@ -10,6 +16,14 @@ import {
 
 const ofFindings = (count: number) =>
 	count === 1 ? '1 Finding' : `${countInWords(count)} Findings`;
+const ofVulnerabilities = (count: number) =>
+	count === 1 ? '1 vulnerability' : `${countInWords(count)} vulnerabilities`;
+const ofMachines = (count: number) =>
+	count === 1 ? '1 Machine' : `${countInWords(count)} Machines`;
+const fixedInWords = ({ available }: Fixes, count: number) =>
+	available === count ? 'an update fixes all' : `an update fixes ${countInWords(available)}`;
+const separated = (count: string, fixes: Fixes, all: number) =>
+	fixes.available ? `${count} · ${fixedInWords(fixes, all)}` : count;
 
 export const findingWords = {
 	tabs: {
@@ -60,12 +74,8 @@ export const findingWords = {
 		failed: 'Infra cannot show the Findings.'
 	},
 	/** "linux · 212 Findings · an update fixes 180" */
-	collapsed: (count: number, fixes: PackageFindings['fixes']) => {
-		const { available } = fixes;
-		const fixed =
-			available === count ? 'an update fixes all' : `an update fixes ${countInWords(available)}`;
-		return available ? `${ofFindings(count)} · ${fixed}` : ofFindings(count);
-	},
+	collapsed: (count: number, fixes: PackageFindings['fixes']) =>
+		separated(ofFindings(count), fixes, count),
 	more: 'Show more',
 	pageFailed: 'Infra cannot show these Findings.',
 
@@ -94,4 +104,134 @@ export function notAssessedSentence(gaps: { reason: AnyReason; count: number }[]
 	const count = gaps.reduce((sum, gap) => sum + gap.count, 0);
 	const reasons = gaps.map((gap) => notAssessedInWords[gap.reason](gap.count)).join(', ');
 	return `${count === 1 ? '1 package is' : `${countInWords(count)} packages are`} not assessed: ${reasons}.`;
+}
+
+/** The words of the page Findings, about all Machines. */
+export const browseWords = {
+	title: 'Findings',
+	summary: 'What to fix first, and where.',
+	numbers: (counts: { vulnerabilities: number; machines: number; need_attention: number }) => {
+		const all = `${ofVulnerabilities(counts.vulnerabilities)} on ${ofMachines(counts.machines)}.`;
+		if (!counts.need_attention) return `${all} None needs attention.`;
+		return `${all} ${browseWords.needAttention(counts.need_attention)}.`;
+	},
+	/** Also a part of the name of the item in the sidebar, after "Findings, ". */
+	needAttention: (count: number) =>
+		count === 1 ? '1 needs attention' : `${countInWords(count)} need attention`,
+	detailTitle: 'What this page shows',
+	detail:
+		'Open a vulnerability to see the severity of each vendor, its next step and its Machines. A vulnerability needs attention when it is critical or actively exploited.',
+	by: { label: 'Order the Findings', cve: 'By CVE', machine: 'By Machine' },
+	order: {
+		cve: 'Actively exploited first, then the severity, then the number of Machines.',
+		machine:
+			'The Machine with the most critical or actively exploited Findings is first. Then the number of all its Findings decides.'
+	},
+	filters: {
+		state: 'State',
+		states: { 'main-list': 'Main List', 'needs-attention': 'Needs attention' },
+		severity: 'Severity',
+		exploited: 'Actively exploited',
+		exploitedOnes: { all: 'All', yes: 'Yes', no: 'No' },
+		system: 'System',
+		all: 'All',
+		search: 'Find a CVE or package',
+		noMatch: (search: string) => `No vulnerabilities match “${search}”.`,
+		clearSearch: 'Clear search',
+		noneFits: 'No vulnerability fits these filters.',
+		clear: 'Clear the filters',
+		onlyGroup: (group: FindingGroup) => `Only the group ${findingWords.groups[group]}.`,
+		allGroups: 'Show all groups'
+	},
+	none: 'Infra knows no open vulnerability in the packages that it assesses.',
+	noMachines: 'No Machines yet.',
+	openMachines: 'Open Machines',
+	/** Both are about the whole install, and unknown is never good. */
+	notAssessed: (count: number) =>
+		count === 1
+			? '1 Machine is not assessed. Its vulnerabilities are unknown, not absent.'
+			: `${countInWords(count)} Machines are not assessed. Their vulnerabilities are unknown, not absent.`,
+	waiting: (count: number) =>
+		count === 1
+			? '1 Machine waits for its first match.'
+			: `${countInWords(count)} Machines wait for their first match.`,
+	onlyWithFix: 'This vendor lists only vulnerabilities that have a fix.',
+	vulnerabilities: ofVulnerabilities,
+	machines: ofMachines,
+	findings: ofFindings,
+	/** "linux, kernel, linux-aws and 4 more" */
+	packages: (names: string[]) => {
+		const [shown, rest] = [names.slice(0, MOST_PACKAGES).join(', '), names.length - MOST_PACKAGES];
+		return rest > 0 ? `${shown} and ${countInWords(rest)} more` : shown;
+	},
+	/** "linux · 212 vulnerabilities · an update fixes 180", without the name. */
+	collapsed: (count: number, fixes: Fixes) => separated(ofVulnerabilities(count), fixes, count),
+	/** "38 more High" */
+	more: (count: number, group: FindingGroup) =>
+		`${countInWords(count)} more ${findingWords.groups[group]}`,
+	attention: (count: number) => `${countInWords(count)} critical or actively exploited`,
+	changed: 'The list changed.',
+	update: 'Update the list',
+	failed: 'Infra cannot show the Findings.',
+	pageFailed: 'Infra cannot show these vulnerabilities.',
+	pager: {
+		label: 'Pages',
+		rows: (first: number, last: number, all: number) =>
+			`Rows ${countInWords(first)}–${countInWords(last)} of ${countInWords(all)}`,
+		page: (page: number, all: number) => `page ${countInWords(page)} of ${countInWords(all)}`,
+		previous: 'Previous page',
+		next: 'Next page'
+	},
+	one: {
+		notFound: 'Infra did not find this.',
+		notFoundDetail: 'No Machine has this vulnerability now.',
+		packages: 'Packages',
+		score: 'CVSS',
+		nextStep: 'Next step',
+		foundOn: 'Found on',
+		showMachines: 'Show its Machines',
+		vendors: 'Severity for each vendor',
+		noVendors: 'Infra does not know the systems of its Machines yet.',
+		failed: 'Infra cannot show this vulnerability.'
+	},
+	vendors: {
+		ubuntu: 'Ubuntu',
+		debian: 'Debian',
+		red_hat: 'Red Hat',
+		oracle: 'Oracle',
+		amazon: 'Amazon'
+	} satisfies Record<VulnerabilityDetail['vendors'][number]['vendor'], string>
+};
+
+const MOST_PACKAGES = 3;
+
+const systems: Record<string, string> = {
+	ubuntu: 'Ubuntu',
+	debian: 'Debian',
+	rhel: 'RHEL',
+	rocky: 'Rocky Linux',
+	almalinux: 'AlmaLinux',
+	ol: 'Oracle Linux',
+	amzn: 'Amazon Linux'
+};
+/** "Rocky Linux 9". `system` is the ID in `os-release`. */
+export const systemInWords = (system: string, release: string): string =>
+	`${systems[system] ?? system} ${release}`;
+
+const exceptions: Record<Finding['fix'], string> = {
+	available: 'with an update',
+	held: 'blocked by a hold',
+	not_in_sources: 'not in the package sources',
+	not_released: 'not released yet',
+	refused: 'that the vendor will not fix'
+};
+/** The next step for most Machines, and then each exception with its number: "Update available · 3 blocked by a hold". */
+export function stepsInWords(fixes: Fixes): string {
+	const words = Object.keys(exceptions) as Finding['fix'][];
+	// The order of the words decides a tie, because the sort keeps it.
+	const found = words.filter((fix) => fixes[fix]).sort((one, other) => fixes[other] - fixes[one]);
+	const steps = found.map((fix, place) =>
+		place ? `${countInWords(fixes[fix])} ${exceptions[fix]}` : findingWords.fixes[fix]
+	);
+	return steps.join(' · ');
 }

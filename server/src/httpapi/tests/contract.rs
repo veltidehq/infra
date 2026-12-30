@@ -26,6 +26,9 @@ const FINDINGS: &str = "/api/v1/machines/{id}/findings";
 const FINDINGS_PAGE: &str = "/api/v1/machines/{id}/findings/page";
 const UPDATES: &str = "/api/v1/machines/{id}/updates";
 const UPDATE_PAGE: &str = "/api/v1/machines/{id}/updates/findings";
+const BY_VULNERABILITY: &str = "/api/v1/findings/by-vulnerability";
+const BY_MACHINE: &str = "/api/v1/findings/by-machine";
+const VULNERABILITY: &str = "/api/v1/vulnerabilities/{id}";
 const MACHINE: &str = "/api/v1/machines/{id}";
 const IDENTITY: &str = "/api/v1/machines/{id}/identity";
 const REPLACEMENT: &str = "/api/v1/machines/{id}/replacement";
@@ -87,6 +90,9 @@ fn each_operation_declares_its_access() {
         FINDINGS_PAGE,
         UPDATES,
         UPDATE_PAGE,
+        BY_VULNERABILITY,
+        BY_MACHINE,
+        VULNERABILITY,
     ] {
         let expected = ("GET", path, &limited(access("view", false)));
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
@@ -127,6 +133,9 @@ fn each_change_declares_its_action() {
         ("GET", FINDINGS_PAGE, None),
         ("GET", UPDATES, None),
         ("GET", UPDATE_PAGE, None),
+        ("GET", BY_VULNERABILITY, None),
+        ("GET", BY_MACHINE, None),
+        ("GET", VULNERABILITY, None),
         ("DELETE", IDENTITY, Some("agent_revoked")),
         ("DELETE", MACHINE, Some("machine_removed")),
         ("POST", REPLACEMENT, Some("record_continued")),
@@ -236,8 +245,9 @@ fn the_server_enforces_what_the_contract_declares() {
         let is_list = operation.path == "/api/v1/history-entries";
         let is_create = (&*operation.method, &*operation.path) == ("POST", PROOFS);
         let is_withdraw = operation.path == PROOF;
-        let is_about_a_machine = operation.path.starts_with(MACHINE);
-        let is_page = [FINDINGS_PAGE, UPDATE_PAGE].contains(&&*operation.path);
+        let is_about_one = operation.path.starts_with(MACHINE) || operation.path == VULNERABILITY;
+        let is_page =
+            [FINDINGS_PAGE, UPDATE_PAGE, BY_VULNERABILITY, BY_MACHINE].contains(&&*operation.path);
         let is_yes = (&*operation.method, &*operation.path) == ("POST", REPLACEMENT);
         let needs_permission = openapi::PERMISSIONS.contains(&&*access.permission);
         for (is_possible, status, code) in [
@@ -249,7 +259,7 @@ fn the_server_enforces_what_the_contract_declares() {
             (is_sign_in || is_list, 400, "invalid_request"),
             (is_create || is_withdraw, 400, "invalid_request"),
             (is_create, 400, "end_not_permitted"),
-            (is_withdraw || is_about_a_machine, 404, "not_found"),
+            (is_withdraw || is_about_one, 404, "not_found"),
             (is_yes || is_page, 400, "invalid_request"),
             (is_yes, 409, "replacement_not_open"),
             (is_sign_in, 401, "sign_in_refused"),

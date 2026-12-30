@@ -1,4 +1,4 @@
-// The words about the Vulnerability Data, in Settings and on the page Machines. A part of `text.ts`.
+// The words about the Vulnerability Data, in Settings and on the pages Machines and Findings. A part of `text.ts`.
 import type { VulnerabilityData } from './api/client.js';
 
 export type DataCheckResult = NonNullable<VulnerabilityData['last_check']>['result'];
@@ -38,7 +38,7 @@ export const dataWords = {
 		failed: 'The check failed on the Server. The log of the Server has the cause.'
 	} satisfies Record<DataCheckResult, string>,
 
-	/** On the page Machines. */
+	/** On the pages Machines and Findings. */
 	missing: 'No Vulnerability Data yet. Nothing is assessed.',
 	open: 'Open its settings',
 	ask: 'Ask an Administrator.',

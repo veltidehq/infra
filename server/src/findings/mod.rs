@@ -1,17 +1,26 @@
 //! The Findings of each Machine: the two jobs that match and evaluate one Machine or all of them, and the answers for the
-//! pages.
+//! pages of a Machine and for the page Findings.
 
 mod answer;
 mod assessments;
+mod browse;
+mod browse_answer;
+mod browse_forms;
 mod evaluate;
+mod filter;
 mod fix;
 mod forms;
 mod groups;
 mod jobs;
 mod lists;
+mod machine_set;
+mod moment;
+mod overview;
 mod rows;
 mod saved;
+mod short_lists;
 mod turns;
+mod vulnerability;
 
 use std::fmt;
 use std::time::Duration;
@@ -19,7 +28,7 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::time::timeout;
@@ -28,6 +37,7 @@ use crate::history::Reason;
 use crate::inventory;
 use crate::machines;
 use crate::vulndata;
+use short_lists::ShortLists;
 
 pub use assessments::{MachineAssessment, assessments};
 pub use jobs::workers;
@@ -41,6 +51,8 @@ pub enum Error {
     /// A parameter that is not readable.
     InvalidRequest,
     NoMachine,
+    /// No Machine has this vulnerability.
+    NoVulnerability,
     Machines(machines::Error),
     /// The cause for the log, without data of a report.
     Database(String),
@@ -54,6 +66,7 @@ impl fmt::Display for Error {
         match self {
             Self::InvalidRequest => formatter.write_str("the request is not readable"),
             Self::NoMachine => formatter.write_str("no Machine has this ID"),
+            Self::NoVulnerability => formatter.write_str("no Machine has this vulnerability"),
             Self::Machines(error) => error.fmt(formatter),
             Self::Database(cause) => write!(formatter, "the database failed: {cause}"),
             Self::Inventory(error) => error.fmt(formatter),
@@ -115,6 +128,11 @@ impl IntoResponse for Error {
                 "not_found",
                 "Infra has no Machine with this ID.",
             ),
+            Self::NoVulnerability => (
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Infra found this vulnerability on no Machine.",
+            ),
             Self::Machines(error) => return error.into_response(),
             Self::Inventory(error) => return error.into_response(),
             Self::Data(_) | Self::Jobs(_) | Self::Database(_) => {
@@ -148,6 +166,13 @@ pub fn api_routes() -> Router<PgPool> {
         .route("/machines/{id}/findings/page", get(answer::findings_page))
         .route("/machines/{id}/updates", get(answer::updates))
         .route("/machines/{id}/updates/findings", get(answer::update_page))
+        .route(
+            "/findings/by-vulnerability",
+            get(browse_answer::by_vulnerability),
+        )
+        .route("/findings/by-machine", get(browse_answer::by_machine))
+        .route("/vulnerabilities/{id}", get(vulnerability::vulnerability))
+        .layer(Extension(ShortLists::default()))
 }
 
 #[cfg(test)]
@@ -156,5 +181,8 @@ pub use assessments::examples as assessment_examples;
 /// Each value of each answer for a schema of the contract, for the test that compares the two.
 #[cfg(test)]
 pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
-    forms::tests::answer_examples()
+    let examples = forms::tests::answer_examples().into_iter();
+    examples
+        .chain(browse_answer::tests::answer_examples())
+        .collect()
 }

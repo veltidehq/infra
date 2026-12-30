@@ -50,6 +50,26 @@ pub fn vendors_of(system: &System) -> Option<&'static [&'static str]> {
     Some(vendors)
 }
 
+/// The system and its release as the vendors count them, for example `ubuntu 24.04` and `rocky 9`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SystemRelease {
+    pub system: String,
+    pub release: String,
+}
+
+/// `None` for a system that Infra does not support, and for one without a version.
+pub fn release_of(system: &System) -> Option<SystemRelease> {
+    vendors_of(system)?;
+    // Only a release of Ubuntu has two numbers.
+    let numbers = if system.id == "ubuntu" { 2 } else { 1 };
+    let release: Vec<_> = system.version.split('.').take(numbers).collect();
+    let is_number = |one: &&str| !one.is_empty() && one.bytes().all(|sign| sign.is_ascii_digit());
+    release.iter().all(is_number).then(|| SystemRelease {
+        system: system.id.clone(),
+        release: release.join("."),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +117,37 @@ mod tests {
         ] {
             let expected = Some(CannotUpdate::UnsupportedSystem);
             assert_eq!(cannot_update(&system(id, version)), expected, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_release_is_the_one_of_the_vendor() {
+        let release = |id: &str, version: &str| {
+            let release = release_of(&system(id, version));
+            release.map(|one| format!("{} {}", one.system, one.release))
+        };
+        for (id, version, expected) in [
+            ("ubuntu", "24.04", "ubuntu 24.04"),
+            ("ubuntu", "24.04.1", "ubuntu 24.04"),
+            ("debian", "13", "debian 13"),
+            ("debian", "12.5", "debian 12"),
+            ("rhel", "8.10", "rhel 8"),
+            ("rocky", "9.9", "rocky 9"),
+            ("almalinux", "10.3", "almalinux 10"),
+            ("ol", "9.9", "ol 9"),
+            ("amzn", "2023", "amzn 2023"),
+        ] {
+            let found = release(id, version);
+            assert_eq!(found.as_deref(), Some(expected), "{id} {version}");
+        }
+        for (id, version) in [
+            ("fedora", "43"),
+            ("rocky", "7"),
+            ("debian", ""),
+            ("debian", "sid"),
+            ("ubuntu", "24."),
+        ] {
+            assert_eq!(release(id, version), None, "{id} {version}");
         }
     }
 
