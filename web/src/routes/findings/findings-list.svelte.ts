@@ -51,6 +51,8 @@ export class FindingsList {
 	shown = $state.raw<Shown>();
 	/** The last useful answer to the same question. It gives the numbers. */
 	latest = $state.raw<Shown>();
+	/** The last useful answer to any question. What it says about the whole install stays when a later one fails. */
+	last = $state.raw<Shown>();
 	/** The person waits for another list. */
 	isOpening = $state(false);
 	/** The tries for the list that the person wants, which all failed. */
@@ -77,12 +79,14 @@ export class FindingsList {
 		if (question !== this.#questions || !this.#isAlive) return undefined;
 		this.isOpening = false;
 		if (list) {
-			this.shown = this.latest = list;
+			this.shown = this.latest = this.last = list;
 			this.failures = 0;
 		} else {
 			// The rows from before belong to another filter.
 			this.shown = this.latest = undefined;
 			this.failures += 1;
+			// The layout leaves the number of the whole list to this page.
+			if (isWhole(filter) && this.#session.current) this.#attention.ask();
 		}
 		return list;
 	}
@@ -98,7 +102,7 @@ export class FindingsList {
 		const question = ++this.#questions;
 		const list = await this.#ask(this.shown.filter, question);
 		if (!list || question !== this.#questions || !this.#isAlive) return;
-		this.latest = list;
+		this.latest = this.last = list;
 		// An empty list has no row that can move.
 		if (!list.answer.row_count || !this.shown?.answer.row_count || !this.hasChanged)
 			this.shown = list;

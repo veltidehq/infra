@@ -151,7 +151,9 @@ const isMany = (data: unknown) => hasCounts(data, 'count', 'machine_count') && i
 
 const isRow = (data: unknown) =>
 	hasTexts(data, 'source_package') &&
-	(data.many === null ? isVulnerability(data.vulnerability) : isMany(data.many));
+	(data.many === null
+		? isVulnerability(data.vulnerability)
+		: data.vulnerability === null && isMany(data.many));
 
 export const isFindingsByVulnerability = (
 	data: unknown

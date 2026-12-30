@@ -1,5 +1,5 @@
 // Browser tests: WCAG rules and the Tab order on the page Findings, in both themes and at each width.
-import { expectNoFailure, tabThrough, useTheme, windows } from './accessibility';
+import { describeFocus, expectNoFailure, tabThrough, useTheme, windows } from './accessibility';
 import { assessed, known, many } from './all-findings';
 import { answers, countLimeButtons, expect, test } from './built-interface';
 import { DAY, activeSince } from './vulnerability-data';
@@ -44,6 +44,15 @@ for (const theme of ['light', 'dark']) {
 			await expect(row).toBeVisible();
 			await expect(list.getByText('The data is 9 days old.')).toBeVisible();
 			await expectState('all groups');
+			// The links after the rows, which are too many for `tabThrough`.
+			await list.getByRole('listitem').getByRole('link').last().focus();
+			for (const link of [/more Low$/, 'Next page']) {
+				await page.keyboard.press('Tab');
+				await expect(list.getByRole('link', { name: link })).toBeFocused();
+				const focus = await describeFocus(page);
+				expect(focus?.contrast, `focus ring of ${link}`).toBeGreaterThanOrEqual(3);
+				expect(focus?.size, `target size of ${link}`).toBeGreaterThanOrEqual(24);
+			}
 			await list.getByRole('button', { name: 'By CVE' }).focus();
 			await page.keyboard.press('Shift+Tab');
 			const names = await tabThroughFirst(page);

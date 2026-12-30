@@ -31,38 +31,44 @@
 	/** What the fields show. The address gets a search some time later. */
 	let filter = $state.raw(readFilter(page.url.searchParams));
 	let said = $state({ words: '', count: 0 });
-	let failure = $state<HTMLElement>();
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const shown = $derived(findings.shown);
 	/** The newest answer to the same question, which gives the numbers. */
 	const newest = $derived((findings.latest ?? shown)?.answer);
+	/** For the filters and the numbers of the whole install, which also stay beside a failure. */
+	const known = $derived(findings.last?.answer);
 	const openId = $derived(page.params.id);
 	const path = $derived<Path>(openId ? `findings/${openId}` : 'findings');
 	const query = $derived(queryOf(filter));
 	/** Without an answer about any Machine, a zero would look good. */
-	const isKnown = $derived.by(() => {
-		if (!newest) return false;
-		const { all, not_assessed, waiting } = newest.machines;
-		return newest.counts.vulnerabilities > 0 || all > not_assessed + waiting;
-	});
+	const hasNumbers = ({ counts, machines }: Shown['answer']) =>
+		counts.vulnerabilities > 0 || machines.all > machines.not_assessed + machines.waiting;
+	const isKnown = $derived(newest !== undefined && hasNumbers(newest));
 	/** The filters stay when nothing fits them, also when a filter from an address finds no Machine with an answer. */
-	const hasFilters = $derived(isKnown || (newest && newest.machines.all > 0 && !isWhole(filter)));
+	const hasFilters = $derived(
+		known && (hasNumbers(known) || (known.machines.all > 0 && !isWhole(filter)))
+	);
+	/** The filter that nothing fits. NOTE: not the one of the fields, for which Infra possibly did not answer yet. */
+	const unfit = $derived(
+		shown?.answer.row_count === 0 && !isWhole(shown.filter) ? shown.filter : undefined
+	);
 	const summary = $derived(isKnown && newest ? words.numbers(newest.counts) : words.summary);
 
 	/** Opens the list of the filter, and says its number when a person asked for it. */
 	async function open(isSaid: boolean) {
-		const isNewPage = shown && filter.page !== shown.filter.page;
+		const before = shown?.filter;
+		const isNewPage =
+			before &&
+			filter.page !== before.page &&
+			queryOf({ ...filter, page: 1 }) === queryOf({ ...before, page: 1 });
+		const focused = document.activeElement;
 		const answer = await findings.open(filter);
 		if (answer && isSaid) say(isNewPage ? pageInWords(answer) : countInWords(answer));
-	}
-
-	async function tryAgain() {
-		const hadFocus = failure?.contains(document.activeElement);
-		await open(false);
 		await tick();
-		// The button with the focus went away.
-		if (hadFocus && document.activeElement === document.body) focusTitle(PAGE_TITLE);
+		// The control with the focus went away.
+		if (focused && !focused.isConnected && document.activeElement === document.body)
+			focusTitle(PAGE_TITLE);
 	}
 
 	function countInWords({ by, answer: { counts } }: Shown): string {
@@ -137,20 +143,15 @@
 	{#snippet list()}
 		<SpokenWords spoken={said} />
 		<DataLine hasAge />
-		{#if newest?.machines.not_assessed}
-			<p class="px-list-gutter pb-4">{words.notAssessed(newest.machines.not_assessed)}</p>
+		{#if known?.machines.not_assessed}
+			<p class="px-list-gutter pb-4">{words.notAssessed(known.machines.not_assessed)}</p>
 		{/if}
-		{#if newest?.machines.waiting}
-			<p class="px-list-gutter pb-4">{words.waiting(newest.machines.waiting)}</p>
+		{#if known?.machines.waiting}
+			<p class="px-list-gutter pb-4">{words.waiting(known.machines.waiting)}</p>
 		{/if}
-		{#if newest && hasFilters}
-			<Filters
-				{filter}
-				systems={newest.systems}
-				isEmpty={shown?.answer.row_count === 0 && !isWhole(filter)}
-				onchange={changeFilter}
-			/>
-			{#if hasOnlyFixed(filter, newest.systems)}
+		{#if known && hasFilters}
+			<Filters {filter} systems={known.systems} {unfit} onchange={changeFilter} />
+			{#if hasOnlyFixed(filter, known.systems)}
 				<p class="px-list-gutter pb-4">{words.onlyWithFix}</p>
 			{/if}
 		{/if}
@@ -224,14 +225,17 @@
 				{#if isKnown && isWhole(shown.filter)}<p class="px-list-gutter">{words.none}</p>{/if}
 			{:else if findings.failures}
 				<div
-					bind:this={failure}
 					class="flex flex-wrap items-center gap-x-6 gap-y-3 bg-clay-wash px-list-gutter py-[18px]"
 				>
 					<!-- A new element makes a screen reader say the sentence again after a try that failed. -->
 					{#key findings.failures}
 						<p role="alert" class="min-w-0 flex-1 basis-40">{words.failed}</p>
 					{/key}
-					<Button variant="secondary" onclick={tryAgain} aria-disabled={findings.isOpening}>
+					<Button
+						variant="secondary"
+						onclick={() => open(false)}
+						aria-disabled={findings.isOpening}
+					>
 						{findings.isOpening ? findingWords.trying : findingWords.tryAgain}
 					</Button>
 				</div>

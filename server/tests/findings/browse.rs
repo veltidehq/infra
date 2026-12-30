@@ -14,6 +14,12 @@ const BY_CVE: &str = "/api/v1/findings/by-vulnerability";
 const BY_MACHINE: &str = "/api/v1/findings/by-machine";
 /// The state before the first evaluation of this version.
 const FORGET_THE_SYSTEMS: &str = "UPDATE findings.evaluations SET system = NULL, release = NULL";
+/// As if Infra found the vulnerabilities of the kernel on Ubuntu one day later in `openssl` alone.
+const FOUND_LATER: &str = "INSERT INTO findings.findings (machine_id, source_package, state, open_since, packages, list_id)
+    SELECT machine_id, 'openssl', state, open_since + interval '1 day', '[{\"name\": \"openssl\"}]', list_id
+    FROM findings.findings WHERE source_package = 'linux' AND packages #>> '{0,version}' = '6.8.0-31.31'";
+const FORGET_THE_LATER: &str =
+    "DELETE FROM findings.findings WHERE open_since > now() + interval '1 hour'";
 const OLD_KERNEL: &str = "6.8.0-31.31";
 
 /// Each row as `group package ID severity machines`, or as `group package count machines` for many of them.
@@ -140,6 +146,13 @@ async fn container_the_page_findings_joins_all_machines() -> TestResult {
         site.rows(filter).await?,
         ["high openssl CVE-2025-15467 high 1"]
     );
+
+    // A later Finding of the package is in a row of its own, which names only the packages that have it.
+    site.infra.database.change(FOUND_LATER).await?;
+    let filter = "search=libssl&system=ubuntu-24.04";
+    let answer = site.list(BY_CVE, filter).await?;
+    assert_eq!(answer["counts"]["vulnerabilities"], 29);
+    site.infra.database.change(FORGET_THE_LATER).await?;
 
     let opened = "group=medium&source_package=linux";
     let first = site.list(BY_CVE, opened).await?;

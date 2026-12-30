@@ -20,11 +20,13 @@ const EVALUATIONS: &str = "SELECT machine_id, state, system, release FROM findin
 const PAIRS: &str =
     "SELECT list_id, source_package, true, array_agg(machine_id) FROM findings.findings
     WHERE machine_id = ANY ($1) GROUP BY 1, 2";
+// A Machine has one row for each date of a source package, and a name in one of them is a name for all of them.
 const PAIRS_WITH_SEARCH: &str = "SELECT list_id, source_package, fits, array_agg(machine_id)
-    FROM findings.findings CROSS JOIN LATERAL (SELECT strpos(lower(source_package), $2) > 0
-        OR EXISTS (SELECT FROM jsonb_array_elements(packages) AS package
-            WHERE strpos(lower(package ->> 'name'), $2) > 0) AS fits) AS search
-    WHERE machine_id = ANY ($1) GROUP BY 1, 2, 3";
+    FROM (SELECT list_id, source_package, machine_id, bool_or(strpos(lower(source_package), $2) > 0
+            OR EXISTS (SELECT FROM jsonb_array_elements(packages) AS package WHERE strpos(lower(package ->> 'name'), $2) > 0))
+            OVER (PARTITION BY machine_id, source_package) AS fits
+        FROM findings.findings WHERE machine_id = ANY ($1)) AS finding
+    GROUP BY 1, 2, 3";
 
 pub struct Machine {
     pub id: Uuid,

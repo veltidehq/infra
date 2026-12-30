@@ -5,6 +5,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::super::filter::ListState;
 use super::super::fix::Fix;
 use super::super::groups::Group;
 use super::super::moment::Machine;
@@ -175,6 +176,14 @@ fn a_search_also_fits_a_part_of_the_id() {
     // A whole ID is not a part of 10 and 11.
     assert_eq!(found("cve-2024-1"), 1);
     assert_eq!(found("libssl"), 0);
+    // An ID that no Machine has any more is no whole one.
+    moment.ids[12] = "CVE-2024".into();
+    let filter = Filter {
+        search: Some("cve-2024".to_owned()),
+        ..first()
+    };
+    let answer = read(moment.by_vulnerability(&filter));
+    assert_eq!(answer["counts"]["vulnerabilities"], 13);
 }
 
 #[test]
@@ -189,17 +198,25 @@ fn the_machine_with_the_most_serious_findings_is_first() {
                 one["name"], one["attention_count"], one["finding_count"]
             )
         });
-        rows.collect::<Vec<_>>().join(", ").replace('"', "")
+        let rows = rows.collect::<Vec<_>>().join(", ").replace('"', "");
+        let counts = ["vulnerabilities", "findings", "machines", "need_attention"];
+        let counts = counts.map(|name| answer["counts"][name].as_u64().unwrap());
+        (rows, counts)
     };
-    assert_eq!(
-        rows(&first()),
-        "web-2 1 2, web-1 0 12, web-0 0 1, web-3 0 1, web-4 0 1"
-    );
+    let expected = "web-2 1 2, web-1 0 12, web-0 0 1, web-3 0 1, web-4 0 1";
+    assert_eq!(rows(&first()), (expected.to_owned(), [13, 17, 5, 1]));
     let high = Filter {
         severity: Some(Severity::High),
         ..first()
     };
-    assert_eq!(rows(&high), "web-2 1 1, web-0 0 1");
+    let expected = "web-2 1 1, web-0 0 1";
+    assert_eq!(rows(&high), (expected.to_owned(), [2, 2, 2, 1]));
+    let needs_attention = Filter {
+        state: ListState::NeedsAttention,
+        ..first()
+    };
+    let expected = ("web-2 1 1".to_owned(), [1, 1, 1, 1]);
+    assert_eq!(rows(&needs_attention), expected);
 }
 
 #[test]

@@ -133,6 +133,35 @@ test('11 vulnerabilities of a package are one row that opens pages of 25', async
 	await expect(inside.getByRole('link').first()).toHaveAttribute('aria-current', 'true');
 	await button.click();
 	await expect(inside).toHaveCount(0);
+	// Closed and open again, it keeps its rows.
+	await button.click();
+	await expect(inside.getByRole('listitem')).toHaveCount(30);
+});
+
+test('an open row has no CVE two times, and it starts again after other numbers', async ({
+	page,
+	server
+}) => {
+	const linux = (count: number, change: Partial<Known> = {}) =>
+		many(count, { source: 'linux', severity: 'medium', is_exploited: true, ...change });
+	plant(server, ...linux(30));
+	await openWithClock(page);
+	const button = list(page).getByRole('button', { name: /^linux · / });
+	const inside = list(page)
+		.getByRole('list', { name: /^linux · / })
+		.getByRole('listitem');
+	await button.click();
+	await expect(inside).toHaveCount(25);
+	// The first one has a lower severity now, so the next page has it again.
+	server.allFindings.findings = [...linux(30).slice(1), ...linux(1, { severity: 'low' })];
+	await list(page).getByRole('button', { name: 'Show more' }).click();
+	await expect(inside).toHaveCount(29);
+	await button.click();
+	server.allFindings.findings = linux(12);
+	await letTimePass(page, MINUTE);
+	await expect(button).toHaveText(/linux · 12 vulnerabilities/);
+	await button.click();
+	await expect(inside).toHaveCount(12);
 });
 
 test('a page has 25 rows, and "more" opens the group alone', async ({ page, server }) => {
@@ -151,6 +180,10 @@ test('a page has 25 rows, and "more" opens the group alone', async ({ page, serv
 	await expect(headings(page)).toHaveText(['High 60']);
 	await expect(title(page)).toBeFocused();
 	await expect(list(page).getByRole('status').getByText('page 2 of 3')).toHaveCount(1);
+	// Another filter is another list, so the number of its rows is the news.
+	await list(page).getByLabel('Severity', { exact: true }).selectOption('Critical');
+	await expect(list(page).getByRole('status').getByText('1 vulnerability')).toHaveCount(1);
+	await page.goBack();
 	await page.goBack();
 	await expect(headings(page)).toHaveText(['Critical 1', 'High 60']);
 
@@ -203,6 +236,22 @@ test('new numbers come in place, and another order waits for the person', async 
 	await letTimePass(page, MINUTE);
 	await expect(rows(page)).toHaveCount(3);
 	await expect(list(page).getByRole('alert')).toHaveCount(0);
+});
+
+test('the list by Machine keeps its order too', async ({ page, server }) => {
+	plant(server, known('CVE-1', { on: names.slice(0, 2) }), known('CVE-2'));
+	await openWithClock(page, '/findings?by=machine');
+	await expect(rows(page)).toHaveText([/^web-01 .* 2 Findings$/, /^web-02 .* 1 Finding$/]);
+	server.allFindings.findings.push(known('CVE-3', { on: ['web-01'] }));
+	await letTimePass(page, MINUTE);
+	await expect(rows(page)).toHaveText([/^web-01 .* 3 Findings$/, /^web-02 .* 1 Finding$/]);
+	await expect(changed(page)).toHaveCount(0);
+	server.allFindings.findings.push(...many(4, { on: ['web-02'] }));
+	await letTimePass(page, MINUTE);
+	await expectSeen(changed(page));
+	await expect(rows(page)).toHaveText([/^web-01 .* 3 Findings$/, /^web-02 .* 5 Findings$/]);
+	await update(page).click();
+	await expect(rows(page)).toHaveText([/^web-02 /, /^web-01 /]);
 });
 
 test('a first answer that fails has "Try again"', async ({ page, server }) => {

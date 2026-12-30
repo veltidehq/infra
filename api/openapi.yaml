@@ -1276,6 +1276,36 @@ components:
           type: integer
           minimum: 0
           description: The vulnerabilities that are critical or actively exploited in this list.
+    ListedSystem:
+      type: object
+      required: [id, system, release, machine_count]
+      properties:
+        id:
+          type: string
+        system:
+          type: string
+          description: The `ID` of `os-release`, for example `ubuntu`.
+        release:
+          type: string
+        machine_count:
+          type: integer
+          minimum: 1
+    MachineCounts:
+      type: object
+      description: For the whole install, not for the filter.
+      required: [all, not_assessed, waiting]
+      properties:
+        all:
+          type: integer
+          minimum: 0
+        not_assessed:
+          type: integer
+          minimum: 0
+          description: Machines without an answer for any package. Their vulnerabilities are unknown, not absent.
+        waiting:
+          type: integer
+          minimum: 0
+          description: Machines whose first match did not end yet.
     FindingsByVulnerability:
       type: object
       required: [counts, systems, machines, page, page_count, row_count, first_row, groups]
@@ -1286,35 +1316,9 @@ components:
           type: array
           description: Each supported system that a Machine has, for the filter `system`. For the whole install, not for the filter.
           items:
-            type: object
-            required: [id, system, release, machine_count]
-            properties:
-              id:
-                type: string
-              system:
-                type: string
-                description: The `ID` of `os-release`, for example `ubuntu`.
-              release:
-                type: string
-              machine_count:
-                type: integer
-                minimum: 1
+            $ref: "#/components/schemas/ListedSystem"
         machines:
-          type: object
-          description: For the whole install, not for the filter.
-          required: [all, not_assessed, waiting]
-          properties:
-            all:
-              type: integer
-              minimum: 0
-            not_assessed:
-              type: integer
-              minimum: 0
-              description: Machines without an answer for any package. Their vulnerabilities are unknown, not absent.
-            waiting:
-              type: integer
-              minimum: 0
-              description: Machines whose first match did not end yet.
+          $ref: "#/components/schemas/MachineCounts"
         page:
           type: integer
           minimum: 1
@@ -1406,35 +1410,9 @@ components:
           type: array
           description: Each supported system that a Machine has, for the filter `system`. For the whole install, not for the filter.
           items:
-            type: object
-            required: [id, system, release, machine_count]
-            properties:
-              id:
-                type: string
-              system:
-                type: string
-                description: The `ID` of `os-release`, for example `ubuntu`.
-              release:
-                type: string
-              machine_count:
-                type: integer
-                minimum: 1
+            $ref: "#/components/schemas/ListedSystem"
         machines:
-          type: object
-          description: For the whole install, not for the filter.
-          required: [all, not_assessed, waiting]
-          properties:
-            all:
-              type: integer
-              minimum: 0
-            not_assessed:
-              type: integer
-              minimum: 0
-              description: Machines without an answer for any package. Their vulnerabilities are unknown, not absent.
-            waiting:
-              type: integer
-              minimum: 0
-              description: Machines whose first match did not end yet.
+          $ref: "#/components/schemas/MachineCounts"
         page:
           type: integer
           minimum: 1

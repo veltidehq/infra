@@ -70,6 +70,20 @@ pub fn release_of(system: &System) -> Option<SystemRelease> {
     })
 }
 
+/// Each supported system with a version and its release. A new system needs a row here, and then a test asks for its vendor.
+#[cfg(test)]
+pub const RELEASES: [(&str, &str, &str); 9] = [
+    ("ubuntu", "24.04", "ubuntu 24.04"),
+    ("ubuntu", "24.04.1", "ubuntu 24.04"),
+    ("debian", "13", "debian 13"),
+    ("debian", "12.5", "debian 12"),
+    ("rhel", "8.10", "rhel 8"),
+    ("rocky", "9.9", "rocky 9"),
+    ("almalinux", "10.3", "almalinux 10"),
+    ("ol", "9.9", "ol 9"),
+    ("amzn", "2023", "amzn 2023"),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,17 +140,7 @@ mod tests {
             let release = release_of(&system(id, version));
             release.map(|one| format!("{} {}", one.system, one.release))
         };
-        for (id, version, expected) in [
-            ("ubuntu", "24.04", "ubuntu 24.04"),
-            ("ubuntu", "24.04.1", "ubuntu 24.04"),
-            ("debian", "13", "debian 13"),
-            ("debian", "12.5", "debian 12"),
-            ("rhel", "8.10", "rhel 8"),
-            ("rocky", "9.9", "rocky 9"),
-            ("almalinux", "10.3", "almalinux 10"),
-            ("ol", "9.9", "ol 9"),
-            ("amzn", "2023", "amzn 2023"),
-        ] {
+        for (id, version, expected) in RELEASES {
             let found = release(id, version);
             assert_eq!(found.as_deref(), Some(expected), "{id} {version}");
         }

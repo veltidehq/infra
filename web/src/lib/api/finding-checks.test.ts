@@ -174,6 +174,7 @@ test('a wrong part of an answer about all Machines is refused', () => {
 	for (const wrong of [
 		{ ...row, vulnerability: null },
 		{ ...row, many: undefined },
+		{ ...row, many: many.many },
 		{ ...row, vulnerability: { ...vulnerability, severity: 'red' } },
 		{ ...row, vulnerability: { ...vulnerability, source_packages: [1] } },
 		{ ...many, many: { ...many.many, fixes: {} } }

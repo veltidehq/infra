@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Extension, Query, State};
@@ -49,23 +50,28 @@ impl Moment {
         }
     }
 
-    fn overview(&self, filter: &Filter) -> Overview {
-        let fits = filter.search.iter().flat_map(|search| {
-            // A whole ID finds only itself, and not each longer one, so that a link to its Machines is right.
-            let is_whole = self.ids.iter().any(|id| id.eq_ignore_ascii_case(search));
-            let ids = self.ids.iter().map(|id| id.to_ascii_lowercase());
-            ids.map(move |id| {
-                if is_whole {
-                    id == *search
-                } else {
-                    id.contains(search)
-                }
-            })
+    /// Whether the ID with each number fits. A whole ID finds only itself, and not each longer one, so that a link to its
+    /// Machines is right. NOTE: `ids` also has IDs that no Machine has any more, and none of them is a whole one.
+    fn fitting_ids(&self, search: &str) -> Vec<bool> {
+        let mut ids = self.ids.iter();
+        let whole = ids.position(|id| id.eq_ignore_ascii_case(search));
+        let whole = whole.filter(|whole| {
+            let mut entries = self.pairs.iter().flat_map(|pair| pair.list.iter());
+            entries.any(|one| one.vulnerability as usize == *whole)
         });
+        let fits = |(number, id): (usize, &Arc<str>)| match whole {
+            Some(whole) => number == whole,
+            None => id.to_ascii_lowercase().contains(search),
+        };
+        self.ids.iter().enumerate().map(fits).collect()
+    }
+
+    fn overview(&self, filter: &Filter) -> Overview {
+        let search = filter.search.as_deref();
         let choice = Choice {
             severity: filter.severity,
             is_exploited: filter.is_exploited,
-            fits: fits.collect(),
+            fits: search.map_or_else(Vec::new, |search| self.fitting_ids(search)),
             machines: filter.system.as_deref().map(|id| self.with_system(id)),
             only: None,
         };

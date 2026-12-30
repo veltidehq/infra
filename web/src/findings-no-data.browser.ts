@@ -47,6 +47,14 @@ test('old data has its age, and newer data takes the line away', async ({ page, 
 	server.data.state.active = activeSince(9 * DAY + 3600);
 	await page.goto('/findings');
 	await expectSeen(line(page, OLD));
+	const amber = await page.evaluate(() => {
+		const probe = document.body.appendChild(document.createElement('i'));
+		probe.style.color = 'var(--amber)';
+		const { color } = getComputedStyle(probe);
+		probe.remove();
+		return color;
+	});
+	await expect(line(page, OLD)).toHaveCSS('color', amber);
 	await expect(rows(page)).toHaveCount(1);
 	await expect(line(page, MISSING)).toHaveCount(0);
 	server.data.state.active = activeSince(DAY);
@@ -56,6 +64,29 @@ test('old data has its age, and newer data takes the line away', async ({ page, 
 	const { asked } = server.data;
 	await letTimePass(page, 60_000);
 	expect(server.data.asked - asked).toBeLessThanOrEqual(1);
+});
+
+test('the words for data that arrived stay, so that no row moves', async ({ page, server }) => {
+	const start = Date.parse(NOW);
+	await page.clock.install({ time: start });
+	await page.clock.pauseAt(start + 1000);
+	plant(server);
+	server.data.forget();
+	await page.goto('/findings');
+	await expectSeen(line(page, MISSING));
+	const top = async () => (await rows(page).first().boundingBox())?.y;
+	const before = await top();
+	server.data.state.active = activeSince(DAY);
+	await letTimePass(page);
+	const arrived = list(page)
+		.getByRole('paragraph')
+		.filter({ hasText: /^Infra has Vulnerability Data now\.$/, visible: true });
+	await expect(arrived.last()).toBeVisible();
+	const { asked } = server.data;
+	await letTimePass(page, 65_000);
+	expect(server.data.asked).toBeGreaterThan(asked);
+	await expect(arrived.last()).toBeVisible();
+	expect(await top()).toBe(before);
 });
 
 test('Machines without an answer have their number beside the list', async ({ page, server }) => {

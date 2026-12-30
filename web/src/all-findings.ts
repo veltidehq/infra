@@ -51,6 +51,10 @@ const PERMITTED: Record<Parameters, RegExp> = {
 	page: /^[1-9]\d*$/
 };
 
+const systemOf = (one: AssessedMachine) => `${one.system}-${one.release}`;
+/** The name first, and then 9 before 10. */
+const inOrder = new Intl.Collator('en', { numeric: true }).compare;
+
 export class PretendAllFindings {
 	machines: AssessedMachine[] = [];
 	findings: Known[] = [];
@@ -98,7 +102,7 @@ export class PretendAllFindings {
 		const [severity, system] = [query.get('severity'), query.get('system')];
 		const search = query.get('search')?.trim().toLowerCase() ?? '';
 		const isExploited = query.get('is_exploited');
-		const own = this.machines.filter((one) => !system || `${one.system}-${one.release}` === system);
+		const own = this.machines.filter((one) => !system || systemOf(one) === system);
 		const isWhole = this.findings.some(({ id }) => id.toLowerCase() === search);
 		const fitsId = (id: string) =>
 			isWhole ? id.toLowerCase() === search : id.toLowerCase().includes(search);
@@ -125,7 +129,7 @@ export class PretendAllFindings {
 				(!source || one.source_packages[0] === source)
 		);
 		const findings = fitting.filter(({ id }) => rows.some((row) => row.id === id));
-		const systems = unique(this.machines.map((one) => `${one.system}-${one.release}`)).sort();
+		const systems = unique(this.machines.map(systemOf)).sort(inOrder);
 		const start = {
 			counts: {
 				vulnerabilities: rows.length,
@@ -135,7 +139,7 @@ export class PretendAllFindings {
 			},
 			systems: systems.map((id) => {
 				const [system = '', release = ''] = id.split('-');
-				const own = this.machines.filter((one) => `${one.system}-${one.release}` === id);
+				const own = this.machines.filter((one) => systemOf(one) === id);
 				return { id, system, release, machine_count: own.length };
 			}),
 			machines: {
@@ -185,7 +189,9 @@ export class PretendAllFindings {
 			.filter(({ finding_count }) => finding_count)
 			.sort(
 				(one, other) =>
-					other.attention_count - one.attention_count || other.finding_count - one.finding_count
+					other.attention_count - one.attention_count ||
+					other.finding_count - one.finding_count ||
+					(one.name < other.name ? -1 : 1)
 			);
 		const { place, first } = pageOf(all.length, query);
 		return { ...start, ...place, rows: all.slice(first, first + PAGE_SIZE) };

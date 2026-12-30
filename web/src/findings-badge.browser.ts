@@ -90,6 +90,32 @@ test('the number changes after 60 s, stays after a failure, and is absent at 0',
 	await expect(item(page, 'Findings')).toHaveAttribute('href', '/findings');
 });
 
+test('a list that fails does not take the number away', async ({ page, server }) => {
+	plant(server, 2);
+	const { allFindings } = server;
+	allFindings.answer = (route) => {
+		allFindings.answer = undefined;
+		return answers.databaseDown(route);
+	};
+	await page.goto('/findings');
+	await expect(page.locator('section#list').getByRole('alert')).toBeVisible();
+	await expect(badge(page)).toHaveText('2');
+});
+
+test('several pages in a short time ask one time', async ({ page, server }) => {
+	plant(server, 2);
+	await stopClock(page);
+	await page.goto('/history');
+	await expect(badge(page)).toHaveText('2');
+	for (const name of ['Home', 'Machines', 'Settings', 'History'])
+		await sidebar(page).getByRole('link', { name }).click();
+	await expect(page).toHaveURL('/history');
+	const asked = () => server.allFindings.asked.filter((one) => one === QUESTION).length;
+	expect(asked()).toBe(1);
+	await letTimePass(page, MINUTE);
+	await expect.poll(asked).toBe(2);
+});
+
 test('a large number has room in the rail', async ({ page, server }) => {
 	await page.setViewportSize({ width: 1279, height: 900 });
 	plant(server, 1200);

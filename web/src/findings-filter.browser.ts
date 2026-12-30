@@ -1,7 +1,7 @@
 // Browser tests: the filters of the page Findings, their address, and the list by Machine.
 import type { Page } from '@playwright/test';
 import { assessed, known } from './all-findings';
-import { type Server, answers, expect, expectSeen, test } from './built-interface';
+import { type Server, answers, expect, expectSeen, hold, test } from './built-interface';
 import { finding } from './findings';
 import { machine, report } from './machines';
 
@@ -112,6 +112,15 @@ test('no match and no fit have their own words and a way out', async ({ page, se
 	await search(page).fill(text);
 	await expectSeen(list(page).getByText(`No vulnerabilities match “${text}”.`, { exact: true }));
 	await expect(said(page, '0 vulnerabilities')).toHaveCount(1);
+	// Before the answer to another search, nobody knows that it finds nothing.
+	const late = hold(answers.databaseDown);
+	server.allFindings.answer = late.answer;
+	await search(page).fill('CVE-3');
+	await expect.poll(() => server.allFindings.asked).toContain('by-vulnerability?search=CVE-3');
+	await expect(list(page).getByText(/^No vulnerabilities match/)).toHaveText(
+		`No vulnerabilities match “${text}”.`
+	);
+	server.allFindings.answer = undefined;
 	await list(page).getByRole('button', { name: 'Clear search' }).click();
 	await expect(search(page)).toBeFocused();
 	await expect(rows(page)).toHaveCount(3);
@@ -153,8 +162,8 @@ test('By Machine has the same filter, and a row opens the Findings of its Machin
 	await expect(rows(page)).toHaveText([
 		'web-01 Ubuntu 24.04 · 1 critical or actively exploited 2 Findings',
 		'ora-01 Oracle Linux 9 · 1 critical or actively exploited 1 Finding',
-		'web-02 Ubuntu 24.04 1 Finding',
-		'db-01 Debian 13 1 Finding'
+		'db-01 Debian 13 1 Finding',
+		'web-02 Ubuntu 24.04 1 Finding'
 	]);
 	await expectSeen(list(page).getByText(/^The Machine with the most critical/));
 	await expect(said(page, '4 Machines')).toHaveCount(1);
@@ -200,9 +209,14 @@ test('a filter whose answer fails shows no row of another filter', async ({ page
 	await page.goto('/findings');
 	await expect(rows(page)).toHaveCount(3);
 	server.allFindings.answer = answers.networkError;
+	server.allFindings.notAssessed = 1;
+	await field(page, 'Severity').focus();
 	await field(page, 'Severity').selectOption('Low');
 	await expect(list(page).getByRole('alert')).toHaveText('Infra cannot show the Findings.');
 	await expect(rows(page)).toHaveCount(0);
+	// The person can go on with another filter.
+	await expect(field(page, 'Severity')).toBeFocused();
+	await expect(field(page, 'System').getByRole('option')).toHaveCount(4);
 	server.allFindings.answer = undefined;
 	await list(page).getByRole('button', { name: 'Try again' }).click();
 	await expectSeen(list(page).getByText('No vulnerability fits these filters.'));

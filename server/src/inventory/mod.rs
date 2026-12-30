@@ -129,3 +129,7 @@ pub use answer::answer_examples;
 /// For the tests of the Findings, which plant the software of a Machine.
 #[cfg(test)]
 pub use software::Offer;
+
+/// For the test that each supported system has a vendor and a filter.
+#[cfg(test)]
+pub use systems::RELEASES;

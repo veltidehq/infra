@@ -148,6 +148,16 @@ mod tests {
     }
 
     #[test]
+    fn each_supported_system_has_a_filter_and_a_vendor() {
+        for (id, _, release) in crate::inventory::RELEASES {
+            let system = release.replace(' ', "-");
+            let filter = read(&format!("system={system}")).unwrap();
+            assert_eq!(filter.system, Some(system));
+            assert!(Vendor::of(id).is_some(), "{id}");
+        }
+    }
+
+    #[test]
     fn a_wrong_value_is_refused() {
         let long = format!("search={}", "a".repeat(101));
         for query in [

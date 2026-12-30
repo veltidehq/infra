@@ -563,24 +563,26 @@ export interface components {
             /** @description The vulnerabilities that are critical or actively exploited in this list. */
             need_attention: number;
         };
+        ListedSystem: {
+            id: string;
+            /** @description The `ID` of `os-release`, for example `ubuntu`. */
+            system: string;
+            release: string;
+            machine_count: number;
+        };
+        /** @description For the whole install, not for the filter. */
+        MachineCounts: {
+            all: number;
+            /** @description Machines without an answer for any package. Their vulnerabilities are unknown, not absent. */
+            not_assessed: number;
+            /** @description Machines whose first match did not end yet. */
+            waiting: number;
+        };
         FindingsByVulnerability: {
             counts: components["schemas"]["ListCounts"];
             /** @description Each supported system that a Machine has, for the filter `system`. For the whole install, not for the filter. */
-            systems: {
-                id: string;
-                /** @description The `ID` of `os-release`, for example `ubuntu`. */
-                system: string;
-                release: string;
-                machine_count: number;
-            }[];
-            /** @description For the whole install, not for the filter. */
-            machines: {
-                all: number;
-                /** @description Machines without an answer for any package. Their vulnerabilities are unknown, not absent. */
-                not_assessed: number;
-                /** @description Machines whose first match did not end yet. */
-                waiting: number;
-            };
+            systems: components["schemas"]["ListedSystem"][];
+            machines: components["schemas"]["MachineCounts"];
             page: number;
             page_count: number;
             /** @description The rows of all pages. A row can have many vulnerabilities. */
@@ -624,21 +626,8 @@ export interface components {
         FindingsByMachine: {
             counts: components["schemas"]["ListCounts"];
             /** @description Each supported system that a Machine has, for the filter `system`. For the whole install, not for the filter. */
-            systems: {
-                id: string;
-                /** @description The `ID` of `os-release`, for example `ubuntu`. */
-                system: string;
-                release: string;
-                machine_count: number;
-            }[];
-            /** @description For the whole install, not for the filter. */
-            machines: {
-                all: number;
-                /** @description Machines without an answer for any package. Their vulnerabilities are unknown, not absent. */
-                not_assessed: number;
-                /** @description Machines whose first match did not end yet. */
-                waiting: number;
-            };
+            systems: components["schemas"]["ListedSystem"][];
+            machines: components["schemas"]["MachineCounts"];
             page: number;
             page_count: number;
             /** @description The rows of all pages. A row can have many vulnerabilities. */

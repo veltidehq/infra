@@ -63,7 +63,10 @@ impl Site {
             if status == 200 {
                 break;
             }
-            assert!(attempt < 4, "{by_cve}: no request helps the next one");
+            assert!(
+                attempt < 2,
+                "{by_cve}: the first request did not help the next one"
+            );
         }
         for path in [
             by_cve,

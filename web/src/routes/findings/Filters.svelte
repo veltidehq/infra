@@ -19,11 +19,12 @@
 		filter: Filter;
 		/** Each system that a Machine has. */
 		systems: FindingsByVulnerability['systems'];
-		isEmpty: boolean;
+		/** The filter that nothing fits. */
+		unfit: Filter | undefined;
 		/** `isTyping` when only the search changed, letter by letter. */
 		onchange: (filter: Filter, isTyping?: boolean) => void;
 	}
-	let { filter, systems, isEmpty, onchange }: Props = $props();
+	let { filter, systems, unfit, onchange }: Props = $props();
 	const words = browseWords.filters;
 	const id = $props.id();
 	const fieldClass =
@@ -136,10 +137,10 @@
 		<Button variant="secondary" size="sm" onclick={() => change({})}>{words.allGroups}</Button>
 	</div>
 {/if}
-{#if isEmpty}
+{#if unfit}
 	<div class="px-list-gutter pb-6">
-		{#if filter.search.trim()}
-			<p class="wrap-anywhere">{words.noMatch(filter.search.trim())}</p>
+		{#if unfit.search.trim()}
+			<p class="wrap-anywhere">{words.noMatch(unfit.search.trim())}</p>
 			<Button variant="secondary" size="sm" class="mt-3" onclick={clearSearch}>
 				{words.clearSearch}
 			</Button>
