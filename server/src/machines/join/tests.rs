@@ -14,6 +14,8 @@ use tracing_subscriber::filter::LevelFilter;
 use super::super::certificates::tests::{authority, request_with};
 use super::*;
 
+const HARDWARE_ID: &str = "4c4c4544-0042-3510-8052-b4c04f4d3432";
+
 /// A join that Infra can read, and each text of it that no log can have.
 pub fn join_request() -> (JoinRequest, Vec<String>) {
     let [fingerprint, secret] = [[7; 32], [9; 32]].map(|part| URL_SAFE_NO_PAD.encode(part));
@@ -27,7 +29,9 @@ pub fn join_request() -> (JoinRequest, Vec<String>) {
         proof: format!("infra-agent.{fingerprint}.{secret}"),
         certificate_request,
         name: "web-01".to_owned(),
+        hardware_id: Some(HARDWARE_ID.to_owned()),
     };
+    secrets.push(HARDWARE_ID.to_owned());
     (request, secrets)
 }
 

@@ -1,5 +1,5 @@
 //! The Machines: the identity of the Server that each Agent trusts, the proofs to join, the join, the Agents, their
-//! sessions, their end, the list, and when the Server ran.
+//! sessions, their end, the record that a new installation continues, the list, and when the Server ran.
 
 mod agents;
 mod certificates;
@@ -10,6 +10,7 @@ mod join;
 mod list;
 mod presence;
 mod proofs;
+mod replacement;
 mod sessions;
 
 use std::fmt;
@@ -27,7 +28,7 @@ use crate::history::{self, Reason};
 use crate::secrets;
 use proofs::AgentAddress;
 
-pub use agents::{confirm, identify, identify_newest, renew};
+pub use agents::{KnownAgent, confirm, identify, identify_newest, renew};
 pub use certificates::OpenAuthority;
 pub use client_certificate::{AgentName, ClientCertificate};
 pub use ended::{read_id, remove};
@@ -35,6 +36,7 @@ pub use identity::ensure_identity;
 pub use join::join;
 pub use list::{is_known, record_report};
 pub use presence::{keep as keep_presence, record as record_presence};
+pub use replacement::{Question, continue_record, question_of};
 pub use sessions::{Numbered, admit, open_session};
 
 /// For the tests of the Agent port, which need a join too.
@@ -55,6 +57,8 @@ pub enum Error {
     NoProof,
     /// Also for a Machine that somebody removed.
     NoMachine,
+    /// Infra does not ask any more if this Machine is a new installation of that one, or it never did.
+    ReplacementNotOpen,
     /// Three reasons why nobody can join with a proof.
     ProofEnded,
     ProofWithdrawn,
@@ -71,7 +75,7 @@ pub enum Error {
     SessionReplaced,
     /// It opens only the renewal.
     CertificateExpired,
-    /// A report names another Machine than the certificate.
+    /// A report names another Machine than the certificate, or the Agent got another one during the report.
     OtherMachine,
     /// Another master key, or somebody changed the row of the authority.
     MasterKeyDoesNotFit,
@@ -95,6 +99,7 @@ impl fmt::Display for Error {
             Self::EndNotPermitted => formatter.write_str("the end date is not permitted"),
             Self::NoProof => formatter.write_str("no proof has this ID"),
             Self::NoMachine => formatter.write_str("no Machine has this ID"),
+            Self::ReplacementNotOpen => formatter.write_str("no such question is open"),
             Self::ProofEnded => formatter.write_str("the proof ended"),
             Self::ProofWithdrawn => formatter.write_str("somebody withdrew the proof"),
             Self::ProofUnknown => formatter.write_str("nobody made this proof"),
@@ -165,6 +170,11 @@ impl IntoResponse for Error {
                 StatusCode::NOT_FOUND,
                 "not_found",
                 "Infra has no Machine with this ID.",
+            ),
+            Self::ReplacementNotOpen => (
+                StatusCode::CONFLICT,
+                "replacement_not_open",
+                "Infra does not ask this about the Machine any more.",
             ),
             Self::ProofEnded => (
                 StatusCode::FORBIDDEN,
@@ -255,6 +265,7 @@ pub fn api_routes(agent_address: String) -> Router<PgPool> {
     Router::new()
         .route("/machines", get(list::list))
         .route("/machines/{id}/identity", delete(ended::revoke))
+        .route("/machines/{id}/replacement", delete(replacement::decline))
         .route("/join-proofs", get(proofs::list).post(proofs::create))
         .route("/join-proofs/{id}", delete(proofs::withdraw))
         .layer(Extension(AgentAddress(agent_address)))

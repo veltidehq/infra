@@ -1,7 +1,8 @@
-<!-- The row of one Machine, with its last report, its end or its conflict. -->
+<!-- The row of one Machine, with its last report, its end, its conflict or the question about it. -->
 <script lang="ts">
 	import type { Machine } from '#lib/api/client.js';
 	import ListRow from '#lib/shell/ListRow.svelte';
+	import QuestionText from '#lib/shell/QuestionText.svelte';
 	import StaleText from '#lib/shell/StaleText.svelte';
 	import TroubleText from '#lib/shell/TroubleText.svelte';
 	import { agoInWords, dayAndTimeInWords, momentInWords, text } from '#lib/text.js';
@@ -10,11 +11,13 @@
 		machine: Machine;
 		/** Somebody removed it, and the person did not update the list yet. */
 		isRemoved: boolean;
+		/** The older Machine that this one possibly is, while Infra asks a person. */
+		olderName: string | undefined;
 		/** The filter, which stays when the row opens. */
 		query: string;
 		isSelected: boolean;
 	}
-	let { machine, isRemoved, query, isSelected }: Props = $props();
+	let { machine, isRemoved, olderName, query, isSelected }: Props = $props();
 	const words = text.machines;
 	const ago = $derived(
 		machine.seconds_since_report === null ? undefined : agoInWords(machine.seconds_since_report)
@@ -38,6 +41,8 @@
 		<StaleText words={words.revokedOn(dayAndTimeInWords(machine.revoked_at).day)} />
 	{:else if machine.conflict_since !== null}
 		<TroubleText words={words.inConflict} />
+	{:else if olderName !== undefined}
+		<QuestionText words={words.isTheNew(olderName)} isCut />
 	{:else if !machine.is_reporting}
 		<StaleText words={ago ? words.notReporting(ago) : words.neverReported} />
 	{:else if ago}

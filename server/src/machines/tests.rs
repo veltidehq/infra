@@ -7,7 +7,7 @@ use axum::body::to_bytes;
 fn has_a_row(error: &Error) {
     match error {
         Error::InvalidRequest | Error::EndNotPermitted | Error::NoProof => {}
-        Error::NoMachine | Error::IdentityRevoked => {}
+        Error::NoMachine | Error::ReplacementNotOpen | Error::IdentityRevoked => {}
         Error::IdentityConflict | Error::SessionUnknown | Error::SessionReplaced => {}
         Error::ProofEnded | Error::ProofWithdrawn | Error::ProofUnknown => {}
         Error::IdentityUnknown | Error::CertificateExpired | Error::OtherMachine => {}
@@ -24,6 +24,7 @@ fn each_error() -> Vec<(Error, u16, &'static str)> {
         (Error::EndNotPermitted, 400, "end_not_permitted"),
         (Error::NoProof, 404, "not_found"),
         (Error::NoMachine, 404, "not_found"),
+        (Error::ReplacementNotOpen, 409, "replacement_not_open"),
         (Error::ProofEnded, 403, "proof_ended"),
         (Error::ProofWithdrawn, 403, "proof_withdrawn"),
         (Error::ProofUnknown, 403, "proof_unknown"),

@@ -139,6 +139,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/machines/{id}/replacement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer that a new Machine is the older one of `possible_replacement_of`
+         * @description The record of the older Machine keeps its ID, the date of its join and its entries. It gets the Agent, the last report and the host name of the new one. Its old Agent is revoked for good, and the new Machine is removed. Nothing sets this back. The same answer again changes nothing.
+         */
+        post: operations["continueRecord"];
+        /**
+         * Answer that a new Machine is not the older one
+         * @description Both Machines stay, and Infra never asks again about this one. This also answers a question that is closed now, for example because the Agent is revoked. After an earlier answer, or without a question, the answer is the same, and nothing changes.
+         */
+        delete: operations["declineReplacement"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/machines/{id}/inventory": {
         parameters: {
             query?: never;
@@ -222,10 +246,10 @@ export interface components {
             is_recent: boolean;
         };
         /**
-         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an Agent at the Agent port. `identity_conflict` is the Server that finds two Agents with one identity there. So no operation has these four. `machine_removed` also revokes the Agent, without an entry `agent_revoked`.
+         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an Agent at the Agent port. `identity_conflict` is the Server that finds two Agents with one identity there. So no operation has these four. `machine_removed` also revokes the Agent, without an entry `agent_revoked`. `record_continued` also revokes the old Agent and removes the new Machine, without entries of their own.
          * @enum {string}
          */
-        HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created" | "machine_joined" | "agent_revoked" | "machine_removed" | "identity_conflict";
+        HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created" | "machine_joined" | "agent_revoked" | "machine_removed" | "identity_conflict" | "record_continued" | "replacement_declined";
         HistoryEntry: {
             /** Format: uuid */
             id: string;
@@ -284,6 +308,18 @@ export interface components {
              * @description When Infra found that two Agents use the identity of this Machine, in UTC with microseconds, by the clock of the database. From then on, Infra accepts nothing from both. `null` without a conflict, and also when `revoked_at` is a time.
              */
             conflict_since: string | null;
+            /**
+             * Format: uuid
+             * @description The `id` of an older Machine that joined with the same hardware ID, while a person must say if this is the same Machine. That one is in this list too. `null` without a question, and also when `revoked_at` or `conflict_since` is a time.
+             */
+            possible_replacement_of: string | null;
+        };
+        ContinuedRecord: {
+            /**
+             * Format: uuid
+             * @description The `possible_replacement_of` that the person saw.
+             */
+            machine_id: string;
         };
         MachineList: {
             machines: components["schemas"]["Machine"][];
@@ -738,6 +774,95 @@ export interface operations {
             401: components["responses"]["SignedOut"];
             403: components["responses"]["ForbiddenChange"];
             /** @description `not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    continueRecord: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of the new Machine. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description At most 16 KiB. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContinuedRecord"];
+            };
+        };
+        responses: {
+            /** @description The older record continues with the new Agent. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `invalid_request`: Infra cannot read the body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["ForbiddenChange"];
+            /** @description `not_found`: Infra has no new Machine with this ID, somebody removed it, or the ID is no UUID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `replacement_not_open`: Infra does not ask this question about the two Machines, or not any more. Nothing changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    declineReplacement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of the new Machine. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Infra does not ask any more. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["ForbiddenChange"];
+            /** @description `not_found`: Infra has no new Machine with this ID, somebody removed it, or the ID is no UUID. */
             404: {
                 headers: {
                     [name: string]: unknown;

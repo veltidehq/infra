@@ -67,7 +67,16 @@ pub async fn remove(transaction: &mut Transaction<'_, Postgres>, id: Uuid) -> Re
 }
 
 /// Says whether an identity of the Machine had no end before.
-async fn revoke_identities(connection: &mut PgConnection, machine: Uuid) -> Result<bool, Error> {
-    let revoked = sqlx::query(REVOKE).bind(machine);
-    Ok(revoked.execute(connection).await?.rows_affected() > 0)
+pub async fn revoke_identities(
+    connection: &mut PgConnection,
+    machine: Uuid,
+) -> Result<bool, Error> {
+    // NOTE: two times, because the first statement does not see an identity that a takeover brought while it waited.
+    for _ in 0..2 {
+        let revoked = sqlx::query(REVOKE).bind(machine);
+        if revoked.execute(&mut *connection).await?.rows_affected() > 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

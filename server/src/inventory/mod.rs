@@ -19,7 +19,7 @@ use tokio::time::timeout;
 use crate::history::Reason;
 use crate::machines;
 
-pub use reports::{is_report_due, save};
+pub use reports::{is_report_due, move_report, save};
 
 // The web interface waits 5 s for an answer. The check of the session and the one of the Machine need time before this.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);

@@ -6,12 +6,18 @@ use std::path::Path;
 
 use infra_protocol::{JoinRequest, PROTOCOL_VERSION, is_machine_name};
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P384_SHA384};
+use uuid::Uuid;
 
 use crate::identity::{self, Folder, Identity};
 use crate::link::{self, Address, Limits};
 use crate::proof::Proof;
 
 const HOST_NAME: &str = "/proc/sys/kernel/hostname";
+/// The kernel lets only root read it.
+const PRODUCT_UUID: &str = "sys/class/dmi/id/product_uuid";
+const SYSTEMD_RUNS: &str = "run/systemd/system";
+/// systemd writes it when it runs in a container, for example in LXC.
+const IN_A_CONTAINER: &str = "run/systemd/container";
 const POSSIBLY_ADDED: &str =
     "Infra possibly added this Machine. Look at the page Machines before you try again.";
 
@@ -65,6 +71,7 @@ pub async fn join(folder: &Path, address: &Address, input: impl BufRead) -> Resu
         proof: proof.text,
         certificate_request: certificate_request(&key).ok_or(Error::Key)?,
         name: name.clone(),
+        hardware_id: hardware_id(Path::new("/")),
     };
     let answer = link::join(address, &proof.fingerprint, &request, Limits::default())
         .await
@@ -91,6 +98,17 @@ fn host_name(file: &Path) -> Option<String> {
     let name = std::fs::read_to_string(file).ok()?;
     let name = name.trim_end_matches('\n');
     is_machine_name(name).then(|| name.to_owned())
+}
+
+/// The ID that the firmware gives. Without one, the Machine still joins.
+/// NOTE: a container sees the ID of its host. Not each one has the mark of systemd, but most run without systemd.
+fn hardware_id(root: &Path) -> Option<String> {
+    if !root.join(SYSTEMD_RUNS).is_dir() || root.join(IN_A_CONTAINER).exists() {
+        return None;
+    }
+    let id = std::fs::read_to_string(root.join(PRODUCT_UUID)).ok()?;
+    let id = id.trim();
+    Uuid::parse_str(id).is_ok().then(|| id.to_owned())
 }
 
 /// The Server takes only the public key of it, so it asks for nothing.

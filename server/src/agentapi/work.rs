@@ -18,7 +18,7 @@ use super::AgentPort;
 use super::request::{path_of, read_body};
 use crate::history::Reason;
 use crate::inventory;
-use crate::machines::{self, ClientCertificate, Numbered};
+use crate::machines::{self, ClientCertificate, KnownAgent, Numbered};
 
 impl AgentPort {
     pub(super) async fn respond_to_agent(
@@ -71,7 +71,9 @@ impl AgentPort {
         match machines::admit(&self.pool, shown, &request).await {
             // With this certificate, the Agent cannot open a session before the renewal.
             Err(machines::Error::SessionUnknown) if shown.has_ended() => {}
-            admitted => drop(admitted?),
+            admitted => {
+                admitted?;
+            }
         }
         let answer = machines::renew(&self.authority, machine, shown)?;
         Ok(Json(answer).into_response())
@@ -85,8 +87,8 @@ impl AgentPort {
         arrived: Instant,
     ) -> Result<Response> {
         let request = self.read_request(request, shown, arrived).await?;
-        let machine = machines::admit(&self.pool, shown, &request).await?;
-        let is_report_due = inventory::is_report_due(&self.pool, machine).await?;
+        let agent = machines::admit(&self.pool, shown, &request).await?;
+        let is_report_due = inventory::is_report_due(&self.pool, agent.machine).await?;
         // Somebody can have revoked the Agent, or a second one can be there, so this is the last question before each answer.
         machines::identify_newest(&self.pool, shown, request.session).await?;
         if !is_report_due {
@@ -115,8 +117,8 @@ impl AgentPort {
         });
         let checked = match numbered {
             Ok((report, request)) => {
-                machines::admit(&self.pool, shown, &request).await?;
-                check(report, machine).map(|report| (report, request))
+                let agent = machines::admit(&self.pool, shown, &request).await?;
+                check(report, &agent).map(|report| (report, request, agent.machine))
             }
             Err(error) => {
                 // The identity can have changed while the report came.
@@ -124,7 +126,7 @@ impl AgentPort {
                 Err(error)
             }
         };
-        let (report, request) = match checked {
+        let (report, request, machine) = match checked {
             Ok(checked) => checked,
             Err(error) => {
                 let refusal = error.into_response();
@@ -156,11 +158,12 @@ impl AgentPort {
     }
 }
 
-fn check(report: Report, machine: Uuid) -> std::result::Result<Report, machines::Error> {
+/// NOTE: a report names the Machine of its join, also after a person continued an older record with the Agent.
+fn check(report: Report, agent: &KnownAgent) -> std::result::Result<Report, machines::Error> {
     if !report.is_permitted() {
         return Err(machines::Error::InvalidRequest);
     }
-    if Uuid::parse_str(&report.machine_id) != Ok(machine) {
+    if Uuid::parse_str(&report.machine_id) != Ok(agent.joined_as) {
         return Err(machines::Error::OtherMachine);
     }
     Ok(report)

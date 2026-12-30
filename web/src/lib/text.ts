@@ -1,5 +1,12 @@
 // All text of the interface, in one place for a later translation.
-import type { components } from './api/generated/schema.js';
+import {
+	type MissingPart,
+	type MissingReason,
+	type NotAssessedReason,
+	missingInWords,
+	notAssessedInWords,
+	partsInWords
+} from './report-words.js';
 
 export const text = {
 	product: 'infra',
@@ -47,6 +54,7 @@ export const text = {
 		neverReported: 'Not reporting. No report since it joined',
 		revokedOn: (day: string) => `Agent revoked on ${day}`,
 		inConflict: 'Two Agents use this identity',
+		isTheNew: (name: string) => `Is this the new ${name}?`,
 		/** In the place of the last report, until the person updates the list. */
 		isRemoved: 'Removed',
 		/** A part of the name of the item in the sidebar, after "Machines, ". */
@@ -123,13 +131,46 @@ export const text = {
 				},
 				{ before: 'Delete', code: '/var/lib/infra-agent/identity.json', after: ' there.' },
 				{
-					before:
-						'Add a Machine here, and run its command there. Infra then has it as a new Machine.',
+					before: 'Add a Machine here, and run its command there.',
 					after: ''
 				},
-				{ before: 'Do the same on the copy, or delete the copy.', after: '' },
-				{ before: 'Remove this Machine here.', after: '' }
+				{
+					before:
+						'Open the new Machine. When Infra asks if it is this one, answer “Yes, continue its record”. This ends the conflict and the shared key.',
+					after: ''
+				},
+				{
+					before: 'When Infra does not ask, it is a new Machine. Then remove this one.',
+					after: ''
+				},
+				{
+					before:
+						'On the copy, do steps 1 to 3 and answer “No, it is a new Machine”, or delete the copy.',
+					after: ''
+				}
 			] as { before: string; code?: string; after: string }[]
+		},
+		/** The question if a new Machine is the older one `name`. */
+		replacement: {
+			reason: (name: string, day: string, ago: string | undefined) =>
+				`This Machine has the same hardware ID as ${name}, which joined on ${day}. ${ago ? `Last report of ${name}: ${ago}. ` : ''}Infra starts nothing here until somebody decides.`,
+			ifYes: 'If you answer yes:',
+			continues: (name: string) =>
+				`The record of ${name} continues with this Agent, and its History stays.`,
+			revokes: (name: string) => `The old Agent of ${name} is revoked at once and for good.`,
+			replacesFacts: 'The facts of this Machine replace the old ones.',
+			renames: (newName: string) => `The record gets the name ${newName}.`,
+			ends: (name: string) => `The extra record ends, and the page of ${name} opens.`,
+			caution: (name: string) =>
+				`Answer yes only if somebody installed or joined ${name} again. A Machine that still runs with the old Agent loses its access.`,
+			yes: 'Yes, continue its record',
+			no: 'No, it is a new Machine',
+			ask: 'Somebody who can manage Machines must decide.',
+			failed: 'Infra did not confirm your answer, and possibly has it. Try again.',
+			/** For a screen reader, after the answer. */
+			continued: (name: string) => `The record of ${name} continues with the new Agent.`,
+			kept: (name: string) => `${name} is a new Machine.`,
+			closed: 'Infra does not ask this any more.'
 		},
 		menu: {
 			open: 'More',
@@ -208,7 +249,7 @@ export const text = {
 		summary: 'Nobody can edit or delete an entry. Entries stay for one year.',
 		detailTitle: 'What the History keeps',
 		detail: [
-			'Each sign-in, each sign-out, each new password, each change of a proof to join, each new Machine, each revoked Agent and each removed Machine has an entry. So has the start of Infra that makes the identity of the Server, and each identity that two Agents use. A request for a change has one too when Infra refuses its sender, for example because the password was wrong.',
+			'Each sign-in, each sign-out, each new password, each change of a proof to join, each new Machine, each revoked Agent, each removed Machine and each answer about a Machine that somebody possibly installed again has an entry. So has the start of Infra that makes the identity of the Server, and each identity that two Agents use. A request for a change has one too when Infra refuses its sender, for example because the password was wrong.',
 			'Without a session, and for new Agents, Infra keeps ten refusals of one kind in ten minutes. So nobody can fill the History from outside.',
 			'The days and the times are in the time zone of this browser.'
 		],
@@ -239,6 +280,14 @@ export const text = {
 			identity_conflict: {
 				done: 'Identity conflict found',
 				refused: 'Identity conflict refused'
+			},
+			record_continued: {
+				done: 'Record of a Machine continued',
+				refused: 'Continuation of a record refused'
+			},
+			replacement_declined: {
+				done: 'Kept as a new Machine',
+				refused: 'Answer about a new Machine refused'
 			}
 		},
 		people: {
@@ -379,37 +428,6 @@ export const text = {
 		trying: 'Trying…',
 		returned: 'Infra is connected again'
 	}
-};
-
-type Report = NonNullable<components['schemas']['Inventory']['report']>;
-type NotAssessedReason = Report['not_assessed'][number]['reason'];
-type MissingPart = Report['gaps'][number]['part'];
-type MissingReason = Report['gaps'][number]['reason'];
-
-const notAssessedInWords: Record<NotAssessedReason, (count: number) => string> = {
-	snap: (count) => (count === 1 ? '1 snap' : `${count} snaps`),
-	other_source: (count) => `${count} from another repository`,
-	unknown_source: (count) => `${count} from an unknown repository`,
-	unsupported_system: (count) => `${count} on a system that Infra does not support`
-};
-const partsInWords: Record<MissingPart | 'onlyUpdates', string> = {
-	next_kernel: 'Unknown',
-	services: 'Infra does not know the services',
-	packages: 'Infra does not know the packages',
-	updates: 'Infra does not know the offered versions and the repositories',
-	/** An `rpm` says itself where it comes from. */
-	onlyUpdates: 'Infra does not know the offered versions and the excluded packages',
-	snaps: 'Infra does not know the snaps'
-};
-const missingInWords: Record<MissingReason, string> = {
-	failed: 'a program on this Machine failed',
-	no_package_lists:
-		'this Machine does not have all package lists, so run apt-get update or dnf makecache on it',
-	no_systemd: 'this Machine runs without systemd',
-	unsupported_system: 'the Agent cannot read them on this system',
-	own_choice: 'somebody chose another entry of the boot menu',
-	no_boot_menu: 'the Agent found no boot menu',
-	other: 'a newer Agent gave a reason that this version of Infra does not know'
 };
 
 /** "1 second" or "15 minutes". Rounds up, so that nobody tries again too early. */

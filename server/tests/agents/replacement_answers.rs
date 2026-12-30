@@ -344,3 +344,29 @@ async fn container_two_new_installations_continue_one_record() -> TestResult {
     assert_eq!(site.entries_of(&third).await?, [JOINED]);
     site.stop().await
 }
+
+/// The same two installations, and the person answers about the older one first.
+#[tokio::test]
+async fn container_a_question_about_the_extra_record_goes_on_with_the_old_one() -> TestResult {
+    let mut site = Site::start("older_answer_first").await?;
+    let (first, second) = site.reinstalled("web-09").await?;
+    let hardware = site.infra.database.text(HARDWARE).await?;
+    let third = site.join_on("web-09", Some(&hardware)).await?;
+    assert_eq!(site.question(&third).await?, Some(second.machine_id));
+
+    site.continue_record(&second, &first).await?;
+    // The second Machine is the first one now, so the question about it is about that one.
+    assert_eq!(site.question(&third).await?, Some(first.machine_id));
+    assert_eq!(site.question(&first).await?, None);
+    site.assert_works(&third, "after the first Yes").await?;
+    site.continue_record(&third, &first).await?;
+    assert_eq!(site.listed_ids().await?, [first.machine_id]);
+    for agent in [&first, &second] {
+        site.assert_all_refused(agent, &revoked(), "after both")
+            .await?;
+    }
+    site.assert_works(&third, "after both").await?;
+    let expected = [JOINED, CONTINUED, CONTINUED];
+    assert_eq!(site.entries_of(&first).await?, expected);
+    site.stop().await
+}

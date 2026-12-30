@@ -10,6 +10,7 @@
 	import { getSessionStatus } from '#lib/session.svelte.js';
 	import Columns from '#lib/shell/Columns.svelte';
 	import ErrorPage from '#lib/shell/ErrorPage.svelte';
+	import SpokenWords from '#lib/shell/SpokenWords.svelte';
 	import { DETAIL_TITLE, PAGE_TITLE, focusTitle } from '#lib/shell/titles.js';
 	import { text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
@@ -40,7 +41,6 @@
 	let isAsking = $state(false);
 	let failures = $state(0);
 	let isAdding = $state(false);
-	/** For a screen reader. Each one is a new element, because the same words again would say nothing. */
 	let said = $state({ words: '', count: 0 });
 	let failure = $state<HTMLElement>();
 	let isAlive = true;
@@ -123,8 +123,7 @@
 	/** A new state is a step of Back, and a search is none. */
 	function writeAddress(replace: boolean) {
 		sayCount();
-		const path: Path = openId ? `machines/${openId}` : 'machines';
-		goto(query ? resolve(`${path}?${query}`) : resolve(path), { replace, reset: false });
+		goto(resolve(pathOf(openId)), { replace, reset: false });
 	}
 
 	function say(sentence: string) {
@@ -136,23 +135,26 @@
 		if (shown) say(words.count(groups.reduce((sum, { rows }) => sum + rows.length, 0)));
 	}
 
-	function goToList() {
-		return goto(query ? resolve(`machines?${query}`) : resolve('machines'));
+	/** The list, or the page of one Machine, with the filter. */
+	function pathOf(id?: string) {
+		const path: Path = id ? `machines/${id}` : 'machines';
+		return query ? (`${path}?${query}` as const) : path;
 	}
 
-	/** The person removed the open Machine, so its row goes at once. The other rows wait for an update as before. */
-	async function leave({ id, name }: Machine) {
-		await goToList();
+	/** The open Machine ended, so its row goes at once. The other rows wait for an update as before. */
+	async function leave({ id, name }: Machine, older?: Machine) {
+		await goto(resolve(pathOf(older?.id)));
 		shown = shown?.filter((machine) => machine.id !== id);
 		machines.drop(id);
 		await tick();
-		focusTitle(PAGE_TITLE);
-		say(words.removed(name));
+		focusTitle(older ? DETAIL_TITLE : PAGE_TITLE);
+		if (older) opened.say(text.machine.replacement.continued(older.name));
+		else say(words.removed(name));
 	}
 
 	async function add() {
 		// The steps take the place of the open Machine.
-		if (openId) await goToList();
+		if (openId) await goto(resolve(pathOf()));
 		isAdding = true;
 		await tick();
 		focusTitle(DETAIL_TITLE);
@@ -195,6 +197,7 @@
 
 <svelte:document onvisibilitychange={askAgain} />
 
+<SpokenWords spoken={opened.spoken} />
 {#if openId && opened.missing === openId}
 	<ErrorPage words={text.machine.notFound} />
 {:else}
@@ -210,10 +213,7 @@
 		hasClosedRows={Boolean(hasSteps)}
 	>
 		{#snippet list()}
-			<!-- Both are always there, because a screen reader follows only a region that was there before its text. -->
-			<p role="status" class="sr-only">
-				{#key said.count}<span>{said.words}</span>{/key}
-			</p>
+			<SpokenWords spoken={said} />
 			{#if shown?.length}
 				<Filters {filter} {empty} onchange={changeFilter} />
 			{/if}

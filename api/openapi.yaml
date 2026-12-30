@@ -276,6 +276,95 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/machines/{id}/replacement:
+    post:
+      operationId: continueRecord
+      summary: Answer that a new Machine is the older one of `possible_replacement_of`
+      description: >-
+        The record of the older Machine keeps its ID, the date of its join and its entries. It gets the Agent, the last report and the
+        host name of the new one. Its old Agent is revoked for good, and the new Machine is removed. Nothing sets this back. The same
+        answer again changes nothing.
+      x-access:
+        permission: manage_machines
+        limited_to_machines: true
+        recent_sign_in: false
+      x-history: record_continued
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The `id` of the new Machine.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        description: At most 16 KiB.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContinuedRecord"
+      responses:
+        "204":
+          description: The older record continues with the new Agent.
+        "400":
+          description: "`invalid_request`: Infra cannot read the body."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/ForbiddenChange"
+        "404":
+          description: "`not_found`: Infra has no new Machine with this ID, somebody removed it, or the ID is no UUID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`replacement_not_open`: Infra does not ask this question about the two Machines, or not any more. Nothing changed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      operationId: declineReplacement
+      summary: Answer that a new Machine is not the older one
+      description: >-
+        Both Machines stay, and Infra never asks again about this one. This also answers a question that is closed now, for example because
+        the Agent is revoked. After an earlier answer, or without a question, the answer is the same, and nothing changes.
+      x-access:
+        permission: manage_machines
+        limited_to_machines: true
+        recent_sign_in: false
+      x-history: replacement_declined
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The `id` of the new Machine.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Infra does not ask any more.
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/ForbiddenChange"
+        "404":
+          description: "`not_found`: Infra has no new Machine with this ID, somebody removed it, or the ID is no UUID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/machines/{id}/inventory:
     get:
       operationId: getInventory
@@ -508,14 +597,14 @@ components:
           description: Whether the password entry was in the last 15 minutes, by the clock of the database.
     HistoryAction:
       type: string
-      enum: [sign_in, sign_out, password_set, join_proof_created, join_proof_withdrawn, server_identity_created, machine_joined, agent_revoked, machine_removed, identity_conflict]
+      enum: [sign_in, sign_out, password_set, join_proof_created, join_proof_withdrawn, server_identity_created, machine_joined, agent_revoked, machine_removed, identity_conflict, record_continued, replacement_declined]
       description: >-
         Each type of change that Infra records. `password_set` is the command `infra-server set-password`,
         `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an
         Agent at the Agent port. `identity_conflict` is the Server that finds two Agents with one identity there. So no operation
         has these four.
         `machine_removed` also revokes the Agent, without an entry
-        `agent_revoked`.
+        `agent_revoked`. `record_continued` also revokes the old Agent and removes the new Machine, without entries of their own.
     HistoryEntry:
       type: object
       required: [id, occurred_at, action, person, result, refusal, is_limit_reached]
@@ -558,7 +647,7 @@ components:
           description: The `cursor` of the next page. `null` on the last page.
     Machine:
       type: object
-      required: [id, name, joined_at, last_reported_at, seconds_since_report, is_reporting, revoked_at, conflict_since]
+      required: [id, name, joined_at, last_reported_at, seconds_since_report, is_reporting, revoked_at, conflict_since, possible_replacement_of]
       properties:
         id:
           type: string
@@ -598,6 +687,20 @@ components:
           description: >-
             When Infra found that two Agents use the identity of this Machine, in UTC with microseconds, by the clock of the database.
             From then on, Infra accepts nothing from both. `null` without a conflict, and also when `revoked_at` is a time.
+        possible_replacement_of:
+          type: [string, "null"]
+          format: uuid
+          description: >-
+            The `id` of an older Machine that joined with the same hardware ID, while a person must say if this is the same Machine. That
+            one is in this list too. `null` without a question, and also when `revoked_at` or `conflict_since` is a time.
+    ContinuedRecord:
+      type: object
+      required: [machine_id]
+      properties:
+        machine_id:
+          type: string
+          format: uuid
+          description: The `possible_replacement_of` that the person saw.
     MachineList:
       type: object
       required: [machines]

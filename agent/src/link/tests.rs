@@ -21,6 +21,7 @@ fn request() -> JoinRequest {
         proof: PROOF.to_owned(),
         certificate_request: "a request".to_owned(),
         name: "web-01".to_owned(),
+        hardware_id: None,
     }
 }
 

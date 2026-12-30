@@ -58,6 +58,10 @@ pub struct JoinRequest {
     pub certificate_request: String,
     /// The host name of the Machine.
     pub name: String,
+    /// The UUID in the firmware of the Machine. `None` without one, and an older Agent sends no such field.
+    /// NOTE: a copy or another computer can say the same, so it proves nothing.
+    #[serde(default)]
+    pub hardware_id: Option<String>,
 }
 
 /// The answer to a join. Both certificates are PEM.

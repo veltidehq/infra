@@ -84,6 +84,17 @@ test('the page says it when the record gets another name', async ({ page, server
 	await expect(rows(page)).toContainText(['web-10', 'web-02']);
 });
 
+test('the page names no revocation when the old Agent is revoked already', async ({
+	page,
+	server
+}) => {
+	const { old } = await open(page, server);
+	server.machines.all = server.machines.all.map((one) => (one.id === old.id ? revoked(old) : one));
+	await page.reload();
+	await expectSeen(says(page, QUESTION));
+	await expect(effects(page)).toHaveText(EFFECTS.filter((effect) => !/ is revoked /.test(effect)));
+});
+
 test('a question about a Machine that never reported has no time of a report', async ({
 	page,
 	server

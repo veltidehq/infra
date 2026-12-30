@@ -77,7 +77,9 @@ const actions: Record<HistoryEntry['action'], true> = {
 	machine_joined: true,
 	agent_revoked: true,
 	machine_removed: true,
-	identity_conflict: true
+	identity_conflict: true,
+	record_continued: true,
+	replacement_declined: true
 };
 const people: Record<HistoryEntry['person'], true> = {
 	local_account: true,
@@ -116,7 +118,8 @@ const isMachine = (data: unknown): data is Machine =>
 	(data.seconds_since_report === null || Number.isInteger(data.seconds_since_report)) &&
 	typeof data.is_reporting === 'boolean' &&
 	(data.revoked_at === null || isTime(data.revoked_at)) &&
-	(data.conflict_since === null || isTime(data.conflict_since));
+	(data.conflict_since === null || isTime(data.conflict_since)) &&
+	isTextOrNull(data.possible_replacement_of);
 
 const isMachineList = (data: unknown): data is MachineList =>
 	isObject(data) && Array.isArray(data.machines) && data.machines.every(isMachine);
@@ -278,6 +281,22 @@ export function revokeAgent(id: string): Promise<Answer<true>> {
 export function removeMachine(id: string): Promise<Answer<true>> {
 	const params = { path: { id } };
 	return askToEnd((signal) => client.DELETE('/api/v1/machines/{id}', { params, signal }));
+}
+
+/** Yes: the new Machine `id` is the older one `machine_id`. */
+export function continueRecord(id: string, machine_id: string): Promise<Answer<true>> {
+	const [params, body] = [{ path: { id } }, { machine_id }];
+	return askToEnd((signal) =>
+		client.POST('/api/v1/machines/{id}/replacement', { params, body, signal })
+	);
+}
+
+/** No: the Machine `id` is a new one, and Infra never asks again. */
+export function declineReplacement(id: string): Promise<Answer<true>> {
+	const params = { path: { id } };
+	return askToEnd((signal) =>
+		client.DELETE('/api/v1/machines/{id}/replacement', { params, signal })
+	);
 }
 
 /** Says whether the session is over, also when it already was. */

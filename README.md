@@ -85,8 +85,9 @@ The proof goes through the standard input, because `sudo` writes the arguments o
 - **The Agent checks the Server first.** The proof has the fingerprint of the certificate authority of Infra. The Agent sends nothing to another Server: "This is not the Server that made the proof."
 - **The private key stays on the Machine.** The Agent saves it with its certificate in `/var/lib/infra-agent/identity.json`, which only root can read. The certificate ends after 90 days, and the Agent renews it by itself: see [The Agent on a Machine](#the-agent-on-a-machine).
 - **The name of a Machine** is its host name: 1 to 64 letters, digits, `.`, `-` or `_`.
-- **Each join makes a new Machine,** also with the same name, address or key. Infra never changes or replaces an existing one. To take the old one out of the list, remove it: see [The end of a Machine](#the-end-of-a-machine).
-- **To join again,** stop the Agent first with `sudo systemctl stop infra-agent`. Then delete `/var/lib/infra-agent/identity.json` on the Machine and run a new command. The old row stays in the list until somebody removes it. The removal of the package does not delete this file.
+- **What a join sends:** the proof, a certificate request with the public key, the host name, and the hardware ID of the Machine, which is the UUID in its firmware (`/sys/class/dmi/id/product_uuid`). The hardware ID is in the database, and no page, API answer or log has it.
+- **Each join makes a new Machine,** also with the same name, address or key, and changes no other one. When Infra has a Machine with the same hardware ID already, it asks a person: see [A Machine that was installed again](#a-machine-that-was-installed-again).
+- **To join again,** stop the Agent first with `sudo systemctl stop infra-agent`. Then delete `/var/lib/infra-agent/identity.json` on the Machine and run a new command. The old row stays in the list until somebody answers that the new Machine is the old one, or removes it. The removal of the package does not delete this file.
 - **Before you make an image of a Machine,** stop the Agent and delete the whole folder `/var/lib/infra-agent`, because an editor can leave a copy of the file there. Else each copy has the same private key and is the same Machine for Infra, which stops with [a conflict](#two-agents-with-one-identity). Each copy then needs its own join.
 - **"Infra possibly added this Machine"** means that the answer was lost after the request. Look at the page Machines before you try again.
 - **After the join, the Agent runs.** The command starts the service `infra-agent`, now and at each start of the Machine. When this fails, the Machine joined all the same, and the message has the command that starts the service.
@@ -115,6 +116,20 @@ The Agent is the systemd service `infra-agent`. It connects to Infra and asks fo
 - **The certificate** ends after 90 days. When less than 30 days remain by the clock of Infra, the Agent gets a new one for the same key. An Agent that was off for longer renews it at its next start: a certificate that ended opens only the renewal. So who has a copy of `identity.json` is this Machine for Infra until somebody [revokes the Agent](#the-end-of-a-machine). Keep the file out of backups that other people can read.
 - **Without systemd,** for example in a container, `join` starts nothing. Run `infra-agent run` as root. Only one Agent can run on a Machine. As the first process of a container it does not see a stop signal, so start such a container with `--init`.
 
+### A Machine that was installed again
+
+Install the package on the Machine, and run a new command as in [Joining](#joining). When Infra has a Machine with the same hardware ID, the new one is in the group To check, and its page asks, for example, "Is this the new web-09?". A person who can manage Machines answers there. Nobody has to do something on the Machine after that.
+
+- **Yes, continue its record:** the old record keeps its ID, the date of its join and its History. It gets the new Agent, the last report and the host name of the new Machine. The old Agent is revoked at once and for good, and the extra record ends. There is no way back.
+- **No, it is a new Machine:** both stay, and Infra does not ask again about this one.
+- **Until somebody answers,** the new Agent reports as each other one, and the old Machine and its Agent work as before. The question goes away when somebody removes the old Machine or revokes the new Agent, and when two Agents use the new identity.
+- **Answer Yes only when somebody installed or joined the Machine again.** The hardware ID comes from the Machine, so it proves nothing: a person with a proof to join can send the ID of another Machine. A Machine that still runs with the old Agent loses its access.
+- **When several Machines have the ID,** Infra asks about one of them: first one with the same name, then the one that joined last.
+- **When Infra does not ask:** a container (also LXC) and a Machine without systemd send no hardware ID, because a container would have the one of its host. Some hardware has none in its firmware, for example some ARM64 boards, or has a placeholder of its manufacturer. A new virtual machine in the place of an old one has another ID. A Machine that joined with an Agent from before this version has none in the database. Two joins at the same moment cause no question either. Then the new Machine is a new record, and you can [remove the old one](#the-end-of-a-machine).
+- **The Agent keeps the ID of its join** after Yes, in `identity.json` and in its log. The page and the log of Infra have the ID of the old record.
+- **After a restore of the database** from a backup that is older than Yes, the question is open again, and the old Agent has its access again. Answer again. When the backup is also older than the join, the new Agent must join again.
+- **Copies of a virtual machine that keep its hardware ID** cause a question for each copy that joins. The answer for a copy is No.
+
 ### The end of a Machine
 
 The page of a Machine has the menu "More" for people who can manage Machines. Both actions ask for a confirmation, are for good and have an entry in the History.
@@ -122,7 +137,7 @@ The page of a Machine has the menu "More" for people who can manage Machines. Bo
 - **Revoke the Agent** ends the access of the Agent at once, for example when somebody has a copy of its key. Infra accepts nothing from it any more, also no renewal. A request for work that waits ends with the refusal after at most 60 seconds. The Machine stays in the list as one that does not report, with its last facts, until somebody removes it. A proof to join still works after this, so withdraw each one that somebody else can have.
 - **Remove the Machine** also revokes its Agent, with one entry for both, and takes the Machine out of all lists. Its entries in the History and its last report stay in the database.
 - **On the Machine, nothing changes.** Infra sends it no command and uninstalls nothing. To stop the Agent there, run `sudo systemctl disable --now infra-agent`. To remove it for good, remove the package and then delete the folder `/var/lib/infra-agent`.
-- **To join again,** stop the Agent, delete `/var/lib/infra-agent/identity.json` on the Machine and run a new command, as in [Joining](#joining). This is a new Machine for Infra. Nothing blocks its name, address or hardware.
+- **To join again,** stop the Agent, delete `/var/lib/infra-agent/identity.json` on the Machine and run a new command, as in [Joining](#joining). This is a new Machine for Infra, and nothing blocks its name, address or hardware. On the same hardware, Infra asks if it is the old one, also when the old Agent is revoked, but not when the old Machine is removed: see [A Machine that was installed again](#a-machine-that-was-installed-again).
 - **After a restore of the database** from a backup that is older than the revocation, the Agent has its access again, and a removed Machine is in the list again. Revoke or remove it again.
 
 ### Two Agents with one identity
@@ -134,11 +149,12 @@ A copy of a Machine has the same private key as its original, and so has somebod
 - **What to do:** both Agents must join again, because Infra cannot know which one is the correct one.
   1. Stop the Agent on the correct Machine: `sudo systemctl stop infra-agent`.
   2. Delete `/var/lib/infra-agent/identity.json` there.
-  3. Add a Machine in Infra, and run its command there. Infra then has it as a new Machine.
-  4. Do the same on the copy, or delete the copy.
-  5. Remove the old Machine in Infra.
+  3. Add a Machine in Infra, and run its command there.
+  4. Open the new Machine in Infra. When Infra asks if it is the old one, answer "Yes, continue its record". This ends the conflict and the shared key.
+  5. When Infra does not ask, it is a new Machine. Then remove the old one.
+  6. On the copy, do steps 1 to 3 and answer "No, it is a new Machine", or delete the copy.
 - **When nobody copied the Machine,** somebody else has its key. Find out how that person could read the file before you join the Machine again.
-- **The conflict stays** until somebody revokes the Agent or removes the Machine. A new start of the Agent or of Infra does not end it. After a restore of the database from a backup that is older than the conflict, Infra accepts both Agents again until it finds them again. Revoke the Agent or remove the Machine then.
+- **The conflict stays** until a new Machine continues the record, or until somebody revokes the Agent or removes the Machine. A new start of the Agent or of Infra does not end it. After a restore of the database from a backup that is older than the conflict, Infra accepts both Agents again until it finds them again. Revoke the Agent or remove the Machine then.
 - **A snapshot with memory looks like a copy:** when somebody sets a virtual machine back to one, its Agent sends the same numbers again. It must then join again too.
 - **What Infra cannot see:** while the true Machine is off or cannot connect to Infra, nobody sees that somebody else uses its key.
 - **Upgrade Infra before the Agents.** An older Agent without sessions gets the answer 400 from this version of Infra until somebody upgrades the package on the Machine. A new Agent gets 404 from an older Infra and goes on trying.
@@ -181,7 +197,7 @@ Agents connect to a port of their own, 8443. It has its own TLS 1.3 with the cer
 
 ### The History
 
-The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, each new and each withdrawn proof to join, each Machine that joined, each revoked Agent, each removed Machine, each identity that two Agents use, and the start of the Server that makes its certificate authority. So has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
+The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, each new and each withdrawn proof to join, each Machine that joined, each revoked Agent, each removed Machine, each identity that two Agents use, each answer about a Machine that was possibly installed again, and the start of the Server that makes its certificate authority. So has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
 
 What the History does not show:
 
@@ -191,9 +207,10 @@ What the History does not show:
 - **A sign-in that Infra could not finish:** when the database fails after the count of the attempt, the attempt counts, but it has no entry.
 - **A question of the browser before a request:** when a page of another address wants to send a sign-out or a sign-in in JSON, the browser asks first. Infra refuses, and the request itself never comes.
 - **A request that Infra cannot read:** for example one of more than 16 KiB. Infra checks no password then, and it counts no attempt.
-- **A change that Infra can read and does not do:** a new proof to join with an end date that is not permitted, the withdrawal of a proof that does not exist, or the end of a Machine that Infra does not have or that ended before.
+- **A change that Infra can read and does not do:** a new proof to join with an end date that is not permitted, the withdrawal of a proof that does not exist, the end of a Machine that Infra does not have or that ended before, a Yes to a question that is closed, or an answer after an earlier one. The first No has an entry also when the question is closed.
 - **Which proof to join an entry is for:** an entry says only that a person created or withdrew one, and when.
-- **Which Machine joined, was revoked, was removed or has a conflict:** the entry says, for example, "Machine joined" and "Agent of a Machine". The database has the Machine of the entry, and a later version shows it.
+- **The old Agent and the extra record after Yes:** the one entry "Record of a Machine continued" stands for the revocation and the removal too.
+- **Which Machine joined, was revoked, was removed, has a conflict or got an answer:** the entry says, for example, "Machine joined" and "Agent of a Machine". The database has the Machine of the entry, and a later version shows it.
 - **The renewal of a certificate:** it gives no new right and changes no row. The log of the Server has a line with the ID of the Machine.
 - **Reports:** no person makes them, so no report has an entry, also when Infra refuses it.
 - **Requests to the Agent port that are no join,** also those of a revoked Agent or of one in a conflict, for which the log of the Server has a line with the ID of the Machine, and joins that Infra cannot read. Of the joins that Infra refuses, only one with a proof that ended, was withdrawn or is unknown has an entry.

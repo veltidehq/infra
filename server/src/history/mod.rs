@@ -40,11 +40,15 @@ pub enum Action {
     MachineRemoved,
     /// Infra found a second Agent with the identity of this Machine.
     IdentityConflict,
+    /// The record of this Machine has the Agent of a new one now, which is gone.
+    RecordContinued,
+    /// This Machine is no new installation of an older one.
+    ReplacementDeclined,
 }
 
 impl Action {
     #[cfg(test)]
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::SignIn,
         Self::SignOut,
         Self::PasswordSet,
@@ -55,6 +59,8 @@ impl Action {
         Self::AgentRevoked,
         Self::MachineRemoved,
         Self::IdentityConflict,
+        Self::RecordContinued,
+        Self::ReplacementDeclined,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -69,6 +75,8 @@ impl Action {
             Self::AgentRevoked => "agent_revoked",
             Self::MachineRemoved => "machine_removed",
             Self::IdentityConflict => "identity_conflict",
+            Self::RecordContinued => "record_continued",
+            Self::ReplacementDeclined => "replacement_declined",
         }
     }
 }

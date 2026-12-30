@@ -47,6 +47,14 @@ export class MachineStatus {
 		this.askAnew();
 	}
 
+	/** After an answer about a new Machine, no list on the page has its question, also when Infra gives no new one. */
+	closeQuestion(id: string) {
+		this.latest = this.latest?.map((machine) =>
+			machine.id === id ? { ...machine, possible_replacement_of: null } : machine
+		);
+		this.askAnew();
+	}
+
 	/** Without a session, nobody may see a number. */
 	forget() {
 		this.#changes += 1;

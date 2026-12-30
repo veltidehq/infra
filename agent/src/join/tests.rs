@@ -41,13 +41,6 @@ fn file(place: &Place) -> PathBuf {
     place.folder().join("identity.json")
 }
 
-/// The firmware of this computer, which only root can read. A container would have the one of its host.
-fn own_hardware_id() -> Option<String> {
-    let is_container = Path::new("/run/systemd/container").exists();
-    let id = std::fs::read_to_string("/sys/class/dmi/id/product_uuid").ok()?;
-    (!is_container).then(|| id.trim().to_owned())
-}
-
 type Change = fn(&mut Value);
 
 /// Joins a pretend Server that changes its good answer with `change`.
@@ -143,7 +136,7 @@ async fn a_good_answer_is_saved() {
         "protocol_version",
     ];
     assert_eq!(fields, expected);
-    assert_eq!(request["hardware_id"], json!(own_hardware_id()));
+    assert_eq!(request["hardware_id"], json!(hardware_id(Path::new("/"))));
     assert_eq!(request["protocol_version"], 1);
     assert_eq!(request["name"], name);
     assert!(request["proof"] == proof.trim_end(), "another proof");
@@ -275,4 +268,30 @@ fn only_a_name_that_infra_can_use_is_the_name_of_the_machine() {
         std::fs::write(&file, text).unwrap();
         assert_eq!(host_name(&file).as_deref(), expected, "{text:?}");
     }
+}
+
+#[test]
+fn only_a_uuid_of_a_machine_with_systemd_that_is_no_container_is_a_hardware_id() {
+    let place = Place::new();
+    let root = place.folder();
+    std::fs::create_dir_all(root.join(SYSTEMD_RUNS)).unwrap();
+    assert_eq!(hardware_id(&root), None, "no file");
+    let file = root.join(PRODUCT_UUID);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let id = "4C4C4544-0042-3510-8052-B4C04F4D3432";
+    for (text, expected) in [
+        ("", None),
+        ("Not Settable\n", None),
+        ("4C4C4544-0042\n", None),
+        (&format!("{id}\n"), Some(id)),
+    ] {
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(hardware_id(&root).as_deref(), expected, "{text:?}");
+    }
+    let container = root.join(IN_A_CONTAINER);
+    std::fs::write(&container, "lxc\n").unwrap();
+    assert_eq!(hardware_id(&root), None, "a container with systemd");
+    std::fs::remove_file(container).unwrap();
+    std::fs::remove_dir(root.join(SYSTEMD_RUNS)).unwrap();
+    assert_eq!(hardware_id(&root), None, "a container without systemd");
 }

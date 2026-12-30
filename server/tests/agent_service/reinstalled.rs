@@ -10,12 +10,14 @@ use uuid::Uuid;
 use super::Identity;
 use super::process::Running;
 use crate::TestResult;
-use crate::machine_container::{Machine, UBUNTU, new_proof};
+use crate::machine_container::{DEBIAN, Machine, UBUNTU, new_proof};
 use crate::running_infra::{Browser, Infra};
 
 const PRODUCT_UUID: &str = "/sys/class/dmi/id/product_uuid";
-/// systemd and the images of Ubuntu have this file in a container.
+/// systemd and the images of Ubuntu have this file in a container. The images of Debian do not.
 const IN_A_CONTAINER: &str = "/run/systemd/container";
+const SYSTEMD_RUNS: &str = "/run/systemd/system";
+const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const SAID: &str = "Somebody revoked this Agent in Infra.";
 const OLDER: &str = "UPDATE inventory.inventories SET reported_at = now() - interval '1 hour'";
 const IS_NEW: &str =
@@ -36,18 +38,22 @@ impl Firmware {
         Ok(Self(file))
     }
 
-    /// A Machine with this firmware and the package of the Agent.
-    fn machine(&self, is_container: bool) -> TestResult<Machine> {
+    /// A Machine with this firmware and the package of the Agent. It looks as if systemd runs on it.
+    fn machine(&self) -> TestResult<Machine> {
+        let machine = self.container(UBUNTU)?;
+        machine.say(&["rm", "-f", IN_A_CONTAINER])?;
+        machine.say(&["mkdir", "-p", SYSTEMD_RUNS])?;
+        machine.write(SYSTEMCTL, "#!/bin/sh\n")?;
+        machine.say(&["chmod", "755", SYSTEMCTL])?;
+        Ok(machine)
+    }
+
+    /// As the container engine and the image make it.
+    fn container(&self, image: &str) -> TestResult<Machine> {
         let file = self.0.to_str().ok_or("the path is no text")?;
         let volume = format!("--volume={file}:{PRODUCT_UUID}:ro");
-        let machine = Machine::with_options(UBUNTU, "web-09", &[&volume])?;
+        let machine = Machine::with_options(image, "web-09", &[&volume])?;
         machine.install("deb", &["dpkg", "--install"])?;
-        if is_container {
-            machine.say(&["mkdir", "-p", "/run/systemd"])?;
-            machine.write(IN_A_CONTAINER, "docker\n")?;
-        } else {
-            machine.say(&["rm", "-f", IN_A_CONTAINER])?;
-        }
         Ok(machine)
     }
 }
@@ -81,7 +87,7 @@ async fn container_a_reinstalled_machine_continues_its_record() -> TestResult {
     let hardware = Uuid::now_v7().to_string();
     // As the kernel writes it, and some firmware has capital letters.
     let firmware = Firmware::new(&format!("{}\n", hardware.to_ascii_uppercase()))?;
-    let before = firmware.machine(false)?;
+    let before = firmware.machine()?;
     let old = join(&infra, &proof, &before)?;
     assert_eq!(infra.database.text(HARDWARE).await?, hardware);
     let agent = Running::start(&before)?;
@@ -89,7 +95,7 @@ async fn container_a_reinstalled_machine_continues_its_record() -> TestResult {
     agent.stop()?;
 
     // The new installation has nothing of the old one but the hardware and the name.
-    let machine = firmware.machine(false)?;
+    let machine = firmware.machine()?;
     let new = join(&infra, &proof, &machine)?;
     let machines = listed(&mut browser).await?;
     assert_eq!(machines.len(), 2, "{machines:?}");
@@ -144,21 +150,24 @@ async fn container_a_machine_without_an_id_of_its_own_joins_as_before() -> TestR
     let infra = Infra::start("no_hardware_id").await?;
     let (mut browser, proof) = new_proof(&infra).await?;
     let good = format!("{}\n", Uuid::now_v7());
-    for (name, content, is_container) in [
-        ("a container", good.as_str(), true),
-        ("another container", &good, true),
-        ("an empty file", "", false),
-        ("no UUID", "Not Settable\n", false),
+    let firmware = Firmware::new(&good)?;
+    let with_systemd = firmware.machine()?;
+    with_systemd.write(IN_A_CONTAINER, "lxc\n")?;
+    let empty = Firmware::new("")?;
+    let no_uuid = Firmware::new("Not Settable\n")?;
+    for (name, machine) in [
+        ("a container of Debian", firmware.container(DEBIAN)?),
+        ("a container of Ubuntu", firmware.container(UBUNTU)?),
+        ("a container with systemd", with_systemd),
+        ("an empty file", empty.machine()?),
+        ("no UUID", no_uuid.machine()?),
     ] {
-        let firmware = Firmware::new(content)?;
-        let machine = firmware.machine(is_container)?;
         join(&infra, &proof, &machine)?;
         let hardware = infra.database.text(HARDWARE).await?;
         assert_eq!(hardware, "none", "{name}");
     }
     // The control: the same file on a real Machine gives an ID.
-    let firmware = Firmware::new(&good)?;
-    join(&infra, &proof, &firmware.machine(false)?)?;
+    join(&infra, &proof, &firmware.machine()?)?;
     let hardware = infra.database.text(HARDWARE).await?;
     assert_eq!(hardware, good.trim_end());
     for machine in listed(&mut browser).await? {

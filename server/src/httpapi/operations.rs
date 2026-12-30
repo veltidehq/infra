@@ -102,8 +102,8 @@ const fn manage_machines(needs_recent_sign_in: bool) -> Access {
     }
 }
 
-/// Revoke and Remove. Without a recent sign-in, because a stolen key must end at once.
-const END_A_MACHINE: Access = Access::SignedIn {
+/// Revoke and Remove, because a stolen key must end at once. Also both answers about a new installation: Yes ends the old key.
+const DECIDE_ABOUT_A_MACHINE: Access = Access::SignedIn {
     permission: Some(Permission::ManageMachines),
     limited_to_machines: true,
     needs_recent_sign_in: false,
@@ -111,7 +111,7 @@ const END_A_MACHINE: Access = Access::SignedIn {
 
 /// Each operation of `api/openapi.yaml` with the same access and the same action. A test compares the two.
 /// NOTE: a route without a row here answers `not_found` to everybody.
-pub static OPERATIONS: [Operation; 12] = [
+pub static OPERATIONS: [Operation; 14] = [
     read("/api/v1/sign-in-methods", Access::Public),
     change(
         Method::POST,
@@ -132,14 +132,26 @@ pub static OPERATIONS: [Operation; 12] = [
     change(
         Method::DELETE,
         "/api/v1/machines/{id}",
-        END_A_MACHINE,
+        DECIDE_ABOUT_A_MACHINE,
         Action::MachineRemoved,
     ),
     change(
         Method::DELETE,
         "/api/v1/machines/{id}/identity",
-        END_A_MACHINE,
+        DECIDE_ABOUT_A_MACHINE,
         Action::AgentRevoked,
+    ),
+    change(
+        Method::POST,
+        "/api/v1/machines/{id}/replacement",
+        DECIDE_ABOUT_A_MACHINE,
+        Action::RecordContinued,
+    ),
+    change(
+        Method::DELETE,
+        "/api/v1/machines/{id}/replacement",
+        DECIDE_ABOUT_A_MACHINE,
+        Action::ReplacementDeclined,
     ),
     read("/api/v1/join-proofs", MANAGE_MACHINES),
     change(

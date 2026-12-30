@@ -62,6 +62,28 @@ async fn container_a_closed_question_takes_no_yes() -> TestResult {
     site.stop().await
 }
 
+/// Else another takeover could give the Machine an open identity, and with it the question again.
+#[tokio::test]
+async fn container_a_closed_question_takes_one_no() -> TestResult {
+    let mut site = Site::start("no_when_closed").await?;
+    let (old, after_removal) = site.reinstalled("web-01").await?;
+    site.end(End::Remove, &old).await?;
+    let (_, after_revocation) = site.reinstalled("web-02").await?;
+    site.end(End::Revoke, &after_revocation).await?;
+    let (_, in_conflict) = site.reinstalled("web-03").await?;
+    site.make_conflict(&in_conflict).await?;
+    for new in [&after_removal, &after_revocation, &in_conflict] {
+        assert_eq!(site.question(new).await?, None);
+        let mut expected = site.entries_of(new).await?;
+        expected.push(DECLINED.to_owned());
+        for _ in 0..2 {
+            site.answer(new, Decision::No).await?;
+            assert_eq!(site.entries_of(new).await?, expected);
+        }
+    }
+    site.stop().await
+}
+
 #[tokio::test]
 async fn container_only_a_new_machine_of_the_list_takes_an_answer() -> TestResult {
     let mut site = Site::start("unknown_answer").await?;

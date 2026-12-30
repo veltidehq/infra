@@ -1,10 +1,10 @@
-//! The last good report of each Machine: when the next one is due, and which one stays.
+//! The last good report of each Machine: when the next one is due, which one stays, and its move to the record that goes on.
 
 use std::time::Duration;
 
 use infra_protocol::Report;
-use sqlx::PgPool;
 use sqlx::types::Json;
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{ANSWER_LIMIT, Error, in_time};
@@ -26,6 +26,20 @@ const SAVE: &str =
         agent_version = excluded.agent_version, facts = excluded.facts
     WHERE kept.reported_at < excluded.reported_at OR kept.reported_at > clock_timestamp()
     RETURNING reported_at::text";
+
+const DELETE: &str = "DELETE FROM inventory.inventories WHERE machine_id = $1";
+// Both statements wait for a report that is almost saved. PostgreSQL does not show its row to an UPDATE or a DELETE before.
+const HOLD: &str =
+    "INSERT INTO inventory.inventories AS kept (machine_id, reported_at, agent_version, facts)
+    VALUES ($1, '-infinity', '', 'null')
+    ON CONFLICT (machine_id) DO UPDATE SET reported_at = kept.reported_at";
+const COPY: &str =
+    "INSERT INTO inventory.inventories (machine_id, reported_at, agent_version, facts)
+    SELECT $2, reported_at, agent_version, facts FROM inventory.inventories WHERE machine_id = $1
+    ON CONFLICT (machine_id) DO UPDATE SET reported_at = excluded.reported_at,
+        agent_version = excluded.agent_version, facts = excluded.facts";
+const DELETE_HELD: &str =
+    "DELETE FROM inventory.inventories WHERE machine_id = $1 AND reported_at = '-infinity'";
 
 /// By the clock of the database, so a new start of the Agent or of the Server asks for no report.
 pub async fn is_report_due(pool: &PgPool, machine: Uuid) -> Result<bool, Error> {
@@ -57,9 +71,39 @@ pub async fn save(
             machines::record_report(&mut transaction, machine, &reported_at).await?;
         }
         // Last, so that a revocation or a newer session waits only for the commit, and no report is saved after it.
-        machines::confirm(&mut transaction, shown, request.session).await?;
+        machines::confirm(&mut transaction, machine, shown, request.session).await?;
         transaction.commit().await?;
         Ok::<_, Error>(())
     };
     in_time(SAVE_LIMIT, save).await
+}
+
+/// The last report of `new` takes the place of the one of `old`. When `new` has none, both have none after this.
+/// NOTE: call it before the change of the two Machines, because a report also takes its row here first.
+pub async fn move_report(
+    transaction: &mut Transaction<'_, Postgres>,
+    new: Uuid,
+    old: Uuid,
+) -> Result<(), Error> {
+    let connection = &mut **transaction;
+    // First the one of the old Machine, so that a report of its Agent already waits during the rest.
+    sqlx::query(DELETE)
+        .bind(old)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query(HOLD)
+        .bind(new)
+        .execute(&mut *connection)
+        .await?;
+    let copy = sqlx::query(COPY).bind(new).bind(old);
+    copy.execute(&mut *connection).await?;
+    sqlx::query(DELETE)
+        .bind(new)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query(DELETE_HELD)
+        .bind(old)
+        .execute(connection)
+        .await?;
+    Ok(())
 }

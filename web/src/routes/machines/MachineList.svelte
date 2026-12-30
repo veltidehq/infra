@@ -31,6 +31,7 @@
 					<MachineRow
 						machine={newest.get(machine.id) ?? machine}
 						isRemoved={!newest.has(machine.id)}
+						olderName={newest.get(newest.get(machine.id)?.possible_replacement_of ?? '')?.name}
 						{query}
 						isSelected={hasTwoColumns.current && machine.id === openId}
 					/>

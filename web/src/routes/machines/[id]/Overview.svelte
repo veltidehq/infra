@@ -1,4 +1,4 @@
-<!-- The Overview of a Machine: the end or the conflict of its Agent, its facts, what Infra will not assess, its services and its packages. -->
+<!-- The Overview of a Machine: the end or the conflict of its Agent, the question if it is an older one, its facts, what Infra will not assess, its services and its packages. -->
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { type Inventory, type Report, getInventory, refusalOf } from '#lib/api/client.js';
@@ -11,6 +11,7 @@
 	import { getOpenMachine } from '../open-machine.svelte.js';
 	import Conflict from './Conflict.svelte';
 	import FactTable from './FactTable.svelte';
+	import Replacement from './Replacement.svelte';
 
 	let { id }: { id: string } = $props();
 
@@ -178,6 +179,7 @@
 	{:else if machine?.conflict_since}
 		<Conflict since={machine.conflict_since} />
 	{/if}
+	<Replacement {machine} />
 	{#if inventory && stale}
 		<p class="mt-5 max-w-[58ch]"><StaleText words={stale} /></p>
 	{/if}

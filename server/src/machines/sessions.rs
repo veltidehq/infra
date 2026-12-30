@@ -6,8 +6,8 @@ use sqlx::postgres::types::PgInterval;
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::agents::lock;
-use super::client_certificate::{AgentName, ClientCertificate};
+use super::agents::{KnownAgent, lock};
+use super::client_certificate::ClientCertificate;
 use super::{Error, in_time};
 use crate::history::{self, Action, Outcome, Person};
 
@@ -72,12 +72,12 @@ struct Session {
     is_too_late: bool,
 }
 
-/// Notes the number of this request and gives the Machine. Only the newest session of an identity gets through.
+/// Notes the number of this request and gives the Agent. Only the newest session of an identity gets through.
 pub async fn admit(
     pool: &PgPool,
     shown: &ClientCertificate,
     request: &Numbered,
-) -> Result<Uuid, Error> {
+) -> Result<KnownAgent, Error> {
     in_time(enter(pool, shown, request, false)).await
 }
 
@@ -86,7 +86,7 @@ pub async fn open_session(
     pool: &PgPool,
     shown: &ClientCertificate,
     request: &Numbered,
-) -> Result<Uuid, Error> {
+) -> Result<KnownAgent, Error> {
     in_time(enter(pool, shown, request, true)).await
 }
 
@@ -95,10 +95,10 @@ async fn enter(
     shown: &ClientCertificate,
     request: &Numbered,
     is_opening: bool,
-) -> Result<Uuid, Error> {
+) -> Result<KnownAgent, Error> {
     let mut transaction = pool.begin().await?;
-    let (machine, name) = lock(&mut transaction, shown).await?;
-    let identity = name.identity;
+    let agent = lock(&mut transaction, shown).await?;
+    let (machine, identity) = (agent.machine, agent.name.identity);
     // NOTE: a statement of its own after the lock, so that it sees what the transaction before it saved.
     let session: Option<Session> = sqlx::query_as(FIND)
         .bind(identity)
@@ -113,11 +113,11 @@ async fn enter(
         }
         open(&mut transaction, identity, request).await?;
         transaction.commit().await?;
-        return Ok(machine);
+        return Ok(agent);
     };
     let numbers = with_number(session.used_numbers, request.number);
     let Some(numbers) = numbers.filter(|_| !session.is_too_late) else {
-        return Err(save_conflict(transaction, name, machine).await?);
+        return Err(save_conflict(transaction, &agent).await?);
     };
     let note = sqlx::query(NOTE).bind(identity).bind(request.session);
     note.bind(numbers).execute(&mut *transaction).await?;
@@ -127,7 +127,7 @@ async fn enter(
         tracing::info!(%machine, "Infra refused a request of an older session of an Agent");
         return Err(Error::SessionReplaced);
     }
-    Ok(machine)
+    Ok(agent)
 }
 
 async fn open(
@@ -148,10 +148,10 @@ async fn open(
 /// Saves the conflict with its entry, and gives the refusal. When this fails, the next request finds the conflict again.
 async fn save_conflict(
     mut transaction: Transaction<'_, Postgres>,
-    name: AgentName,
-    machine: Uuid,
+    agent: &KnownAgent,
 ) -> Result<Error, Error> {
-    let conflict = sqlx::query(SET_CONFLICT).bind(name.identity);
+    let machine = agent.machine;
+    let conflict = sqlx::query(SET_CONFLICT).bind(agent.name.identity);
     conflict.execute(&mut *transaction).await?;
     let (action, outcome) = (Action::IdentityConflict, Outcome::DoneToMachine(machine));
     history::record(&mut transaction, action, Person::Infra, outcome).await?;

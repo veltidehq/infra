@@ -1,6 +1,6 @@
 // Browser tests: both answers to "Is this the new web-09?", an answer that gets lost or comes too late, and another person.
 import { answers, expect, expectSeen, hold, test } from './built-interface';
-import { askedAbout, letTimePass, machine, stopAsking } from './machines';
+import { askedAbout, letTimePass, machine, report, reportedAgo, stopAsking } from './machines';
 import {
 	QUESTION,
 	CONTINUED,
@@ -110,6 +110,19 @@ for (const { name, button, sent } of answersOfAPerson) {
 		});
 	}
 
+	test(`a session that ended leads from "${name}" to the sign-in page`, async ({
+		page,
+		server
+	}) => {
+		await open(page, server);
+		// Else the next question for the list finds it out.
+		await stopAsking(page);
+		server.session = undefined;
+		await button(page).click();
+		await expectSeen(page.getByText('Your session ended.', { exact: true }));
+		expect(server.machines.all).toHaveLength(3);
+	});
+
 	test(`"${name}" is sent one time, also after a second click`, async ({ page, server }) => {
 		await open(page, server);
 		const slow = hold(answers.databaseDown);
@@ -210,6 +223,36 @@ test('a list without the new Machine that comes before the answer to Yes changes
 	await expect(page).toHaveURL(`/machines/${old.id}`);
 	await expect(title(page)).toBeFocused();
 	await expect(polite(page, CONTINUED)).toHaveCount(1);
+});
+
+test('a person who opens another Machine before the answer to Yes stays there', async ({
+	page,
+	server
+}) => {
+	const { old, one } = await open(page, server);
+	const other = askedAbout(reportedAgo(machine('web-10'), 0), old);
+	server.machines.all = [...server.machines.all, other];
+	server.machines.reports.set(other.id, report());
+	await page.reload();
+	const slow = hold((route) => route.fulfill({ status: 204 }));
+	server.machines.continueAnswer = slow.answer;
+	await yes(page).click();
+	await expect.poll(() => server.machines.continuations.length).toBe(1);
+	await rows(page).filter({ hasText: 'web-10' }).click();
+	await expect(title(page, 'web-10')).toBeVisible();
+	await expectSeen(yes(page));
+	const answered = page.waitForResponse(/\/replacement$/);
+	slow.release();
+	await (await answered).finished();
+	await page.clock.runFor(100);
+	await expect(page).toHaveURL(`/machines/${other.id}`);
+	await expect(polite(page, CONTINUED)).toHaveCount(0);
+	// The answer about the first one blocks no answer here.
+	server.machines.continueAnswer = undefined;
+	await no(page).click();
+	await isGone(page);
+	expect(server.machines.refusedReplacements).toEqual([other.id]);
+	expect(server.machines.continuations.map(({ id }) => id)).toEqual([one.id]);
 });
 
 test('an answer that comes too late says that Infra does not ask any more', async ({

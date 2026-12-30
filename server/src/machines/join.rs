@@ -5,7 +5,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::certificates::{AgentKey, OpenAuthority};
-use super::{Error, in_time, proofs};
+use super::{Error, in_time, proofs, replacement};
 use crate::history::{self, Action, Outcome, Person};
 
 const FIRST_GENERATION: i32 = 1;
@@ -16,12 +16,13 @@ const COUNT: &str = "UPDATE machines.join_proofs SET machine_count = machine_cou
 const IS_WITHDRAWN: &str =
     "SELECT withdrawn_at IS NOT NULL FROM machines.join_proofs WHERE secret_hash = $1";
 const NEW_MACHINE: &str =
-    "INSERT INTO machines.machines (id, name, join_proof_id) VALUES ($1, $2, $3)";
+    "INSERT INTO machines.machines (id, name, join_proof_id, hardware_id, possible_replacement_of)
+    VALUES ($1, $2, $3, $4, $5)";
 const NEW_IDENTITY: &str =
-    "INSERT INTO machines.identities (id, machine_id, generation, public_key)
-    VALUES ($1, $2, $3, $4)";
+    "INSERT INTO machines.identities (id, machine_id, joined_as, generation, public_key)
+    VALUES ($1, $2, $2, $3, $4)";
 
-/// Always makes a new Machine. Nothing in the request can name one that exists.
+/// Always makes a new Machine and changes no other one. The same hardware only makes Infra ask a person.
 pub async fn join(
     pool: &PgPool,
     authority: &OpenAuthority,
@@ -32,7 +33,9 @@ pub async fn join(
     if !is_machine_name(&request.name) {
         return Err(Error::InvalidRequest);
     }
-    in_time(save(pool, authority, &secret_hash, &key, &request.name)).await
+    let hardware = replacement::read_hardware_id(request.hardware_id.as_deref())?;
+    let name = &request.name;
+    in_time(save(pool, authority, &secret_hash, &key, name, hardware)).await
 }
 
 async fn save(
@@ -41,6 +44,7 @@ async fn save(
     secret_hash: &[u8],
     key: &AgentKey,
     name: &str,
+    hardware: Option<Uuid>,
 ) -> Result<JoinAnswer, Error> {
     let mut transaction = pool.begin().await?;
     let counted = sqlx::query_scalar(COUNT).bind(secret_hash);
@@ -55,11 +59,17 @@ async fn save(
             },
         );
     };
+    let older = match hardware {
+        Some(hardware) => replacement::candidate(&mut transaction, hardware, name).await?,
+        None => None,
+    };
     let (machine, identity) = (Uuid::now_v7(), Uuid::now_v7());
     sqlx::query(NEW_MACHINE)
         .bind(machine)
         .bind(name)
         .bind(proof)
+        .bind(hardware)
+        .bind(older)
         .execute(&mut *transaction)
         .await?;
     sqlx::query(NEW_IDENTITY)

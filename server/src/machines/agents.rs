@@ -9,23 +9,31 @@ use super::client_certificate::{AgentName, ClientCertificate};
 use super::{Error, in_time};
 
 const IDENTITY: &str =
-    "SELECT machine_id, revoked_at IS NOT NULL, conflict_at IS NOT NULL FROM machines.identities
+    "SELECT machine_id, joined_as, revoked_at IS NOT NULL, conflict_at IS NOT NULL FROM machines.identities
     WHERE id = $1 AND generation = $2 AND public_key = $3";
 // NOTE: not `FOR KEY SHARE`, which does not wait for an UPDATE.
 const SHARED_IDENTITY: &str =
-    "SELECT machine_id, revoked_at IS NOT NULL, conflict_at IS NOT NULL FROM machines.identities
+    "SELECT machine_id, joined_as, revoked_at IS NOT NULL, conflict_at IS NOT NULL FROM machines.identities
     WHERE id = $1 AND generation = $2 AND public_key = $3 FOR SHARE";
 const LOCKED_IDENTITY: &str =
-    "SELECT machine_id, revoked_at IS NOT NULL, conflict_at IS NOT NULL FROM machines.identities
+    "SELECT machine_id, joined_as, revoked_at IS NOT NULL, conflict_at IS NOT NULL FROM machines.identities
     WHERE id = $1 AND generation = $2 AND public_key = $3 FOR NO KEY UPDATE";
 const IS_NEWEST: &str = "SELECT replaced_at IS NULL FROM machines.agent_sessions
     WHERE identity_id = $1 AND id = $2";
 
+/// An Agent whose identity has no end and no conflict.
+pub struct KnownAgent {
+    /// The Machine whose record the Agent continues now.
+    pub machine: Uuid,
+    /// The Machine that its join made. The Agent only knows this one, and names it in each report.
+    pub joined_as: Uuid,
+    pub(super) name: AgentName,
+}
+
 /// Gives the Machine of this certificate. Its ID, generation and key must be those of one row without an end or a conflict.
 /// NOTE: it holds no database connection after its answer, because a request for work then waits for a minute.
 pub async fn identify(pool: &PgPool, shown: &ClientCertificate) -> Result<Uuid, Error> {
-    let (machine, _) = in_time(find(pool, IDENTITY, shown)).await?;
-    Ok(machine)
+    Ok(in_time(find(pool, IDENTITY, shown)).await?.machine)
 }
 
 /// The same question again for a request that has its number, after a wait. Its session must still be the newest one.
@@ -35,40 +43,46 @@ pub async fn identify_newest(
     session: Uuid,
 ) -> Result<(), Error> {
     let answer = async {
-        let (machine, name) = find(pool, IDENTITY, shown).await?;
-        check_newest(pool, machine, name, session).await
+        let agent = find(pool, IDENTITY, shown).await?;
+        check_newest(pool, &agent, session).await
     };
     in_time(answer).await
 }
 
-/// The same question in the transaction of a change of the Agent. Until its end, a revocation, a conflict and a newer session wait.
+/// The same question in the transaction of a change of `machine`. A takeover can have given its Agent another Machine.
+/// Until the end of the transaction, a revocation, a conflict and a newer session wait.
 /// NOTE: call it as the last step before the commit, so that none of them waits for the change itself.
 pub async fn confirm(
     connection: &mut PgConnection,
+    machine: Uuid,
     shown: &ClientCertificate,
     session: Uuid,
 ) -> Result<(), Error> {
-    let (machine, name) = find(&mut *connection, SHARED_IDENTITY, shown).await?;
+    let agent = find(&mut *connection, SHARED_IDENTITY, shown).await?;
+    if agent.machine != machine {
+        tracing::info!(%machine, "an Agent got the record of another Machine during this request");
+        return Err(Error::OtherMachine);
+    }
     // NOTE: a second statement, because the first one reads each other table as it was before its wait for the lock.
-    check_newest(connection, machine, name, session).await
+    check_newest(connection, &agent, session).await
 }
 
 /// Until the end of this transaction, each other request of the identity waits.
 pub async fn lock(
     connection: &mut PgConnection,
     shown: &ClientCertificate,
-) -> Result<(Uuid, AgentName), Error> {
+) -> Result<KnownAgent, Error> {
     find(connection, LOCKED_IDENTITY, shown).await
 }
 
 async fn check_newest(
     database: impl PgExecutor<'_>,
-    machine: Uuid,
-    name: AgentName,
+    agent: &KnownAgent,
     session: Uuid,
 ) -> Result<(), Error> {
+    let machine = agent.machine;
     let is_newest = sqlx::query_scalar(IS_NEWEST)
-        .bind(name.identity)
+        .bind(agent.name.identity)
         .bind(session);
     let is_newest: Option<bool> = is_newest.fetch_optional(database).await?;
     match is_newest {
@@ -88,20 +102,26 @@ async fn find(
     database: impl PgExecutor<'_>,
     question: &'static str,
     shown: &ClientCertificate,
-) -> Result<(Uuid, AgentName), Error> {
+) -> Result<KnownAgent, Error> {
     if let Some(name) = shown.name {
         let identity = sqlx::query_as(question)
             .bind(name.identity)
             .bind(name.generation)
             .bind(&shown.public_key);
-        let identity: Option<(Uuid, bool, bool)> = identity.fetch_optional(database).await?;
+        let identity: Option<(Uuid, Uuid, bool, bool)> = identity.fetch_optional(database).await?;
         match identity {
-            Some((machine, false, false)) => return Ok((machine, name)),
-            Some((machine, true, _)) => {
+            Some((machine, joined_as, false, false)) => {
+                return Ok(KnownAgent {
+                    machine,
+                    joined_as,
+                    name,
+                });
+            }
+            Some((machine, _, true, _)) => {
                 tracing::warn!(%machine, "Infra refused an Agent that somebody revoked");
                 return Err(Error::IdentityRevoked);
             }
-            Some((machine, false, true)) => {
+            Some((machine, _, false, true)) => {
                 tracing::warn!(%machine, "Infra refused an Agent whose identity two Agents use");
                 return Err(Error::IdentityConflict);
             }
