@@ -41,8 +41,7 @@ async fn container_a_record_that_continues_is_evaluated_at_once() -> TestResult 
         // Without a report, the record waits for the first one.
         assert_eq!(site.short_assessment(old).await?, expected);
     }
-    let changes =
-        "openssl: nothing to open, outside_infra, 1; openssl: open to nothing, outside_infra, 1";
+    let changes = "openssl: nothing to open, outside_infra, CVE-2025-15467; openssl: open to nothing, outside_infra, CVE-2025-15467";
     assert_eq!(site.changes(old).await?, changes);
     site.stop().await
 }

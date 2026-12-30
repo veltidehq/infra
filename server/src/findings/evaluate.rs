@@ -1,13 +1,13 @@
 //! The one function that makes the Findings of a Machine, from the earlier ones, its Inventory and the results of its
 //! packages.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use infra_protocol::Package;
 use serde::{Deserialize, Serialize};
 
 use super::fix::{Fix, Known, Update, fix, updates};
-use crate::inventory::Software;
+use crate::inventory::{Gap, Software};
 use crate::vulndata::{PackageAnswer, Severity, SourceInData, Vulnerability};
 
 /// The Findings of one Machine, by the source package in the data of the vendor.
@@ -76,7 +76,7 @@ impl From<&Package> for Named {
 }
 
 /// `answers` belongs to `Software::of_vendor`, in the same order. `now` is the date of each new Finding.
-/// NOTE: only an answer ends a Finding, so an earlier one of a source package stays when a package of it has none.
+/// NOTE: only an answer ends a Finding, so an earlier one stays while a package that had it has none.
 pub fn evaluate(
     earlier: &Findings,
     software: &Software,
@@ -178,70 +178,68 @@ fn of_source(known: &[&Known], earlier: Option<&OfSource>, now: &str) -> OfSourc
     });
     let mut found = OfSource {
         findings: findings.collect(),
+        // In the order of `known`, so a place is the same in both.
         packages: known
             .iter()
             .map(|one| Named::from(&one.installed.package))
             .collect(),
     };
-    let without_answer = known.iter().filter(|one| one.vulnerabilities.is_none());
-    let without_answer: BTreeSet<_> = without_answer
-        .map(|one| Named::from(&one.installed.package))
-        .collect();
-    if let Some(earlier) = earlier.filter(|_| !without_answer.is_empty()) {
-        let is_kernel = known.iter().any(|one| one.source.is_kernel);
-        found.keep(earlier, &without_answer, is_kernel);
+    if let Some(earlier) = earlier {
+        found.keep(earlier, known);
     }
     found
 }
 
+/// Whether nobody can say that this package lost what an earlier one had.
+fn is_silent_about(now: &Known, had: &Named) -> bool {
+    let package = &now.installed.package;
+    let is_same = package.name == had.name && package.architecture == had.architecture;
+    // With another version from somebody else, the vulnerable one of the vendor is gone.
+    let is_replaced = now.installed.gap == Some(Gap::OtherSource) && package.version != had.version;
+    now.vulnerabilities.is_none() && is_same && !is_replaced
+}
+
 impl OfSource {
-    /// Each earlier Finding stays, because a package of this source has no answer now.
-    fn keep(&mut self, earlier: &Self, without_answer: &BTreeSet<Named>, is_kernel: bool) {
+    /// An earlier Finding stays with each package that had it and has no answer now.
+    fn keep(&mut self, earlier: &Self, known: &[&Known]) {
+        let is_kernel = known.iter().any(|one| one.source.is_kernel);
+        let is_installed = |had: &&Named| {
+            let mut packages = known.iter().map(|one| &one.installed.package);
+            packages.any(|one| one.name == had.name && one.architecture == had.architecture)
+        };
         for (id, old) in &earlier.findings {
-            let packages = old
-                .places
-                .iter()
-                .filter_map(|place| earlier.packages.get(*place));
+            let places = old.places.iter();
+            let had: Vec<_> = places
+                .filter_map(|place| earlier.packages.get(*place))
+                .collect();
+            // A new version of a kernel has another name, and it can have the vulnerability too.
+            let is_new_kernel = is_kernel && !had.iter().any(is_installed);
+            let is_silent = |one: &Known| {
+                had.iter().any(|had| is_silent_about(one, had))
+                    || (is_new_kernel
+                        && one.vulnerabilities.is_none()
+                        && one.installed.gap.is_none())
+            };
+            let silent = known.iter().enumerate().filter(|(_, one)| is_silent(one));
+            let silent: Vec<_> = silent.map(|(place, _)| place).collect();
+            if silent.is_empty() {
+                continue;
+            }
             if let Some(finding) = self.findings.get_mut(id) {
-                // A package that had it and says nothing now has it still, and nobody knows a fix for it.
-                let silent: Vec<_> = packages
-                    .filter(|one| without_answer.contains(one))
-                    .collect();
-                if silent.is_empty() {
-                    continue;
-                }
-                finding.places.extend(
-                    silent
-                        .into_iter()
-                        .map(|one| place_of(&mut self.packages, one)),
-                );
+                finding.places.extend(silent);
+                // Nobody knows a fix for the silent package.
                 if !is_kernel && matches!(finding.fix, Fix::Available | Fix::Held) {
                     finding.fix = old.fix.max(Fix::NotInSources);
                 }
             } else {
-                let places = packages
-                    .map(|one| place_of(&mut self.packages, one))
-                    .collect();
-                self.findings.insert(
-                    id.clone(),
-                    Finding {
-                        places,
-                        ..old.clone()
-                    },
-                );
+                let kept = Finding {
+                    places: silent,
+                    ..old.clone()
+                };
+                self.findings.insert(id.clone(), kept);
             }
         }
     }
-}
-
-fn place_of(packages: &mut Vec<Named>, package: &Named) -> usize {
-    packages
-        .iter()
-        .position(|one| one == package)
-        .unwrap_or_else(|| {
-            packages.push(package.clone());
-            packages.len() - 1
-        })
 }
 
 #[cfg(test)]

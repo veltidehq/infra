@@ -157,6 +157,11 @@ test.each([
 		'possible_replacement_of (missing)',
 		{ machines: [{ ...machine, possible_replacement_of: undefined }] }
 	],
+	[
+		'assessment',
+		{ machines: [{ ...machine, assessment: { ...machine.assessment, state: 'good' } }] }
+	],
+	['assessment (missing)', { machines: [{ ...machine, assessment: undefined }] }],
 	['list', { machines: machine }]
 ])('the page refuses Machines with a wrong %s', async (_, answer) => {
 	page = answer;

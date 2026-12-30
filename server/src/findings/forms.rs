@@ -148,9 +148,9 @@ impl<'a> From<OfGroup<'a>> for ShownGroup<'a> {
                 let own = one.finding.places.iter();
                 let own = own.filter_map(|place| one.of_source.packages.get(*place));
                 packages.extend(own);
-                packages.sort();
-                packages.dedup();
             }
+            packages.sort();
+            packages.dedup();
             OfPackage {
                 source_package,
                 count: shown.len(),

@@ -539,7 +539,7 @@ export interface components {
             missing: "failed" | "no_package_lists" | "no_systemd" | "unsupported_system" | "own_choice" | "no_boot_menu" | "other" | null;
             /**
              * Format: date-time
-             * @description The time of the newest package list on the Machine, in UTC with microseconds. `null` when the Agent does not know it, for example with `dnf`.
+             * @description When a package source published the newest package list of the Machine, in UTC with microseconds. `null` when the Agent does not know it, for example with `dnf`.
              */
             lists_from: string | null;
             /** @description More than 7 days since `lists_from`, so newer versions are possibly missing. */
@@ -554,7 +554,7 @@ export interface components {
             is_held: boolean;
             /** @description `false` when nobody knows what the update closes, for example because it is not from the vendor. */
             is_assessed: boolean;
-            /** @description How many Findings the offered version closes. */
+            /** @description How many Findings the offered version closes. One that another package has too, without a fix for it, does not count. */
             finding_count: number;
             /** @description The Findings that it closes. `null` when there are more than 10, which are pages of their own. */
             findings: components["schemas"]["Finding"][] | null;

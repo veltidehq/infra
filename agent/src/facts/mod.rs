@@ -44,7 +44,7 @@ pub async fn collect() -> Result<Facts, Error> {
         services: services::read().await,
         packages: known.packages,
         updates: known.updates,
-        package_lists_age_seconds: known.lists_age_seconds,
+        package_lists_published_at: known.lists_published_at,
         snaps: packages::snaps().await,
     })
 }
@@ -72,6 +72,7 @@ mod tests {
         assert_eq!(facts.running_kernel, running.trim());
         assert_eq!(facts.boot_id.len(), 36, "{}", facts.boot_id);
         assert!(!facts.system.id.is_empty() && !facts.system.name.is_empty());
+        let lists_published_at = facts.package_lists_published_at;
         let report = Report {
             protocol_version: PROTOCOL_VERSION,
             session_id: "another ID".to_owned(),
@@ -92,6 +93,14 @@ mod tests {
             let packages = report.facts.packages.known().unwrap();
             assert!(packages.iter().any(|one| one.name == "dpkg"));
             assert!(report.facts.updates != Fact::Unknown(Reason::Failed));
+            let lists = std::fs::read_dir("/var/lib/apt/lists")
+                .into_iter()
+                .flatten();
+            let mut lists = lists
+                .map(|one| one.unwrap())
+                .filter(|one| one.file_name() != "lock" && one.metadata().unwrap().is_file());
+            let has_lists = lists.next().is_some();
+            assert_eq!(lists_published_at.is_some(), has_lists);
         }
     }
 

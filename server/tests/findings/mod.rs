@@ -15,9 +15,10 @@ mod pages;
 mod updates;
 
 const FOLLOWS: &str = "next_cursor";
-/// Each change as `source: old to new, cause, number`, the oldest first.
+/// Each change as `source: old to new, cause, number`, the oldest first. One vulnerability has its ID in place of the number.
 const CHANGES: &str = "SELECT coalesce(string_agg(format('%s: %s to %s, %s, %s', source_package, coalesce(old_state, 'nothing'),
-        coalesce(new_state, 'nothing'), cause, jsonb_array_length(list.findings)), '; ' ORDER BY change.id), '')
+        coalesce(new_state, 'nothing'), cause, CASE jsonb_array_length(list.findings)
+        WHEN 1 THEN list.findings #>> '{0,id}' ELSE jsonb_array_length(list.findings)::text END), '; ' ORDER BY change.id), '')
     FROM findings.changes AS change JOIN findings.lists AS list ON list.id = list_id WHERE machine_id = $1";
 
 /// A package of Ubuntu whose source has the same version.

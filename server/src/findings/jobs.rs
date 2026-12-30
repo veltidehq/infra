@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::turns::Turns;
 use super::{Error, lists, saved};
 use crate::inventory::{self, ReportSaved, Software};
+use crate::machines;
 use crate::vulndata::{DataActivated, VulnerabilityData};
 
 #[derive(Clone)]
@@ -67,6 +68,10 @@ impl Jobs {
             return Ok(());
         };
         loop {
+            // Somebody can remove a Machine, and its report stays.
+            if !machines::is_known(&self.pool, machine).await? {
+                return Ok(());
+            }
             // The report can have moved to another record since then.
             if let Some(software) = inventory::software(&self.pool, machine).await? {
                 self.match_and_evaluate(machine, &software).await?;

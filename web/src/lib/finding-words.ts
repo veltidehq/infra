@@ -1,8 +1,8 @@
 // The words for Findings, their fix, the offered updates, and what is not assessed.
-import type { Assessment, Finding, FindingGroup, PackageFindings } from './api/client.js';
+import type { Finding, FindingGroup, PackageFindings } from './api/client.js';
 import {
+	type AnyReason,
 	type MissingReason,
-	type NotAssessedReason,
 	countInWords,
 	missingInWords,
 	notAssessedInWords
@@ -50,6 +50,9 @@ export const findingWords = {
 	findings: {
 		order:
 			'In each group, the package with the highest severity is first. Then the names of the packages and the IDs decide.',
+		/** Without this, "Not in the Machine's package sources" would say more than Infra knows. */
+		unknownUpdates:
+			'Infra does not know the offered updates of this Machine, so an update can be available for more of these Findings. The tab Updates has the reason.',
 		none: 'No Findings in the packages that Infra assesses.',
 		notAssessed: 'Without an answer, there is no list here.',
 		earlier: 'These Findings are from an earlier match. They stay until Infra has a new answer.',
@@ -72,9 +75,10 @@ export const findingWords = {
 		failed: 'Infra cannot show the updates.',
 		missing: (reason: MissingReason) =>
 			`Infra does not know the offered updates: ${missingInWords[reason]}.`,
-		listsFrom: (moment: string) => `The package lists on this Machine are from ${moment}.`,
+		listsFrom: (moment: string) =>
+			`The newest package list on this Machine was published on ${moment}.`,
 		oldLists: (moment: string) =>
-			`The package lists on this Machine are from ${moment}. Newer versions are possibly missing here.`,
+			`The newest package list on this Machine was published on ${moment}. Newer versions are possibly missing here.`,
 		order: 'The update that fixes the most serious Finding is first. Then the names decide.',
 		versions: (installed: string[], offered: string) => `${installed.join(', ')} to ${offered}`,
 		held: 'Blocked by a hold on the Machine',
@@ -84,8 +88,6 @@ export const findingWords = {
 	tryAgain: 'Try again',
 	trying: 'Trying…'
 };
-
-type AnyReason = NotAssessedReason | Assessment['not_assessed'][number]['reason'];
 
 /** "14 packages are not assessed: 9 snaps, 5 from another repository." */
 export function notAssessedSentence(gaps: { reason: AnyReason; count: number }[]): string {

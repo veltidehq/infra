@@ -137,7 +137,8 @@ fn without_an_answer_the_earlier_findings_stay() {
         .with(OPENSSL, PackageAnswer::NoData)
         .with_gap();
     let evaluation = gap.evaluate(&before);
-    assert_eq!(short(&evaluation.findings), short(&before));
+    let expected = ["openssl CVE-1 01 NotInSources: openssl 3.0-1"];
+    assert_eq!(short(&evaluation.findings), expected);
     assert_eq!(evaluation.not_assessed, NotAssessed::default());
 }
 
@@ -152,11 +153,58 @@ fn one_package_without_an_answer_keeps_what_it_had() {
     let expected = [
         // Nobody knows if an update of the other package has the fix.
         "openssl CVE-1 01 NotInSources: openssl 3.0-1, libssl3t64 3.0-1",
-        "openssl CVE-2 01 NotInSources: openssl 3.0-1, libssl3t64 3.0-1",
+        "openssl CVE-2 01 NotInSources: libssl3t64 3.0-1",
         "openssl CVE-3 30 Available: openssl 3.0-1",
     ];
     assert_eq!(short(&evaluation.findings), expected);
     assert_eq!(evaluation.state, State::Assessed);
+}
+
+#[test]
+fn a_package_with_an_answer_or_of_somebody_else_keeps_nothing() {
+    let before = openssl(&["CVE-1"]).before();
+    let beside = |version, gap| {
+        let machine = Machine::default().with(OPENSSL, assessed(&[]));
+        let machine = machine.with(["libssl3t64", version, "openssl"], PackageAnswer::NoData);
+        short(&machine.with_reason(gap).evaluate(&before).findings)
+    };
+    // The vulnerable version is still there, or nobody knows what the new one is.
+    let kept = |version| {
+        [format!(
+            "openssl CVE-1 01 NotInSources: libssl3t64 {version}"
+        )]
+    };
+    assert_eq!(beside("3.0-1", Gap::OtherSource), kept("3.0-1"));
+    assert_eq!(beside("3.0-2", Gap::UnknownSource), kept("3.0-2"));
+    assert!(beside("3.0-2", Gap::OtherSource).is_empty());
+    // Another package of the source never had it.
+    let other = Machine::default().with(OPENSSL, assessed(&[])).with(
+        ["libssl-dev", "3.0-1", "openssl"],
+        PackageAnswer::MatchFailed,
+    );
+    assert!(other.evaluate(&before).findings.is_empty());
+}
+
+#[test]
+fn a_kernel_without_an_answer_keeps_the_findings_of_the_one_before() {
+    let image = |number: &str| Machine::default().and_image(number, assessed(&["CVE-1"]));
+    let before = image("1").before();
+    let failed = || PackageAnswer::MatchFailed;
+    // The new version has another name.
+    let new = Machine::default().and_image("2", failed());
+    let expected = ["linux CVE-1 01 NotInSources: linux-image-2 6.8-2"];
+    assert_eq!(short(&new.evaluate(&before).findings), expected);
+    // The old one is there and has an answer, so nobody guesses about the new one.
+    let both = image("1").and_image("2", failed()).evaluate(&before);
+    let expected = ["linux CVE-1 01 NotInSources: linux-image-1 6.8-1"];
+    assert_eq!(short(&both.findings), expected);
+    // Another version has the fix, also when nobody knows something about one of the packages.
+    let modules = ["linux-modules-1", "6.8-1", "linux"];
+    let before = image("1").with(modules, assessed(&["CVE-1"])).before();
+    let fixed = image("1").with(modules, failed());
+    let fixed = fixed.and_image("2", assessed(&[])).evaluate(&before);
+    let expected = ["linux CVE-1 01 Available: linux-image-1 6.8-1, linux-modules-1 6.8-1"];
+    assert_eq!(short(&fixed.findings), expected);
 }
 
 #[test]

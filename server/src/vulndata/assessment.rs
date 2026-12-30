@@ -32,8 +32,8 @@ pub enum PackageAnswer {
 pub struct Assessment {
     /// `None` when Infra has no data. Then each package has the answer `NoData`.
     pub data_version: Option<Uuid>,
-    /// The vendor gives no more security updates to this Machine.
-    pub is_release_ended: bool,
+    /// The vendor gives no more security updates to this Machine. `None` when no package says it.
+    pub is_release_ended: Option<bool>,
     /// One for each package, in the same order.
     pub answers: Vec<PackageAnswer>,
 }
@@ -53,7 +53,7 @@ impl VulnerabilityData {
         let Some(version): Option<Uuid> = active.await? else {
             return Ok(Some(Assessment {
                 data_version: None,
-                is_release_ended: false,
+                is_release_ended: None,
                 answers: vec![PackageAnswer::NoData; packages.len()],
             }));
         };
@@ -93,17 +93,24 @@ impl VulnerabilityData {
     }
 
     /// NOTE: Grype also calls a release ended that still has a channel with extended updates.
-    async fn is_release_ended(&self, version: Uuid, packages: &[Package]) -> Result<bool, Error> {
+    async fn is_release_ended(
+        &self,
+        version: Uuid,
+        packages: &[Package],
+    ) -> Result<Option<bool>, Error> {
+        if packages.is_empty() {
+            return Ok(None);
+        }
         if packages
             .iter()
             .any(|one| one.release.has_extended_updates())
         {
-            return Ok(false);
+            return Ok(Some(false));
         }
         let releases: BTreeSet<_> = packages.iter().map(|one| one.release.text()).collect();
         let ended = sqlx::query_scalar(ENDED)
             .bind(version)
             .bind(Vec::from_iter(releases));
-        Ok(ended.fetch_one(&self.pool).await?)
+        Ok(Some(ended.fetch_one(&self.pool).await?))
     }
 }

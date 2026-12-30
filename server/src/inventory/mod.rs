@@ -22,6 +22,7 @@ use tokio::time::timeout;
 use crate::history::Reason;
 use crate::machines;
 
+pub use assessed::Gap;
 pub use package_lists::{PackageLists, package_lists};
 pub use reports::{ReportSaved, is_report_due, move_report, save};
 pub use software::{Installed, Software, machines_with_report, software};
@@ -126,4 +127,4 @@ pub use answer::answer_examples;
 
 /// For the tests of the Findings, which plant the software of a Machine.
 #[cfg(test)]
-pub use {assessed::Gap, software::Offer};
+pub use software::Offer;

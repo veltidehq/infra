@@ -56,7 +56,7 @@ async fn container_each_group_of_findings_has_its_date_and_one_change() -> TestR
         "fix": "not_in_sources", "state": "open", "packages": [named("libssl3t64"), named("openssl")]});
     expected["open_since"] = finding["open_since"].clone();
     assert_eq!(*finding, expected);
-    let first = "openssl: nothing to open, outside_infra, 1";
+    let first = "openssl: nothing to open, outside_infra, CVE-2025-15467";
     assert_eq!(site.changes(machine).await?, first);
     assert_eq!(site.infra.database.number(OF_ACTIVE_DATA).await?, 1);
 
@@ -101,7 +101,7 @@ async fn container_each_group_of_findings_has_its_date_and_one_change() -> TestR
     site.wait_for_jobs(JOBS_LIMIT).await?;
     assert_eq!(site.short_assessment(machine).await?, "assessed 0");
     assert!(site.shown_findings(machine).await?.is_empty());
-    let both = format!("{first}; openssl: open to nothing, outside_infra, 1");
+    let both = format!("{first}; openssl: open to nothing, outside_infra, CVE-2025-15467");
     assert_eq!(site.changes(machine).await?, both);
 
     // Nobody can change what Infra saved, also not with the rights of a superuser.
@@ -158,7 +158,7 @@ async fn container_new_data_is_the_cause_of_its_changes() -> TestResult {
     assert_eq!(site.next_check().await?, "activated");
     site.wait_for_jobs(JOBS_LIMIT).await?;
     let expected = format!(
-        "{first}; linux: nothing to open, new_data, 1; linux: open to nothing, new_data, 1"
+        "{first}; linux: nothing to open, new_data, CVE-2099-27394; linux: open to nothing, new_data, CVE-2024-27394"
     );
     for (id, date) in ids.iter().zip(dates) {
         assert_eq!(site.changes(*id).await?, expected);
@@ -189,15 +189,19 @@ async fn container_without_the_files_of_the_data_the_last_evaluation_stays() -> 
         .await?;
     site.wait_for_jobs(JOBS_LIMIT).await?;
     let before = site.shown_findings(machine).await?;
-    assert_eq!(before.len(), 1);
+    let first = "openssl: nothing to open, outside_infra, CVE-2025-15467";
+    assert_eq!((before.len(), &*site.changes(machine).await?), (1, first));
 
     std::fs::remove_dir_all(site.data_folder().join("versions").join(data.checksum()))?;
     site.report(&mut reporter, &facts(UBUNTU, &openssl(FIXED), &[]))
         .await?;
     site.wait_for_jobs(JOBS_LIMIT).await?;
     assert_eq!(site.shown_findings(machine).await?, before);
+    assert_eq!(site.changes(machine).await?, first);
     assert_eq!(site.next_check().await?, "activated");
     site.wait_for_jobs(JOBS_LIMIT).await?;
     assert!(site.shown_findings(machine).await?.is_empty());
+    let both = format!("{first}; openssl: open to nothing, outside_infra, CVE-2025-15467");
+    assert_eq!(site.changes(machine).await?, both);
     site.stop().await
 }

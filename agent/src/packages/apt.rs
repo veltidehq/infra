@@ -73,7 +73,7 @@ pub async fn installed() -> Result<Known, Reason> {
     let known = |versions: &BTreeMap<_, _>, updates| Known {
         packages: Fact::of_list(packages(&installed, versions)),
         updates,
-        lists_age_seconds: age_of_lists(Path::new(LISTS), SystemTime::now()),
+        lists_published_at: newest_list(Path::new(LISTS)),
         repository_version: None,
     };
     let Ok((sources, tables)) = answers else {
@@ -95,8 +95,8 @@ pub async fn installed() -> Result<Known, Reason> {
     Ok(known(&versions, updates))
 }
 
-/// The age of the newest list in seconds. `None` without a list, or when nobody can read the folder.
-fn age_of_lists(folder: &Path, now: SystemTime) -> Option<u64> {
+/// When the newest list was published, in seconds since 1970. `None` without a list, or when nobody can read the folder.
+fn newest_list(folder: &Path) -> Option<u64> {
     let published = |file: io::Result<std::fs::DirEntry>| {
         let file = file.ok().filter(|file| file.file_name() != LOCK)?;
         let file = file.metadata().ok().filter(std::fs::Metadata::is_file)?;
@@ -106,8 +106,8 @@ fn age_of_lists(folder: &Path, now: SystemTime) -> Option<u64> {
         .ok()?
         .filter_map(published)
         .max()?;
-    // A time in the future is from a wrong clock, and then the list is new.
-    Some(now.duration_since(newest).unwrap_or_default().as_secs())
+    let since_1970 = newest.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+    Some(since_1970.as_secs())
 }
 
 /// What `apt-cache policy` says about its package sources, and then about each package.

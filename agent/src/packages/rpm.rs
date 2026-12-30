@@ -67,7 +67,7 @@ pub async fn installed() -> Result<Known, Reason> {
             Err(reason) => Fact::Unknown(**reason),
             Ok(offers) => updates(&installed, offers),
         },
-        lists_age_seconds: None,
+        lists_published_at: None,
         repository_version: has_dnf
             .then(|| repository_version(&chosen, &installed))
             .flatten(),

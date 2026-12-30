@@ -72,6 +72,12 @@ impl Machine {
         self
     }
 
+    /// Also a kernel with this number in its name and its version.
+    pub fn and_image(self, number: &str, answer: PackageAnswer) -> Self {
+        let (name, version) = (format!("linux-image-{number}"), format!("6.8-{number}"));
+        self.with([&name, &version, "linux-signed"], answer)
+    }
+
     /// The last package has an offer of the vendor.
     pub fn offered(mut self, version: &str, answer: PackageAnswer) -> Self {
         let last = self.installed.last_mut().unwrap();
@@ -89,9 +95,13 @@ impl Machine {
         self
     }
 
-    /// The last package is from somebody else, so nothing says anything about it.
-    pub fn with_gap(mut self) -> Self {
-        self.installed.last_mut().unwrap().gap = Some(Gap::UnknownSource);
+    /// Nobody knows where the last package comes from, so nothing says anything about it.
+    pub fn with_gap(self) -> Self {
+        self.with_reason(Gap::UnknownSource)
+    }
+
+    pub fn with_reason(mut self, gap: Gap) -> Self {
+        self.installed.last_mut().unwrap().gap = Some(gap);
         self.answers.pop();
         self
     }
@@ -132,7 +142,7 @@ pub fn source_of(package: &Package) -> SourceInData {
         .replace("linux-signed", "linux")
         .replace("linux-meta", "linux");
     SourceInData {
-        is_kernel: name.starts_with("linux"),
+        is_kernel: package.name.starts_with("linux-image-") || package.name == "kernel-core",
         name,
     }
 }

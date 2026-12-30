@@ -7,8 +7,8 @@ use axum::Json;
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Extension, Path, Query, State};
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
 use sqlx::types::Json as Stored;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::forms::{closed_by, groups_answer, page_answer, updates_answer};
@@ -21,6 +21,8 @@ use crate::history::Scope;
 use crate::inventory;
 use crate::machines;
 
+// All reads of one answer see the same evaluation, also when the next one ends between them.
+const ONE_MOMENT: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY";
 const UPDATES: &str = "SELECT updates FROM findings.evaluations WHERE machine_id = $1";
 const LISTS: &str = "SELECT id, findings FROM findings.lists WHERE id = ANY ($1)";
 
@@ -53,17 +55,25 @@ fn read_cursor(cursor: Option<&String>) -> Result<Option<Cursor>, Error> {
     cursor.map(|cursor| Cursor::read(cursor)).transpose()
 }
 
-async fn saved_updates(pool: &PgPool, machine: Uuid) -> Result<Option<Vec<SavedUpdate>>, Error> {
+async fn saved_updates(
+    connection: &mut PgConnection,
+    machine: Uuid,
+) -> Result<Option<Vec<SavedUpdate>>, Error> {
     let updates = sqlx::query_scalar(UPDATES)
         .bind(machine)
-        .fetch_optional(pool);
+        .fetch_optional(connection);
     let updates: Option<Option<Stored<Vec<SavedUpdate>>>> = updates.await?;
     Ok(updates.flatten().map(|Stored(updates)| updates))
 }
 
-async fn read_lists(pool: &PgPool, ids: Vec<i64>) -> Result<BTreeMap<i64, Vec<Entry>>, Error> {
-    let lists: Vec<(i64, Stored<Vec<Entry>>)> =
-        sqlx::query_as(LISTS).bind(ids).fetch_all(pool).await?;
+async fn read_lists(
+    connection: &mut PgConnection,
+    ids: Vec<i64>,
+) -> Result<BTreeMap<i64, Vec<Entry>>, Error> {
+    let lists: Vec<(i64, Stored<Vec<Entry>>)> = sqlx::query_as(LISTS)
+        .bind(ids)
+        .fetch_all(connection)
+        .await?;
     Ok(lists
         .into_iter()
         .map(|(id, Stored(list))| (id, list))
@@ -115,14 +125,15 @@ pub async fn updates(
 ) -> Answer {
     let machine = read_known(&pool, id).await?;
     let read = async {
-        let updates = saved_updates(&pool, machine).await?;
         let known = inventory::package_lists(&pool, machine).await?;
+        let mut moment = pool.begin_with(ONE_MOMENT).await?;
+        let updates = saved_updates(&mut moment, machine).await?;
         let few = updates
             .iter()
             .flatten()
             .filter(|one| one.finding_count <= MOST_ROWS);
-        let lists = read_lists(&pool, few.filter_map(|one| one.list_id).collect()).await?;
-        let (findings, _) = load(&pool, machine).await?;
+        let lists = read_lists(&mut moment, few.filter_map(|one| one.list_id).collect()).await?;
+        let (findings, _) = load(&mut *moment, machine).await?;
         json(updates_answer(updates.as_deref(), &findings, &lists, known))
     };
     in_time(read).await
@@ -139,14 +150,17 @@ pub async fn update_page(
     let cursor = read_cursor(asked.cursor.as_ref())?;
     let machine = read_known(&pool, id).await?;
     let read = async {
-        let updates = saved_updates(&pool, machine).await?.unwrap_or_default();
+        let mut moment = pool.begin_with(ONE_MOMENT).await?;
+        let updates = saved_updates(&mut moment, machine)
+            .await?
+            .unwrap_or_default();
         let is_asked =
             |one: &&SavedUpdate| one.name == asked.name && one.architecture == asked.architecture;
         let Some(update) = updates.iter().find(is_asked) else {
             return json(page_answer([], None));
         };
-        let lists = read_lists(&pool, update.list_id.into_iter().collect()).await?;
-        let (findings, _) = load(&pool, machine).await?;
+        let lists = read_lists(&mut moment, update.list_id.into_iter().collect()).await?;
+        let (findings, _) = load(&mut *moment, machine).await?;
         let list = lists.values().next().map_or(&[][..], Vec::as_slice);
         json(page_answer(
             closed_by(&findings, update, list),

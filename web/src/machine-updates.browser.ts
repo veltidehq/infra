@@ -78,7 +78,7 @@ test('old package lists have an amber line, and new ones only their time', async
 	await open(page, server, { updates: [], lists_from, are_lists_old: true });
 	const old = says(
 		page,
-		'The package lists on this Machine are from 26 February 2026, 09:10. Newer versions are possibly missing here.'
+		'The newest package list on this Machine was published on 26 February 2026, 09:10. Newer versions are possibly missing here.'
 	);
 	await expectSeen(old);
 	const colours = await old.evaluate((line) => {
@@ -92,12 +92,12 @@ test('old package lists have an amber line, and new ones only their time', async
 	await expectSeen(says(page, 'The package sources of this Machine offer no newer version.'));
 	await open(page, server, { updates: [], lists_from });
 	await expectSeen(
-		says(page, 'The package lists on this Machine are from 26 February 2026, 09:10.')
+		says(page, 'The newest package list on this Machine was published on 26 February 2026, 09:10.')
 	);
-	// For `dnf` and an older Agent, nobody knows the age.
+	// For `dnf` and an older Agent, nobody knows this time.
 	await open(page, server, { updates: [update('bash')] });
 	await expect(updates(page)).toHaveCount(1);
-	await expect(detail(page).getByText(/package lists/)).toHaveCount(0);
+	await expect(detail(page).getByText(/package list/)).toHaveCount(0);
 });
 
 test('updates that nobody knows are never an empty list', async ({ page, server }) => {

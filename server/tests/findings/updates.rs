@@ -68,36 +68,33 @@ async fn container_each_offered_update_has_its_findings_and_its_hold() -> TestRe
         update("libssl3t64", FIXED, "openssl", "Ubuntu"),
         update("runc", FIXED, "openssl", "Docker"),
     ];
-    let facts_with = |is_held, age: Option<u64>| {
+    let facts_with = |is_held, published_at: Option<u64>| {
         let mut facts = facts(UBUNTU, &packages(is_held), &updates);
-        if let Some(age) = age {
-            facts["package_lists_age_seconds"] = json!(age);
+        if let Some(time) = published_at {
+            facts["package_lists_published_at"] = json!(time);
         }
         facts
     };
-    let twelve_days = 12 * 24 * 3600;
-    site.report(&mut reporter, &facts_with(false, Some(twelve_days)))
+    let published_at = ago(days(12))?;
+    let seconds = u64::try_from(published_at.as_second())?;
+    site.report(&mut reporter, &facts_with(false, Some(seconds)))
         .await?;
     site.wait_for_jobs(JOBS_LIMIT).await?;
     let answer = site.read(machine, "updates").await?;
-    // The ones with a Finding are first.
+    // `runc` has the Finding too and no offer of the vendor, so no update closes it.
     let line = |name: &str, more: &str| format!("{name} {VULNERABLE} to {FIXED}: {more}");
-    let rest = [
-        "bash 5.2.21-2ubuntu4 to 5.2.21-2ubuntu5: ".to_owned(),
-        "docker-ce 1 to 2: , not assessed".to_owned(),
-        line("runc", ", not assessed"),
-    ];
     let of = |more: &str| {
-        let own = ["libssl3t64", "openssl"].map(|name| line(name, more));
-        [&own[..], &rest].concat()
+        [
+            "bash 5.2.21-2ubuntu4 to 5.2.21-2ubuntu5: ".to_owned(),
+            "docker-ce 1 to 2: , not assessed".to_owned(),
+            line("libssl3t64", more),
+            line("openssl", more),
+            line("runc", ", not assessed"),
+        ]
     };
-    assert_eq!(short(&answer), of("CVE-2025-15467"));
+    assert_eq!(short(&answer), of(""));
     let from: Timestamp = answer["lists_from"].as_str().ok_or("no time")?.parse()?;
-    let age = from.duration_until(Timestamp::now()).as_secs();
-    assert!(
-        (twelve_days as i64..twelve_days as i64 + 60).contains(&age),
-        "{age}"
-    );
+    assert_eq!(from, published_at);
     assert_eq!(
         (&answer["are_lists_old"], &answer["missing"]),
         (&json!(true), &json!(null))
@@ -107,32 +104,50 @@ async fn container_each_offered_update_has_its_findings_and_its_hold() -> TestRe
     assert_eq!(site.shown_findings(machine).await?, [row]);
     assert_eq!(site.assessment(machine).await?["update_count"], 5);
 
-    // An Agent that does not know the age, or a hostile one, breaks no page.
-    for (age, is_there) in [(Some(3600), true), (None, false), (Some(u64::MAX), true)] {
-        site.report(&mut reporter, &facts_with(true, age)).await?;
+    // An Agent that does not know the time, or a hostile one, breaks no page.
+    let recent = u64::try_from(ago(days(6))?.as_second())?;
+    for (time, is_there, is_old) in [
+        (Some(recent), true, false),
+        (None, false, false),
+        (Some(u64::MAX), true, false),
+        (Some(0), true, true),
+    ] {
+        site.report(&mut reporter, &facts_with(true, time)).await?;
         site.wait_for_jobs(JOBS_LIMIT).await?;
         let answer = site.read(machine, "updates").await?;
-        assert_eq!(short(&answer), of("CVE-2025-15467, held"), "{age:?}");
-        assert_eq!(answer["lists_from"].is_string(), is_there, "{age:?}");
-        assert_eq!(
-            answer["are_lists_old"],
-            json!(age == Some(u64::MAX)),
-            "{age:?}"
-        );
+        assert_eq!(short(&answer), of(", held"), "{time:?}");
+        assert_eq!(answer["lists_from"].is_string(), is_there, "{time:?}");
+        assert_eq!(answer["are_lists_old"], json!(is_old), "{time:?}");
     }
 
+    // Both packages have their offer, and `bash` is after them, because its update closes nothing.
+    let bash = deb("bash", "5.2.21-2ubuntu4", "bash");
+    let with_bash = |own: [Value; 2]| {
+        facts(
+            UBUNTU,
+            &[&own[..], std::slice::from_ref(&bash)].concat(),
+            &updates,
+        )
+    };
     let held = openssl(VULNERABLE).map(|one| with(one, "is_held", json!(true)));
-    site.report(&mut reporter, &facts(UBUNTU, &held, &updates[2..4]))
-        .await?;
+    site.report(&mut reporter, &with_bash(held)).await?;
     site.wait_for_jobs(JOBS_LIMIT).await?;
+    let closing = |more: &str| {
+        [
+            line("libssl3t64", more),
+            line("openssl", more),
+            "bash 5.2.21-2ubuntu4 to 5.2.21-2ubuntu5: ".to_owned(),
+        ]
+    };
+    let answer = site.read(machine, "updates").await?;
+    assert_eq!(short(&answer), closing("CVE-2025-15467, held"));
     let row = "medium openssl CVE-2025-15467 held: libssl3t64 openssl";
     assert_eq!(site.shown_findings(machine).await?, [row]);
-    site.report(
-        &mut reporter,
-        &facts(UBUNTU, &openssl(VULNERABLE), &updates[2..4]),
-    )
-    .await?;
+    site.report(&mut reporter, &with_bash(openssl(VULNERABLE)))
+        .await?;
     site.wait_for_jobs(JOBS_LIMIT).await?;
+    let answer = site.read(machine, "updates").await?;
+    assert_eq!(short(&answer), closing("CVE-2025-15467"));
     let row = "medium openssl CVE-2025-15467 available: libssl3t64 openssl";
     assert_eq!(site.shown_findings(machine).await?, [row]);
 

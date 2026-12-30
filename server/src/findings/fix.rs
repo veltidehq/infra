@@ -53,13 +53,15 @@ fn has(list: &[Vulnerability], id: &str) -> bool {
 }
 
 /// For a kernel, a new version is often another package, so one version without the vulnerability is sufficient.
+/// NOTE: only of a package that brings the kernel. Another one of this source, for example a tool, can have an update alone.
 pub fn fix(known: &[&Known], places: &[usize], id: &str, of_vendor: FixState) -> Fix {
     let offers = |one: &&&Known| one.is_fixed_by_offer(id);
     let is_free = |one: &&Known| !one.installed.package.is_held;
-    let (is_fixed, is_available) = if known.iter().any(|one| one.source.is_kernel) {
+    let mut kernels = known.iter().filter(|one| one.source.is_kernel).peekable();
+    let (is_fixed, is_available) = if kernels.peek().is_some() {
         let is_clean = |one: &&Known| one.vulnerabilities.is_some_and(|list| !has(list, id));
-        let has_other = known.iter().any(is_clean);
-        let mut fixes = known.iter().filter(offers).copied();
+        let has_other = kernels.clone().any(is_clean);
+        let mut fixes = kernels.filter(offers).copied();
         let is_offered = fixes.clone().next().is_some();
         (
             has_other || is_offered,
@@ -100,7 +102,9 @@ pub fn updates(known: &[Known], findings: &Findings) -> Vec<Update> {
             };
             let closed = of_source.findings.iter().filter(move |(id, finding)| {
                 let is_reached = one.source.is_kernel || finding.places.iter().any(is_same);
-                is_reached && one.is_fixed_by_offer(id)
+                // Another package can have it too, and then this update alone closes nothing.
+                let has_fix = matches!(finding.fix, Fix::Available | Fix::Held);
+                is_reached && has_fix && one.is_fixed_by_offer(id)
             });
             closed.map(|(id, _)| id.clone())
         });

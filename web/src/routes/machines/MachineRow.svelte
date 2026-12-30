@@ -1,4 +1,4 @@
-<!-- The row of one Machine, with its last report, its end, its conflict or the question about it. -->
+<!-- The row of one Machine, with its last report, its end, its conflict, the question about it or the end of its release. -->
 <script lang="ts">
 	import type { Machine } from '#lib/api/client.js';
 	import ListRow from '#lib/shell/ListRow.svelte';
@@ -45,6 +45,8 @@
 		<QuestionText words={words.isTheNew(olderName)} isCut />
 	{:else if !machine.is_reporting}
 		<StaleText words={ago ? words.notReporting(ago) : words.neverReported} />
+	{:else if ago && machine.assessment.is_release_ended}
+		<StaleText words={words.releaseEnded(ago)} />
 	{:else if ago}
 		{words.lastReport(ago)}
 	{:else}

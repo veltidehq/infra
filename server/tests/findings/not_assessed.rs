@@ -111,5 +111,17 @@ async fn container_an_ended_release_says_so_without_extended_updates() -> TestRe
         "assessed 1",
     ];
     assert_eq!(shown, expected);
+
+    // An Agent that cannot read the packages one time does not make the release a good one.
+    let mut reporter = site.join("web-01").await?;
+    let machine = reporter.machine();
+    let bullseye = package("openssl", "1.1.1k-1", ["openssl", "1.1.1k-1"], "Debian");
+    let mut facts = facts(["debian", "11"], &[bullseye], &[]);
+    for state in ["assessed 1, ended", "no_packages 1, ended"] {
+        site.report(&mut reporter, &facts).await?;
+        site.wait_for_jobs(JOBS_LIMIT).await?;
+        assert_eq!(site.short_assessment(machine).await?, state);
+        facts["packages"] = json!({"state": "unknown", "value": "failed"});
+    }
     site.stop().await
 }

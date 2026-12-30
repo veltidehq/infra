@@ -26,6 +26,13 @@ pub fn is_of_vendor(system: &System, origins: &[String]) -> bool {
     origins.iter().any(|one| vendors.contains(&one.as_str()))
 }
 
+/// Whether the installed version can come from the source of this other version.
+/// NOTE: the version of each package of Debian Backports says so, for example `6.16.3-1~bpo13+1`. Else a kernel of Debian
+/// would have an unknown source on each Machine with Backports when a newer one is out.
+fn can_be_from(package: &Package, other: &str) -> bool {
+    other != "Debian Backports" || package.version.contains("~bpo")
+}
+
 /// The gap of each package in the same order. `None` for a package that Infra will assess.
 pub fn gaps(system: &System, packages: &[Package]) -> Vec<Option<Gap>> {
     if vendors_of(system).is_none() {
@@ -40,8 +47,13 @@ pub fn gaps(system: &System, packages: &[Package]) -> Vec<Option<Gap>> {
         // NOTE: also the installed versions, because each kernel is a package of its own with only one version.
         let mut own = package.origins.iter().chain(&package.newer_origins);
         *has_vendor |= own.any(is_vendor);
-        let mut all = package.origins.iter().chain(&package.other_origins);
-        *has_other |= all.any(|origin| !is_vendor(origin));
+        let others = package.other_origins.iter();
+        let others = others.filter(|other| can_be_from(package, other));
+        *has_other |= package
+            .origins
+            .iter()
+            .chain(others)
+            .any(|origin| !is_vendor(origin));
     }
     let gap = |package: &Package| {
         if !package.origins.is_empty() {
@@ -192,6 +204,28 @@ mod tests {
             ..package("nginx", &[], &["Ubuntu", "Docker"])
         };
         assert_eq!(gaps(&system("ubuntu"), &[other]), [unknown]);
+    }
+
+    /// The cloud image of Debian has Backports, and nobody offers its kernel any more when a newer one is out.
+    #[test]
+    fn a_newer_version_in_debian_backports_says_nothing_about_one_of_debian() {
+        let kernel = |version: &str, origins: &[&str]| Package {
+            version: version.to_owned(),
+            ..package("linux-signed-amd64", &[], origins)
+        };
+        let debian = system("debian");
+        let gap = |package| gaps(&debian, &[package])[0];
+        let both = &["Debian", "Debian Backports"][..];
+        assert_eq!(gap(kernel("6.12.100-1", both)), None);
+        let (backport, unknown) = ("6.16.3-1~bpo13+1", Some(Gap::UnknownSource));
+        assert_eq!(gap(kernel(backport, both)), unknown);
+        assert_eq!(gap(kernel("6.12.100-1", &["Debian", "Docker"])), unknown);
+        // Only Backports has the package, so nobody knows where this version is from.
+        assert_eq!(gap(kernel("6.12.100-1", &["Debian Backports"])), unknown);
+        assert_eq!(
+            gap(kernel(backport, &["Debian Backports"])),
+            Some(Gap::OtherSource)
+        );
     }
 
     #[test]

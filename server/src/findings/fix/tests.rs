@@ -85,7 +85,7 @@ fn one_version_of_a_kernel_with_the_fix_is_sufficient() {
     // Two offers, and only one of them is held.
     let two = meta().offered("6.8-2", assessed(&[])).held();
     let two = two.with(
-        ["linux-generic", "6.8-1", "linux-meta"],
+        ["linux-image-lowlatency", "6.8-1", "linux-meta"],
         assessed(&["CVE-1"]),
     );
     assert_eq!(word(two.offered("6.8-2", assessed(&[]))), Fix::Available);
@@ -97,6 +97,27 @@ fn one_version_of_a_kernel_with_the_fix_is_sufficient() {
         PackageAnswer::MatchFailed,
     );
     assert_eq!(word(unknown), Fix::NotInSources);
+    // Grype never finds anything for the headers, and a tool is no kernel.
+    for name in ["linux-libc-dev", "linux-headers-1", "linux-tools-common"] {
+        let beside = old().with([name, "6.8-1", "linux"], assessed(&[]));
+        assert_eq!(word(beside), Fix::NotInSources, "{name}");
+        let offered = old().with([name, "6.8-1", "linux"], assessed(&[]));
+        let evaluation = offered
+            .offered("6.8-2", assessed(&[]))
+            .evaluate(&Findings::new());
+        assert!(evaluation.updates.unwrap()[0].closes.is_empty(), "{name}");
+    }
+}
+
+/// The same Finding never says at one place that the update closes it, and at the other that there is no fix.
+#[test]
+fn an_update_closes_only_what_has_a_fix() {
+    let first = Machine::default()
+        .with(OPENSSL, assessed(&["CVE-1"]))
+        .offered("3.0-2", assessed(&[]));
+    let alone = first.with(LIBSSL, assessed(&["CVE-1"]));
+    let evaluation = alone.evaluate(&Findings::new());
+    assert!(evaluation.updates.unwrap()[0].closes.is_empty());
 }
 
 #[test]
@@ -105,7 +126,7 @@ fn each_update_names_what_it_closes() {
         .with(OPENSSL, assessed(&["CVE-1", "CVE-2"]))
         .offered("3.0-2", assessed(&["CVE-2"]))
         .held()
-        .with(LIBSSL, assessed(&["CVE-1", "CVE-3"]))
+        .with(LIBSSL, assessed(&["CVE-3"]))
         .with(
             ["linux-image-1", "6.8-1", "linux-signed"],
             assessed(&["CVE-8", "CVE-9"]),

@@ -22,7 +22,7 @@ const tabs = (page: Page) =>
 	detail(page).getByRole('navigation', { name: 'Parts of this Machine' });
 const tab = (page: Page, name: string) => tabs(page).getByRole('link', { name, exact: true });
 const says = (page: Page, words: string) => detail(page).getByText(words, { exact: true });
-const group = (page: Page, name: string) => detail(page).getByRole('list', { name });
+const group = (page: Page, name: string | RegExp) => detail(page).getByRole('list', { name });
 const button = (page: Page, name: string | RegExp) => detail(page).getByRole('button', { name });
 
 /** Opens this tab of a Machine with a report and these Findings. */
@@ -161,6 +161,44 @@ test('more than 10 Findings of a package are one row that opens its pages', asyn
 	await expect(opened).toHaveCount(0);
 	await row.click();
 	await expect(opened).toHaveCount(60);
+});
+
+test('an open row starts again after a new evaluation, and no Finding is there two times', async ({
+	page,
+	server
+}) => {
+	const start = Date.parse(NOW);
+	await page.clock.install({ time: start });
+	await page.clock.pauseAt(start + 1000);
+	const one = await open(page, server, { exploited: { linux: findings(40) } });
+	await button(page, /^linux · 40 Findings/).click();
+	const opened = group(page, /^linux · /).getByRole('listitem');
+	await expect(opened).toHaveCount(25);
+	// The first one has a lower severity now, so the next page has it again. The number stays.
+	const moved = [...findings(40).slice(1), finding('CVE-2024-00001', { severity: 'low' })];
+	server.machines.known.findings.set(one.id, { exploited: { linux: moved } });
+	await button(page, 'Show more').click();
+	await expect(opened).toHaveCount(40);
+	server.machines.known.findings.set(one.id, { exploited: { linux: findings(30) } });
+	server.machines.assessments.set(one.id, assessment({ finding_count: 30 }));
+	await letTimePass(page);
+	await expect(button(page, /^linux · 30 Findings/)).toHaveAttribute('aria-expanded', 'false');
+	await expect(opened).toHaveCount(0);
+	await button(page, /^linux · 30 Findings/).click();
+	await expect(opened).toHaveCount(25);
+});
+
+test('without the offered updates, the page does not say too much about a fix', async ({
+	page,
+	server
+}) => {
+	const of = { high: { openssl: findings(1, { fix: 'not_in_sources' }) } };
+	const words = detail(page).getByText(/^Infra does not know the offered updates of this Machine/);
+	await open(page, server, of, { update_count: null });
+	await expectSeen(words);
+	await open(page, server, of);
+	await expect(group(page, 'High 1')).toBeVisible();
+	await expect(words).toHaveCount(0);
 });
 
 test('a Machine without vulnerability data never looks good', async ({ page, server }) => {

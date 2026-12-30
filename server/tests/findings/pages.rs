@@ -38,6 +38,9 @@ async fn container_a_kernel_is_one_row_that_opens_pages() -> TestResult {
         deb("linux-image-6.8.0-31-generic", OLD, "linux-signed"),
         deb("linux-modules-6.8.0-31-generic", OLD, "linux"),
         deb("linux-image-generic", OLD, "linux-meta"),
+        // Grype ignores the kernel for the headers, and this is no sign of a fix.
+        deb("linux-libc-dev", OLD, "linux"),
+        deb("linux-headers-6.8.0-31-generic", OLD, "linux"),
     ];
     let to = |version: &str| update("linux-image-generic", version, "linux-meta", "Ubuntu");
     let machine = |updates: &[Value]| facts(["ubuntu", "24.04"], &packages, updates);

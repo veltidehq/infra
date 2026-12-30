@@ -1,6 +1,7 @@
 // Browser tests: Machines that do not report: their group, their words, their page, and what changes in an open list.
 import type { Page } from '@playwright/test';
 import { type Server, answers, expect, expectSeen, test } from './built-interface';
+import { assessment } from './findings';
 import { NOW } from './join-proofs';
 import { letTimePass, machine, report, reportedAgo } from './machines';
 
@@ -55,6 +56,23 @@ test('To check comes first, with an icon, words and the last report', async ({ p
 		await expect(row).toHaveText(new RegExp(`^\\s*${name}\\s*${words}\\s*$`));
 		await expect(row.locator(icon)).toHaveCount(icons);
 	}
+});
+
+test('a release without security updates says so in the list, and a silent Machine only that', async ({
+	page,
+	server
+}) => {
+	const [ended, silent] = [reportedAgo(machine('old'), 1), reportedAgo(machine('older'), 5)];
+	server.machines.all = [ended, silent];
+	for (const { id } of [ended, silent])
+		server.machines.assessments.set(id, assessment({ is_release_ended: true }));
+	await open(page);
+	await expect(rows(page).filter({ hasText: 'older' })).toContainText(
+		'Not reporting. Last report 5 h'
+	);
+	const row = rows(page).filter({ hasText: 'Release ended. Last report 1 h ago' });
+	await expect(row).toHaveCount(1);
+	await expect(row.locator(icon)).toHaveCount(1);
 });
 
 test('without a Machine to check there is only one group', async ({ page, server }) => {

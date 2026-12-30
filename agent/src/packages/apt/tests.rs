@@ -223,27 +223,26 @@ fn without_package_lists_there_is_no_source() {
 }
 
 #[test]
-fn the_newest_list_gives_the_age_of_all() {
+fn the_newest_list_gives_the_time_of_all() {
     let folder = std::env::temp_dir().join(format!("infra-lists-{}", std::process::id()));
     std::fs::create_dir_all(folder.join("partial")).unwrap();
-    let now = SystemTime::now();
-    let age = || age_of_lists(&folder, now);
     let write = |name: &str, seconds| {
-        let time = now - Duration::from_secs(seconds);
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
         let file = File::create(folder.join(name)).unwrap();
         file.set_modified(time).unwrap();
     };
     // Before the first `apt-get update`, only these two can be there.
-    write("lock", 5);
-    assert_eq!(age(), None);
-    write("archive.example_dists_noble_InRelease", 9_000_000);
-    write("archive.example_dists_noble-updates_InRelease", 1_036_800);
-    assert_eq!(age(), Some(1_036_800));
-    let future = File::create(folder.join("security")).unwrap();
-    future.set_modified(now + Duration::from_secs(60)).unwrap();
-    assert_eq!(age(), Some(0));
+    write("lock", 1_800_000_000);
+    assert_eq!(newest_list(&folder), None);
+    write("archive.example_dists_noble_InRelease", 1_713_000_000);
+    write(
+        "archive.example_dists_noble-updates_InRelease",
+        1_798_000_000,
+    );
+    write("security.example_dists_noble_InRelease", 1_797_000_000);
+    assert_eq!(newest_list(&folder), Some(1_798_000_000));
     std::fs::remove_dir_all(&folder).unwrap();
-    assert_eq!(age(), None);
+    assert_eq!(newest_list(&folder), None);
 }
 
 /// `apt` takes a name alone for the architecture of the Machine, and prints each other one.

@@ -61,7 +61,7 @@ fn facts() -> Facts {
             package("nginx", "amd64", &["Nginx"]),
         ]),
         updates: Fact::Known(vec![update("held", "amd64"), update("libc6", "i386")]),
-        package_lists_age_seconds: Some(3600),
+        package_lists_published_at: Some(1_798_000_000),
         snaps: Fact::Known(vec![snap("core22"), snap("lxd"), snap("snapd")]),
     }
 }

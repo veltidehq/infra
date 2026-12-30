@@ -22,6 +22,9 @@
 			<p class="mt-5 max-w-[58ch] text-text-2">
 				{isAssessed ? words.findings.order : words.findings.earlier}
 			</p>
+			{#if isAssessed && answer.machine?.assessment.update_count === null}
+				<p class="mt-2 max-w-[58ch] text-text-2">{words.findings.unknownUpdates}</p>
+			{/if}
 			{#each groups as { group, count, packages } (group)}
 				<section class="mt-9">
 					<h3 id="group-of-{group}" class="flex flex-wrap items-center gap-x-2 text-group-heading">

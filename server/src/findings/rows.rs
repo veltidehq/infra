@@ -111,3 +111,50 @@ pub fn rows_of(findings: &Findings, lists: &mut Lists) -> Result<Rows, Error> {
     }
     Ok(rows)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::evaluate::tests::planted::{BEFORE, LIBSSL, Machine, OPENSSL, assessed};
+    use super::*;
+
+    #[test]
+    fn each_finding_has_its_own_packages_again_after_the_database() {
+        let first = Machine::default()
+            .with(OPENSSL, assessed(&["CVE-1", "CVE-2"]))
+            .with(LIBSSL, assessed(&["CVE-2", "CVE-3"]));
+        let before = first.before();
+        // Another date is another row.
+        let findings = Machine::default()
+            .with(OPENSSL, assessed(&["CVE-1", "CVE-2", "CVE-4"]))
+            .with(LIBSSL, assessed(&["CVE-2", "CVE-3"]))
+            .evaluate(&before)
+            .findings;
+        let rows = findings["openssl"].rows();
+        assert_eq!(rows.len(), 2);
+        let mut again = OfSource::default();
+        for (since, (packages, entries)) in &rows {
+            // As the database keeps it.
+            let entries = serde_json::to_string(entries).unwrap();
+            again.add(since, packages, serde_json::from_str(&entries).unwrap());
+        }
+        assert_eq!(rows.keys().next(), Some(&BEFORE));
+        let named = |of_source: &OfSource, id: &str| -> Vec<String> {
+            let places = of_source.findings[id].places.iter();
+            let mut names: Vec<_> = places
+                .map(|&place| of_source.packages[place].name.clone())
+                .collect();
+            names.sort();
+            names
+        };
+        for (id, expected) in [
+            ("CVE-1", &["openssl"][..]),
+            ("CVE-2", &["libssl3t64", "openssl"]),
+            ("CVE-3", &["libssl3t64"]),
+            ("CVE-4", &["openssl"]),
+        ] {
+            assert_eq!(named(&again, id), expected, "{id}");
+            let since = &findings["openssl"].findings[id].open_since;
+            assert_eq!(&again.findings[id].open_since, since, "{id}");
+        }
+    }
+}

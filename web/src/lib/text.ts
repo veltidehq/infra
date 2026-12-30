@@ -48,6 +48,8 @@ export const text = {
 		changes: (count: number) => `${count} changes in the list`,
 		groups: { toCheck: 'To check', reporting: 'Reporting', notAssessed: 'Not assessed' },
 		lastReport: (ago: string) => `Last report ${ago}`,
+		/** In place of the last report alone. The page of the Machine has the whole sentence. */
+		releaseEnded: (ago: string) => `Release ended. Last report ${ago}`,
 		notReporting: (ago: string) => `Not reporting. Last report ${ago}`,
 		neverReported: 'Not reporting. No report since it joined',
 		revokedOn: (day: string) => `Agent revoked on ${day}`,
@@ -449,8 +451,14 @@ export function timeInWords(time: number, now: number): string {
 	return isToday ? clock.format(time) : `${day.format(time)}, ${clock.format(time)}`;
 }
 
-/** "23 Dec", in the time zone of the browser. */
-export const shortDayInWords = (time: string): string => day.format(new Date(time));
+const YEAR_NEEDED_MS = 300 * 24 * 3_600_000;
+
+/** "23 Dec", in the time zone of the browser. An older day has its year, or it would look like one of this year. */
+export function shortDayInWords(time: string): string {
+	const date = new Date(time);
+	const isOld = Date.now() - date.getTime() > YEAR_NEEDED_MS;
+	return isOld ? `${day.format(date)} ${date.getFullYear()}` : day.format(date);
+}
 
 /** "10 March 2026" and "09:12", in the time zone of the browser. */
 export function dayAndTimeInWords(time: string): { day: string; time: string } {

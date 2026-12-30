@@ -15,8 +15,7 @@ use crate::inventory::Software;
 use crate::machines;
 use crate::vulndata::{Assessment, Severity, source_in_data};
 
-const BEFORE: &str =
-    "SELECT data_version_id FROM findings.evaluations WHERE machine_id = $1 FOR UPDATE";
+const BEFORE: &str = "SELECT data_version_id, is_release_ended FROM findings.evaluations WHERE machine_id = $1 FOR UPDATE";
 const NOW: &str = "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')";
 const SAVE_FINDINGS: &str = "INSERT INTO findings.findings
         (machine_id, source_package, state, open_since, packages, list_id)
@@ -65,8 +64,8 @@ pub async fn save_evaluation(
     assessment: &Assessment,
 ) -> Result<(), Error> {
     let mut transaction = pool.begin().await?;
-    let before = sqlx::query_scalar(BEFORE).bind(machine);
-    let before: Option<Option<Uuid>> = before.fetch_optional(&mut *transaction).await?;
+    let before = sqlx::query_as(BEFORE).bind(machine);
+    let before: Option<(Option<Uuid>, bool)> = before.fetch_optional(&mut *transaction).await?;
     if !machines::is_known(&mut *transaction, machine).await? {
         return Ok(());
     }
@@ -74,7 +73,10 @@ pub async fn save_evaluation(
     let (earlier, rows) = load(&mut *transaction, machine).await?;
     let source_of = |package: &_| source_in_data(&software.system, package);
     let evaluation = evaluate(&earlier, software, &assessment.answers, source_of, &now);
-    let has_new_data = before.is_some_and(|before| before != assessment.data_version);
+    let has_new_data = before.is_some_and(|(version, _)| version != assessment.data_version);
+    // Without a package of the vendor, the last answer stays.
+    let was_ended = before.is_some_and(|(_, is_ended)| is_ended);
+    let is_ended = assessment.is_release_ended.unwrap_or(was_ended);
     let cause = if has_new_data {
         "new_data"
     } else {
@@ -121,7 +123,8 @@ pub async fn save_evaluation(
             .collect::<Result<Vec<_>, _>>()
     });
     let updates = updates.transpose()?;
-    save_state(&mut transaction, machine, &evaluation, assessment, updates).await?;
+    let of_data = (assessment.data_version, is_ended);
+    save_state(&mut transaction, machine, &evaluation, of_data, updates).await?;
     Ok(transaction.commit().await?)
 }
 
@@ -246,7 +249,7 @@ async fn save_state(
     connection: &mut PgConnection,
     machine: Uuid,
     evaluation: &Evaluation,
-    assessment: &Assessment,
+    (data_version, is_release_ended): (Option<Uuid>, bool),
     updates: Option<Vec<SavedUpdate>>,
 ) -> Result<(), Error> {
     let state = match evaluation.state {
@@ -258,9 +261,9 @@ async fn save_state(
     let count = |number: usize| i32::try_from(number).unwrap_or(i32::MAX);
     sqlx::query(SAVE_EVALUATION)
         .bind(machine)
-        .bind(assessment.data_version)
+        .bind(data_version)
         .bind(state)
-        .bind(assessment.is_release_ended)
+        .bind(is_release_ended)
         .bind(count(findings.sum()))
         .bind(count(evaluation.not_assessed.no_data))
         .bind(count(evaluation.not_assessed.match_failed))
@@ -276,3 +279,6 @@ pub async fn forget_evaluation(pool: &PgPool, machine: Uuid) -> Result<(), Error
     sqlx::query(FORGET).bind(machine).execute(pool).await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -11,7 +11,7 @@ export type MissingPart = Report['gaps'][number]['part'];
 export type MissingReason = Report['gaps'][number]['reason'];
 
 /** Also the reasons of a match, for packages that the Inventory itself would permit. */
-type AnyReason =
+export type AnyReason =
 	NotAssessedReason | components['schemas']['Assessment']['not_assessed'][number]['reason'];
 
 export const notAssessedInWords: Record<AnyReason, (count: number) => string> = {

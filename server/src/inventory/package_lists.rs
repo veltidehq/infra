@@ -1,19 +1,19 @@
-//! The age of the package lists of a Machine, and why its offered updates are not known, for the page of its updates.
+//! When the package lists of a Machine were published, and why its offered updates are not known, for the page of its updates.
 
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use super::{ANSWER_LIMIT, Error, in_time};
 
-// The updates have the reason of the packages too, when the Agent could read neither. NOTE: the age is a number of the
-// Machine, and one above 100 years could be too large for a time.
+// The updates have the reason of the packages too, when the Agent could read neither. NOTE: the time is a number of the
+// Machine, and a large one is no time of PostgreSQL. No list is newer than its report.
 const LISTS: &str = "SELECT missing, are_old,
         to_char(lists_from AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS lists_from
     FROM inventory.inventories
-    CROSS JOIN LATERAL (SELECT (facts ->> 'package_lists_age_seconds')::numeric AS seconds) AS sent
+    CROSS JOIN LATERAL (SELECT (facts ->> 'package_lists_published_at')::numeric AS seconds) AS sent
     CROSS JOIN LATERAL (SELECT
-        reported_at - make_interval(secs => CASE WHEN seconds < 3155760000 THEN seconds
-            WHEN seconds IS NOT NULL THEN 3155760000 END::float8) AS lists_from,
+        CASE WHEN seconds < extract(epoch FROM reported_at) THEN to_timestamp(seconds::float8)
+            WHEN seconds IS NOT NULL THEN reported_at END AS lists_from,
         CASE 'unknown' WHEN facts #>> '{updates,state}' THEN facts #>> '{updates,value}'
             WHEN facts #>> '{packages,state}' THEN facts #>> '{packages,value}' END AS missing) AS of_facts
     CROSS JOIN LATERAL (SELECT coalesce(now() - lists_from > interval '7 days', false) AS are_old) AS age

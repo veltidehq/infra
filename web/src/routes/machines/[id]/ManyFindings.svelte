@@ -42,7 +42,9 @@
 		}
 		const [isFirst, start] = [next === undefined, findings.length];
 		failures = 0;
-		findings = [...findings, ...answer.data.findings];
+		// New data can give one that is here another severity, and then it comes again.
+		const shown = new Set(findings.map(({ id }) => id));
+		findings = [...findings, ...answer.data.findings.filter(({ id }) => !shown.has(id))];
 		next = answer.data.next_cursor;
 		await tick();
 		// The button can be gone, and a screen reader goes on with the new rows.

@@ -116,7 +116,8 @@ pub async fn assert_sources(infra: &Infra) -> TestResult {
 }
 
 /// The seconds since the publication of the newest list, or -1 when the Agent does not know it.
-const AGE_OF_LISTS: &str = "SELECT coalesce((facts ->> 'package_lists_age_seconds')::bigint, -1)
+const AGE_OF_LISTS: &str = "SELECT coalesce(extract(epoch FROM now())::bigint
+        - (facts ->> 'package_lists_published_at')::bigint, -1)
     FROM inventory.inventories";
 
 /// The machine just got its lists, and each distribution publishes one more often than each 7 days. Only `apt` keeps this time.
