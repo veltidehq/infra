@@ -27,7 +27,7 @@ const ACTIVATE: &str = "INSERT INTO vulndata.data_versions AS version
 const SAVE_CHECK: &str = "INSERT INTO vulndata.last_check (ended_at, result) VALUES (now(), $1)
     ON CONFLICT ((true)) DO UPDATE SET ended_at = excluded.ended_at, result = excluded.result";
 
-/// The job after each activation.
+/// The job after each activation, and at each start of the Server: a Machine can still wait for its match.
 #[derive(Clone, Debug, Deserialize, JobArgs, Serialize)]
 #[river(kind = "data_activated")]
 pub struct DataActivated {}

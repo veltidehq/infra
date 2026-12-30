@@ -215,15 +215,15 @@ Infra uses the database of [Grype](https://github.com/anchore/grype), unchanged.
 
 After each report and after each new version of the Vulnerability Data, the Server compares the packages with it. Grype does this with the data of the Linux vendor, so a fix that the vendor put into an older version counts. No page shows the results yet.
 
-- **One match for all Machines:** the same package on many Machines is matched one time for each version of the data. A package is the same one when its release, name, version, architecture, source package with its version, and module stream are the same. An offered update is matched in the same way, so Infra knows which vulnerabilities it removes.
+- **One match for all Machines:** the same package on many Machines is matched one time for each version of the data. A package is the same one when its release, name, version, architecture, source package with its version, and module stream are the same. An offered update is matched in the same way, so Infra knows which vulnerabilities it removes. With `dnf`, this needs the newest version in the repositories: when a repository with a higher priority offers an older one, Infra does not know where that update comes from and does not match it.
 - **Only packages of the vendor** are matched. A snap, a package of somebody else and one from an unknown source are "not assessed". When nobody offers the installed version any more, a newer version of the vendor says that the package comes from there. An older one does not: somebody can have removed the package source of a foreign package.
-- **No answer is not "no vulnerabilities".** A package has a list, or the reason why it has none: the vendor has no data for the release, or the match failed. A match fails for a package with unusual signs in its name or version, and for one from an Agent before this version, until that Agent has an update.
+- **No answer is not "no vulnerabilities".** A package has a list, or the reason why it has none: the vendor has no data for the release, or the match failed. A match fails for a package with unusual signs in its name or version, and for one from an Agent before this version, until that Agent has an update. A package of such an Agent that nobody offers any more is from an unknown source until then.
 - **Extended updates:** the fixes of Ubuntu Pro (ESM) and of RHEL EUS count only for a package that comes from there, which its version shows.
 - **Limits of the data:** Oracle Linux and Amazon Linux publish only vulnerabilities with a fix. A CVE can have several versions with a fix, because several advisories repaired it, and the CVE has the highest severity of them.
 - **Time:** the kernels need most of it. The first match of 1,000 test Machines with 4 Linux releases and 3,711 different packages needed 12 minutes. More releases and more kernels need more. After that, a report needs only the packages that are new, and a new version of the data, which comes each day, needs all of them again.
 - **Memory:** at most two runs of Grype work at the same time, with about 500 MB each. So give the Server 1 GB more than without them.
 - **Space in the database:** about 4 MB for each version of the data in this test. Infra keeps the results of the active version and of the one before.
-- **When Grype itself does not work,** Infra saves nothing, writes the cause to the log and tries again. After a stop, the matches go on with the next start.
+- **When Grype itself does not work,** Infra saves nothing, writes the cause to the log and tries again. After a stop or a crash, the matches go on with the next start.
 - **Data of a Machine** goes to Grype only in a file that the Server wrote after a check of each text, and never in an argument.
 
 ### The History

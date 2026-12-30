@@ -77,7 +77,7 @@ reason for each check.
   `grype.rs` has the three uses of Grype, and `program.rs` is the only way to start it: `infra-server run-limited` limits its own memory and then becomes Grype.
   `matching.rs` has `match_packages`: the line of all jobs for the 2 places, the parts and their halves. `package.rs` has the release of a package, the check of each text, its key and its entry in the input,
   `found.rs` the template and the reader of the answer, and `results.rs` the rows. No other code compares versions, and a saved result never changes.
-- `server/src/findings/`: the two River jobs. `inventory::ReportSaved` matches one Machine, and `vulndata::DataActivated` removes the old results and starts a match for each Machine.
+- `server/src/findings/`: the two River jobs. `inventory::ReportSaved` matches one Machine, and `vulndata::DataActivated` removes the old results and starts a match for each Machine. `turns.rs` keeps it to one match at a time for each Machine.
   The sender puts a job into its own transaction with the client that only inserts. River has its own schema `river` and its own migrations: `src/main/jobs.rs`.
 - `server/src/history/`: the entries of the History, the limit of refusals and the list. `history::record` is the only function that writes an entry.
 - `agent/`: the program on each Machine, which runs as root. `join.rs` and `run.rs` are its two commands: `run/session.rs` has the session of one start and the number of each request, `link/` is the connection and the check of the

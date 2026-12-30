@@ -5,6 +5,7 @@ mod offered;
 use std::collections::{BTreeMap, BTreeSet};
 
 use infra_protocol::{Fact, ORIGINS_LIMIT, Package, Reason, clean};
+use tracing::warn;
 
 use super::Known;
 use crate::program::{Error, read_from};
@@ -77,7 +78,10 @@ pub async fn installed() -> Result<Known, Reason> {
     } else {
         let offered = offered(&installed, &versions);
         // Without this answer, each update is still there, and only its source is not known.
-        let said = ask_about(&offered).await.unwrap_or_default();
+        let said = ask_about(&offered).await.unwrap_or_else(|error| {
+            warn!(cause = ?error, "apt does not say the sources of the updates");
+            String::new()
+        });
         Fact::of_list(updates(&offered, &read_shown(&said)))
     };
     Ok(known(&versions, updates))

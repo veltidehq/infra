@@ -219,10 +219,13 @@ impl VulnerabilityData {
         };
         let error = match self.find(active, &first.release, packages).await {
             Ok(states) => return Ok(Some(states)),
-            Err(error) => error,
+            // The control packages need less space, so they would not show it.
+            Err(Error::NoSpace) => return Err(Error::NoSpace),
+            Err(error) => error.to_string(),
         };
-        // NOTE: without the words of the error, which can have the name of a package.
-        let (cause, number) = (error.word(), packages.len());
+        // NOTE: without the words of Grype after the first `:`, which can have the name of a package.
+        let cause = error.split(':').next();
+        let number = packages.len();
         tracing::warn!(cause, packages = number, "Grype failed for a part");
         // With an error here, Grype itself does not work, and nobody can say anything about the packages.
         self.find(active, &first.release, &[]).await?;

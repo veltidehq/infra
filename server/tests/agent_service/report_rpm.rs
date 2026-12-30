@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::joined_machine_with;
-use super::report::{FACTS, MARK, OLDER, packages, reported, shell};
+use super::report::{FACTS, MARK, OLDER, packages, reported, shell, source_of_the_update};
 use crate::TestResult;
 use crate::machine_container::{
     ALMALINUX, AMAZON_LINUX, AMAZON_LINUX_2, FEDORA, Machine, ORACLE_LINUX, RHEL, ROCKY_LINUX,
@@ -212,6 +212,8 @@ async fn container_an_agent_reports_the_packages_of_rpm() -> TestResult {
         );
 
         let facts = infra.database.text(FACTS).await?;
+        let expected = json!(["offered-source", "2.0-1", ["Example Ltd"]]);
+        assert_eq!(source_of_the_update(&facts)?, expected, "{id}");
         for text in [MARK, "file:/", "http:", "https:", "gpg-pubkey"] {
             assert!(!facts.contains(text), "{id}: the report has {text}");
         }

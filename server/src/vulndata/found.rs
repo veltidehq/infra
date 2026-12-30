@@ -227,6 +227,28 @@ mod tests {
         assert_eq!(json!(found.unwrap()[0]), expected);
     }
 
+    /// In each order, because Grype can say them in each one.
+    #[test]
+    fn two_advisories_for_one_cve_give_the_worst_of_both() {
+        let related = |score: f64| json!([["CVE-1", [score]]]);
+        let one = json!([
+            "0",
+            "A-1",
+            "Low",
+            [],
+            "fixed",
+            ["1.2"],
+            ["CVE-1"],
+            related(4.0)
+        ]);
+        let other = json!(["0", "A-2", "High", [], "not-fixed", [], [], related(7.0)]);
+        let expected = json!([{"id": "CVE-1", "severity": "High", "score": 7.0, "fix": "not-fixed",
+            "fixed_in": ["1.2"], "is_exploited": true}]);
+        for lines in [[one.clone(), other.clone()], [other, one]] {
+            assert_eq!(json!(read_lines(&lines).unwrap()[0]), expected);
+        }
+    }
+
     #[test]
     fn an_answer_that_infra_does_not_know_fails() {
         let good = json!(["0", "CVE-1", "High", [], "fixed", [], [], []]);

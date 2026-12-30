@@ -119,6 +119,19 @@ pub fn packages(report: &Value) -> TestResult<BTreeMap<String, Value>> {
     Ok(named.collect())
 }
 
+/// Where the update of `offered` comes from. No page shows it, and the match needs it.
+pub fn source_of_the_update(facts: &str) -> TestResult<Value> {
+    let facts: Value = serde_json::from_str(facts)?;
+    let updates = facts["updates"]["value"].as_array().ok_or("no updates")?;
+    let update = updates.iter().find(|one| one["name"] == "offered");
+    let update = update.ok_or("no such update")?;
+    Ok(json!([
+        update["source"],
+        update["source_version"],
+        update["origins"]
+    ]))
+}
+
 /// With more than one thread, because the commands in a container block one.
 #[tokio::test(flavor = "multi_thread")]
 async fn container_an_agent_reports_what_its_machine_has() -> TestResult {
@@ -222,6 +235,8 @@ async fn container_an_agent_reports_what_its_machine_has() -> TestResult {
         assert_eq!(updates, upgrades, "{id}: the offered updates");
 
         let facts = infra.database.text(FACTS).await?;
+        let expected = json!(["offered-source", "2.0", ["Example Ltd"]]);
+        assert_eq!(source_of_the_update(&facts)?, expected, "{id}");
         for text in [MARK, "file:/repo", "http", "1800", "Example <"] {
             assert!(!facts.contains(text), "{id}: the report has {text}");
         }

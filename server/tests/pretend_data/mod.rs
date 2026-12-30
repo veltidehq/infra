@@ -1,5 +1,5 @@
-//! Small Vulnerability Data for the tests: the database of Grype with one vulnerability of openssl, and with the time of the test.
-//! NOTE: `vulnerability.db` has the rows of CVE-2025-15467 for openssl of Ubuntu 24.04 from the data of 2026-12-30.
+//! Small Vulnerability Data for the tests: the database of Grype with a few vulnerabilities, and with the time of the test.
+//! NOTE: `make.py` took the rows of `vulnerability.db` from the data of 2026-12-30, and it names each vulnerability.
 
 use std::path::Path;
 use std::process::Command;

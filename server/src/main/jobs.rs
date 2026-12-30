@@ -8,6 +8,8 @@ use riverqueue::migrate::PostgresMigrator;
 use riverqueue::{Client, QUEUE_DEFAULT, QueueConfig, RunHandle, Workers};
 use sqlx::PgPool;
 
+use crate::vulndata::DataActivated;
+
 const SCHEMA: &str = "river";
 const IS_THERE: &str = "SELECT to_regnamespace('river') IS NOT NULL";
 const CREATE: &str = "CREATE SCHEMA IF NOT EXISTS river";
@@ -16,7 +18,7 @@ const JOBS_AT_ONCE: usize = 8;
 /// The first match of many Machines takes long, and River would end a job after a minute.
 const JOB_LIMIT: Duration = Duration::from_secs(6 * 60 * 60);
 
-/// NOTE: only below the lock of this Server, as the other migrations.
+/// Also starts the job that looks for packages without a result. NOTE: only below the lock of this Server, as the other migrations.
 pub async fn prepare(pool: &PgPool) -> Result<()> {
     // Without the question, PostgreSQL gives a notice at each start.
     let is_there: bool = sqlx::query_scalar(IS_THERE).fetch_one(pool).await?;
@@ -28,6 +30,8 @@ pub async fn prepare(pool: &PgPool) -> Result<()> {
         .migrate_up()
         .await
         .context("cannot apply the migrations of River")?;
+    // River needs 7 hours to see that a job ended with a crash. And an older Infra had data, but matched nothing.
+    inserting(pool)?.insert(DataActivated {}).await?;
     Ok(())
 }
 

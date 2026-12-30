@@ -246,26 +246,10 @@ fn each_text_and_each_list_has_its_limits() {
     for (place, names) in [
         ("system", &["id", "version", "name", "architecture"][..]),
         ("services/value/0", &["name", "state", "sub_state"]),
-        (
-            "packages/value/0",
-            &[
-                "name",
-                "version",
-                "architecture",
-                "source",
-                "source_version",
-            ],
-        ),
-        (
-            "updates/value/0",
-            &[
-                "name",
-                "architecture",
-                "version",
-                "source",
-                "source_version",
-            ],
-        ),
+        ("packages/value/0", &["name", "version", "architecture"]),
+        ("packages/value/0", &["source", "source_version"]),
+        ("updates/value/0", &["name", "version", "architecture"]),
+        ("updates/value/0", &["source", "source_version"]),
         ("snaps/value/0", &["name", "version"]),
     ] {
         for name in names {
