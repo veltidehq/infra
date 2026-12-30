@@ -95,6 +95,16 @@ test('No with another name says which Machine is new', async ({ page, server }) 
 	await expect(polite(page, 'web-10 is a new Machine.')).toHaveCount(1);
 });
 
+test('No moves the focus to the title also when the button did not have it, as in Safari', async ({
+	page,
+	server
+}) => {
+	await open(page, server);
+	await no(page).dispatchEvent('click');
+	await isGone(page);
+	await expect(title(page)).toBeFocused();
+});
+
 test('the question is there for an old Machine in a conflict, and Yes ends the conflict', async ({
 	page,
 	server
@@ -251,6 +261,50 @@ for (const { name, button, sent } of answersOfAPerson) {
 		await isGone(page);
 		await expect(rows(page)).toHaveCount(count);
 		await expect(list(page).getByText(QUESTION)).toHaveCount(0);
+	});
+}
+
+for (const { choice, line } of [
+	{ choice: 'Revoke the Agent', line: /^This Agent was revoked on/ },
+	{ choice: 'Remove the Machine', line: undefined }
+]) {
+	test(`"${choice}" and an answer never go out together`, async ({ page, server }) => {
+		const { one } = await open(page, server);
+		await detail(page).getByRole('button', { name: /^More/ }).click();
+		await page.getByRole('menuitem', { name: choice }).click();
+		const confirm = detail(page).getByRole('button', { name: /^(Confirm|Try again)$/ });
+		const { machines } = server;
+		const ends = () => [...machines.revocations, ...machines.removals];
+		const decisions = () => [...machines.continuations, ...machines.refusedReplacements];
+
+		const slowEnd = hold(answers.databaseDown);
+		machines.revokeAnswer = machines.removeAnswer = slowEnd.answer;
+		await confirm.click();
+		await expect.poll(ends).toEqual([one.id]);
+		for (const button of [yes(page), no(page)]) await button.dispatchEvent('click');
+		slowEnd.release();
+		await expect(alert(page)).toHaveCount(1);
+		expect(decisions()).toEqual([]);
+
+		const slowNo = hold(answers.databaseDown);
+		machines.declineAnswer = slowNo.answer;
+		await no(page).click();
+		await expect.poll(decisions).toEqual([one.id]);
+		// Its words change while something is on its way.
+		await detail(page)
+			.getByRole('button', { name: 'Cancel' })
+			.locator('xpath=following-sibling::button')
+			.dispatchEvent('click');
+		slowNo.release();
+		await expect(alert(page)).toHaveCount(2);
+		expect(ends()).toEqual([one.id]);
+
+		machines.revokeAnswer = machines.removeAnswer = undefined;
+		await confirm.click();
+		await isGone(page);
+		if (line) await expect(detail(page).getByText(line)).toBeFocused();
+		else await expect(page).toHaveURL('/machines');
+		expect(ends()).toEqual([one.id, one.id]);
 	});
 }
 

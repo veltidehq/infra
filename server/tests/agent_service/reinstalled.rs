@@ -16,6 +16,8 @@ use crate::running_infra::{Browser, Infra};
 const PRODUCT_UUID: &str = "/sys/class/dmi/id/product_uuid";
 /// systemd and the images of Ubuntu have this file in a container. The images of Debian do not.
 const IN_A_CONTAINER: &str = "/run/systemd/container";
+/// Docker writes it in each container.
+const IN_DOCKER: &str = "/.dockerenv";
 const SYSTEMD_RUNS: &str = "/run/systemd/system";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const SAID: &str = "Somebody revoked this Agent in Infra.";
@@ -41,7 +43,7 @@ impl Firmware {
     /// A Machine with this firmware and the package of the Agent. It looks as if systemd runs on it.
     fn machine(&self) -> TestResult<Machine> {
         let machine = self.container(UBUNTU)?;
-        machine.say(&["rm", "-f", IN_A_CONTAINER])?;
+        machine.say(&["rm", "-f", IN_A_CONTAINER, IN_DOCKER])?;
         machine.say(&["mkdir", "-p", SYSTEMD_RUNS])?;
         machine.write(SYSTEMCTL, "#!/bin/sh\n")?;
         machine.say(&["chmod", "755", SYSTEMCTL])?;
@@ -153,12 +155,15 @@ async fn container_a_machine_without_an_id_of_its_own_joins_as_before() -> TestR
     let firmware = Firmware::new(&good)?;
     let with_systemd = firmware.machine()?;
     with_systemd.write(IN_A_CONTAINER, "lxc\n")?;
+    let of_docker = firmware.machine()?;
+    of_docker.write(IN_DOCKER, "")?;
     let empty = Firmware::new("")?;
     let no_uuid = Firmware::new("Not Settable\n")?;
     for (name, machine) in [
         ("a container of Debian", firmware.container(DEBIAN)?),
         ("a container of Ubuntu", firmware.container(UBUNTU)?),
         ("a container with systemd", with_systemd),
+        ("a container of Docker with systemd", of_docker),
         ("an empty file", empty.machine()?),
         ("no UUID", no_uuid.machine()?),
     ] {

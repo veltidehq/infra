@@ -288,10 +288,13 @@ fn only_a_uuid_of_a_machine_with_systemd_that_is_no_container_is_a_hardware_id()
         std::fs::write(&file, text).unwrap();
         assert_eq!(hardware_id(&root).as_deref(), expected, "{text:?}");
     }
-    let container = root.join(IN_A_CONTAINER);
-    std::fs::write(&container, "lxc\n").unwrap();
-    assert_eq!(hardware_id(&root), None, "a container with systemd");
-    std::fs::remove_file(container).unwrap();
+    for mark in ["run/systemd/container", ".dockerenv"] {
+        let mark = root.join(mark);
+        std::fs::write(&mark, "").unwrap();
+        assert_eq!(hardware_id(&root), None, "a container with {mark:?}");
+        std::fs::remove_file(mark).unwrap();
+        assert_eq!(hardware_id(&root).as_deref(), Some(id), "no container");
+    }
     std::fs::remove_dir(root.join(SYSTEMD_RUNS)).unwrap();
     assert_eq!(hardware_id(&root), None, "a container without systemd");
 }

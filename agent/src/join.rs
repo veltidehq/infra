@@ -16,8 +16,8 @@ const HOST_NAME: &str = "/proc/sys/kernel/hostname";
 /// The kernel lets only root read it.
 const PRODUCT_UUID: &str = "sys/class/dmi/id/product_uuid";
 const SYSTEMD_RUNS: &str = "run/systemd/system";
-/// systemd writes it when it runs in a container, for example in LXC.
-const IN_A_CONTAINER: &str = "run/systemd/container";
+/// systemd writes the first one, for example in LXC, but only when the engine names itself. Docker writes the second one.
+const IN_A_CONTAINER: [&str; 2] = ["run/systemd/container", ".dockerenv"];
 const POSSIBLY_ADDED: &str =
     "Infra possibly added this Machine. Look at the page Machines before you try again.";
 
@@ -101,9 +101,10 @@ fn host_name(file: &Path) -> Option<String> {
 }
 
 /// The ID that the firmware gives. Without one, the Machine still joins.
-/// NOTE: a container sees the ID of its host. Not each one has the mark of systemd, but most run without systemd.
+/// NOTE: a container sees the ID of its host. Not each one has a mark, but most run without systemd.
 fn hardware_id(root: &Path) -> Option<String> {
-    if !root.join(SYSTEMD_RUNS).is_dir() || root.join(IN_A_CONTAINER).exists() {
+    let is_container = IN_A_CONTAINER.iter().any(|mark| root.join(mark).exists());
+    if is_container || !root.join(SYSTEMD_RUNS).is_dir() {
         return None;
     }
     let id = std::fs::read_to_string(root.join(PRODUCT_UUID)).ok()?;

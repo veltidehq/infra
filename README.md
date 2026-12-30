@@ -129,6 +129,7 @@ Install the package on the Machine, and run a new command as in [Joining](#joini
 - **The Agent keeps the ID of its join** after Yes, in `identity.json` and in its log. The page and the log of Infra have the ID of the old record.
 - **After a restore of the database** from a backup that is older than Yes, the question is open again, and the old Agent has its access again. Answer again. When the backup is also older than the join, the new Agent must join again.
 - **Copies of a virtual machine that keep its hardware ID** cause a question for each copy that joins. The answer for a copy is No.
+- **A container with systemd** can cause a question about its host when its engine leaves no mark in it, for example containerd. The answer is No.
 
 ### The end of a Machine
 

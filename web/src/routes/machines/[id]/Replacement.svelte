@@ -11,7 +11,7 @@
 	import { getMachineStatus } from '#lib/machines.svelte.js';
 	import { getSessionStatus } from '#lib/session.svelte.js';
 	import QuestionText from '#lib/shell/QuestionText.svelte';
-	import { DETAIL_TITLE, focusTitle } from '#lib/shell/titles.js';
+	import { DETAIL_TITLE, focusTitle, isControlFocused } from '#lib/shell/titles.js';
 	import { agoInWords, dayAndTimeInWords, text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
 	import { ignoreHeldEnter } from '../../settings/joining/held-enter';
@@ -109,7 +109,11 @@
 		const { one } = question;
 		send(
 			() => declineReplacement(one.id),
-			() => end(words.kept(one.name))
+			async () => {
+				await end(words.kept(one.name));
+				// Safari gives a button no focus after a click, so the question did not have it.
+				if (!isControlFocused()) focusTitle(DETAIL_TITLE);
+			}
 		);
 	}
 
