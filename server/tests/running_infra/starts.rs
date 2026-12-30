@@ -98,8 +98,9 @@ pub(super) async fn program(
         .env("INFRA_DATA_SOURCE", "http://127.0.0.1:1/latest.json")
         .env("INFRA_DATA_DIR", folder.join("data"))
         .env("INFRA_GRYPE", env!("CARGO_BIN_EXE_infra-server"))
-        // Shows each line that the program itself can write, so that none of them has a secret.
-        .env("RUST_LOG", "info,infra_server=trace")
+        // Shows each line that the program itself can write, so that none of them has a secret. River writes some at any time,
+        // and tests count the new lines.
+        .env("RUST_LOG", "info,infra_server=trace,riverqueue=off")
         // Also the standard error, where a panic writes.
         .stderr(output.try_clone()?)
         .stdout(output);

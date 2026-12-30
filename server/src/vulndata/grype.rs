@@ -1,4 +1,5 @@
-//! The two uses of Grype in a check: unpack the data, and prove with a package of known vulnerabilities that it finds them.
+//! The three uses of Grype: unpack the data, prove with a package of known vulnerabilities that it finds them, and find the
+//! vulnerabilities of packages.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -10,6 +11,8 @@ use serde::de::IgnoredAny;
 use serde_json::json;
 
 use super::Error;
+use super::found::{self, Vulnerability};
+use super::package::{Package, Release};
 use super::program::{self, Limits};
 
 const MEMORY: u64 = 4 << 30;
@@ -74,6 +77,35 @@ impl Grype<'_> {
         let arguments = [input.as_os_str(), "--output".as_ref(), "json".as_ref()];
         let said = self.run(&arguments, MATCH_LIMITS).await?;
         judge(&said, published_at)
+    }
+
+    /// The vulnerabilities of each package, in the same order. All packages have this release, and `None` is a release without
+    /// data. NOTE: an error can have words about a package, so nobody may write it to the log when there is one.
+    pub async fn find(
+        &self,
+        release: &Release,
+        packages: &[Package],
+    ) -> Result<Option<Vec<Vec<Vulnerability>>>, Error> {
+        let (packages_file, template) = (self.work.join("packages.json"), self.work.join("answer"));
+        let input = release.input(packages).to_string();
+        tokio::fs::write(&packages_file, input).await?;
+        tokio::fs::write(&template, found::TEMPLATE).await?;
+        let mut input = std::ffi::OsString::from("sbom:");
+        input.push(&packages_file);
+        let arguments = [
+            input.as_os_str(),
+            "--output".as_ref(),
+            "template".as_ref(),
+            "--template".as_ref(),
+            template.as_os_str(),
+        ];
+        let said = self.run(&arguments, MATCH_LIMITS).await?;
+        let controls = release.number_of_controls();
+        let mut found = found::read(&said, controls + packages.len())
+            .map_err(|cause| Error::Failed(cause.to_owned()))?;
+        let of_packages = found.split_off(controls);
+        let has_data = found.iter().any(|control| !control.is_empty());
+        Ok(has_data.then_some(of_packages))
     }
 
     async fn run(&self, arguments: &[&OsStr], limits: Limits) -> Result<Vec<u8>, Error> {

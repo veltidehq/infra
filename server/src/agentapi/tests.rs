@@ -20,6 +20,12 @@ use crate::machines::{agent_of, assert_no_secret, authority, join_request, log_o
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
+/// Nothing here saves a report, so this never asks the database.
+fn jobs(pool: &PgPool) -> Client {
+    let database = riverqueue::database::PostgresDatabase::new(pool.clone());
+    Client::builder(database).build().unwrap()
+}
+
 /// Sends one join over a connection of its own and gives the text of the answer.
 async fn ask(address: &str, authority: &CertificateDer<'static>, body: &str) -> String {
     let head = format!("POST {JOIN_PATH} HTTP/1.1");
@@ -111,7 +117,8 @@ async fn no_log_and_no_answer_has_a_part_of_a_join() {
     let elsewhere =
         format!("POST /agent/v1/report?proof={proof} HTTP/1.1\r\nAuthorization: Bearer {proof}");
     let log = log_of(async {
-        let port = AgentPort::new(pool, authority, TaskTracker::new()).unwrap();
+        let port =
+            AgentPort::new(pool.clone(), jobs(&pool), authority, TaskTracker::new()).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let runs = tokio::spawn(port.serve(listener));
@@ -138,7 +145,7 @@ async fn a_request_in_chunks_has_the_same_limit() {
     let authority = authority();
     let certificate = CertificateDer::from_pem_slice(authority.pem().as_bytes()).unwrap();
     let pool = PgPool::connect_lazy("postgres://infra@127.0.0.1:1/infra").unwrap();
-    let port = AgentPort::new(pool, authority, TaskTracker::new()).unwrap();
+    let port = AgentPort::new(pool.clone(), jobs(&pool), authority, TaskTracker::new()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let runs = tokio::spawn(port.serve(listener));
@@ -181,7 +188,7 @@ async fn a_stop_waits_for_a_join_and_a_join_keeps_its_place_without_its_connecti
     let authority = authority();
     let certificate = CertificateDer::from_pem_slice(authority.pem().as_bytes()).unwrap();
     let changes = TaskTracker::new();
-    let port = AgentPort::new(pool, authority, changes.clone()).unwrap();
+    let port = AgentPort::new(pool.clone(), jobs(&pool), authority, changes.clone()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
     let body = serde_json::to_string(&join_request().0).unwrap();
@@ -215,7 +222,7 @@ async fn a_stop_waits_until_the_answer_of_a_join_is_written() {
     let authority = authority();
     let certificate = CertificateDer::from_pem_slice(authority.pem().as_bytes()).unwrap();
     let changes = TaskTracker::new();
-    let port = AgentPort::new(pool, authority, changes.clone()).unwrap();
+    let port = AgentPort::new(pool.clone(), jobs(&pool), authority, changes.clone()).unwrap();
     let place = Arc::new(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap());
     // Less than an answer, so the Server cannot write all of it before the client reads.
     let (client, server) = duplex(64);
@@ -271,7 +278,7 @@ impl Listener for SilentClients {
 #[tokio::test(start_paused = true)]
 async fn the_port_takes_no_connection_without_a_place() {
     let (_silent, pool) = silent_database().await;
-    let port = AgentPort::new(pool, authority(), TaskTracker::new()).unwrap();
+    let port = AgentPort::new(pool.clone(), jobs(&pool), authority(), TaskTracker::new()).unwrap();
     let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let runs = tokio::spawn(port.serve(SilentClients(taken.clone(), Vec::new())));
     tokio::time::sleep(CONNECTION_LIMIT / 2).await;

@@ -22,7 +22,8 @@ async fn no_log_and_no_answer_has_a_part_of_the_request_of_an_agent() {
     let secrets = [marked.clone(), encoded(&own), encoded(key.secret_der())];
     let body = json!({"protocol_version": 1, "later": marked}).to_string();
     let log = log_of(async {
-        let port = AgentPort::new(pool, authority, TaskTracker::new()).unwrap();
+        let port =
+            AgentPort::new(pool.clone(), jobs(&pool), authority, TaskTracker::new()).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let runs = tokio::spawn(port.serve(listener));
@@ -61,7 +62,7 @@ async fn a_copied_or_foreign_certificate_gets_no_answer() {
         ("of a Server, ended", ended(&own, true), false),
     ];
     let pool = PgPool::connect_lazy("postgres://infra@127.0.0.1:1/infra").unwrap();
-    let port = AgentPort::new(pool, own, TaskTracker::new()).unwrap();
+    let port = AgentPort::new(pool.clone(), jobs(&pool), own, TaskTracker::new()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let runs = tokio::spawn(port.serve(listener));
@@ -81,7 +82,7 @@ async fn no_connection_continues_an_older_one() {
     let authority = authority();
     let certificate = CertificateDer::from_pem_slice(authority.pem().as_bytes()).unwrap();
     let pool = PgPool::connect_lazy("postgres://infra@127.0.0.1:1/infra").unwrap();
-    let port = AgentPort::new(pool, authority, TaskTracker::new()).unwrap();
+    let port = AgentPort::new(pool.clone(), jobs(&pool), authority, TaskTracker::new()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let runs = tokio::spawn(port.serve(listener));
@@ -107,7 +108,7 @@ async fn a_join_with_a_certificate_keeps_a_place_of_its_agent() {
     let own = agent_of(&authority);
     let name = ClientCertificate::read(&own.0).unwrap().name;
     let changes = TaskTracker::new();
-    let port = AgentPort::new(pool, authority, changes.clone()).unwrap();
+    let port = AgentPort::new(pool.clone(), jobs(&pool), authority, changes.clone()).unwrap();
     let others: Vec<_> = (1..CONNECTIONS_OF_AN_AGENT)
         .map(|_| port.places.of_agent(name).unwrap())
         .collect();

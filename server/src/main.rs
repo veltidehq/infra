@@ -3,9 +3,12 @@
 mod access;
 mod actions;
 mod agentapi;
+mod findings;
 mod history;
 mod httpapi;
 mod inventory;
+#[path = "main/jobs.rs"]
+mod jobs;
 #[path = "main/lock.rs"]
 mod lock;
 mod machines;
@@ -39,8 +42,8 @@ use secrets::MasterKey;
 use settings::{read_config, read_database, setting};
 use vulndata::{RUN_LIMITED, VulnerabilityData, become_program};
 
-// The other crates of the stack: later stories call them, and Cargo warns about an unused dependency.
-use {openidconnect as _, riverqueue as _};
+// Another crate of the stack: a later story calls it, and Cargo warns about an unused dependency.
+use openidconnect as _;
 
 const USAGE: &str = "Usage:
   infra-server               start the Server
@@ -147,8 +150,17 @@ async fn run() -> Result<()> {
     let (lock_state, has_lock) = watch::channel(true);
     let mut lock_lost = pin!(keep_lock(lock, &lock_options, &lock_state));
     let pool = PgPoolOptions::new().connect_lazy_with(config.database);
-    let data = VulnerabilityData::new(pool.clone(), config.data, server)
+    tokio::select! {
+        prepared = jobs::prepare(&pool) => prepared?,
+        () = stop_signal(&mut terminate, &mut interrupt) => return Ok(()),
+    }
+    let inserting = jobs::inserting(&pool)?;
+    let data = VulnerabilityData::new(pool.clone(), inserting.clone(), config.data, server)
         .context("cannot prepare the requests to other computers")?;
+    // Without this folder, Infra still runs, and each match says why it fails.
+    if let Err(error) = data.empty_matching().await {
+        tracing::warn!(cause = %error, "the files of older matches are still there");
+    }
 
     let listener = TcpListener::bind(config.listen)
         .await
@@ -162,7 +174,7 @@ async fn run() -> Result<()> {
             )
         })?;
     let changes = TaskTracker::new();
-    let agents = AgentPort::new(pool.clone(), authority, changes.clone())
+    let agents = AgentPort::new(pool.clone(), inserting, authority, changes.clone())
         .context("cannot make the certificate of this Server")?;
     // NOTE: not before both ports are open. Else a Server that fails at each start counts as present, and no Agent can report.
     in_database_limit(machines::record_presence(&pool))
@@ -180,6 +192,7 @@ async fn run() -> Result<()> {
         changes.clone(),
         data.clone(),
     );
+    let mut work = jobs::start(&pool, findings::workers(pool.clone(), data.clone())?)?;
     let mut server = pin!(
         axum::serve(httpapi::Connections(listener), router)
             .with_graceful_shutdown(async { stop_begins.await.unwrap_or_default() })
@@ -192,11 +205,17 @@ async fn run() -> Result<()> {
         never = machines::keep_presence(&pool) => match never {},
         // NOTE: the end of this select ends a check too, and with it Grype.
         never = data.keep_current() => match never {},
+        ended = work.wait() => return Err(ended.err().map_or_else(|| anyhow!("the jobs ended"), Into::into)),
         () = stop_signal(&mut terminate, &mut interrupt) => {}
     }
     drop(begin_stop);
     let finish = async {
-        server.await?;
+        // Each job goes on after the next start. This also ends Grype.
+        let (stopped, served) = tokio::join!(work.stop_and_cancel(), server);
+        if let Err(error) = stopped {
+            tracing::warn!(cause = %error, "the jobs did not stop well");
+        }
+        served?;
         // A change whose browser left has no connection any more, and a join ends with its answer.
         changes.close();
         changes.wait().await;

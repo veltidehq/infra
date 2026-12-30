@@ -120,6 +120,10 @@ pub struct Package {
     pub architecture: String,
     /// The name of the source package. Empty when the package does not say it.
     pub source: String,
+    /// The version of the source package, which can differ from `version`. The one of an `rpm` has no epoch. Empty when the
+    /// package does not say it.
+    #[serde(default)]
+    pub source_version: String,
     /// The name and the stream of the module that has this package, for example `nginx:1.24`.
     #[serde(default)]
     pub module_stream: Option<String>,
@@ -128,6 +132,9 @@ pub struct Package {
     pub origins: Vec<String>,
     /// The same for each other version of this package. Always empty for an `rpm`.
     pub other_origins: Vec<String>,
+    /// The part of `other_origins` that offers a higher version than this one.
+    #[serde(default)]
+    pub newer_origins: Vec<String>,
     pub is_held: bool,
 }
 
@@ -137,6 +144,14 @@ pub struct Update {
     pub name: String,
     pub architecture: String,
     pub version: String,
+    /// The source package of this version. Empty when the package system does not say it.
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub source_version: String,
+    /// As `origins` of a package, for this version.
+    #[serde(default)]
+    pub origins: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -205,7 +220,10 @@ impl Report {
             .chain(facts.next_kernel.known())
             .chain(&facts.repository_version)
             .chain(packages().filter_map(|one| one.module_stream.as_ref()));
-        let mut origins = packages().flat_map(|one| [&one.origins, &one.other_origins]);
+        let updates = facts.updates.known().into_iter().flatten();
+        let mut origins = packages()
+            .flat_map(|one| [&one.origins, &one.other_origins, &one.newer_origins])
+            .chain(updates.map(|one| &one.origins));
         let is_permitted = |origins: &Vec<String>| {
             origins.len() <= ORIGINS_LIMIT && origins.iter().all(|text| is_text(text))
         };
@@ -214,12 +232,24 @@ impl Report {
             && facts
                 .services
                 .permits(|one| [&one.name, &one.state, &one.sub_state])
-            && facts
-                .packages
-                .permits(|one| [&one.name, &one.version, &one.architecture, &one.source])
-            && facts
-                .updates
-                .permits(|one| [&one.name, &one.architecture, &one.version])
+            && facts.packages.permits(|one| {
+                [
+                    &one.name,
+                    &one.version,
+                    &one.architecture,
+                    &one.source,
+                    &one.source_version,
+                ]
+            })
+            && facts.updates.permits(|one| {
+                [
+                    &one.name,
+                    &one.architecture,
+                    &one.version,
+                    &one.source,
+                    &one.source_version,
+                ]
+            })
             && facts.snaps.permits(|one| [&one.name, &one.version])
     }
 }

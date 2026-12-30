@@ -1,8 +1,10 @@
-//! The Inventory of each Machine: when a report is due, the last good report, and the answer for the page of the Machine.
+//! The Inventory of each Machine: when a report is due, the last good report, its software of the vendor, and the answer for
+//! the page of the Machine.
 
 mod answer;
 mod assessed;
 mod reports;
+mod software;
 mod systems;
 
 use std::fmt;
@@ -19,10 +21,13 @@ use tokio::time::timeout;
 use crate::history::Reason;
 use crate::machines;
 
-pub use reports::{is_report_due, move_report, save};
+pub use reports::{ReportSaved, is_report_due, move_report, save};
+pub use software::{machines_with_report, software};
 
 // The web interface waits 5 s for an answer. The check of the session and the one of the Machine need time before this.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
+/// A report can have 4 MiB, and no page waits for this.
+const SAVE_LIMIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 pub enum Error {
@@ -55,6 +60,13 @@ impl From<sqlx::Error> for Error {
             sqlx::Error::ColumnDecode { .. } => "a saved report is not readable".to_owned(),
             _ => "the connection failed".to_owned(),
         })
+    }
+}
+
+/// The next step of a report is a job in the same transaction.
+impl From<riverqueue::Error> for Error {
+    fn from(_: riverqueue::Error) -> Self {
+        Self::Database("the job for a report is not saved".to_owned())
     }
 }
 

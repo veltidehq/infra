@@ -19,6 +19,7 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use infra_protocol::{JOIN_LIMIT, JOIN_PATH, JoinRequest};
+use riverqueue::Client;
 use rustls::ServerConfig;
 use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::server::NoServerSessionStorage;
@@ -67,6 +68,8 @@ type JoinRuns = Arc<OnceLock<TaskTrackerToken>>;
 #[derive(Clone)]
 pub struct AgentPort {
     pool: PgPool,
+    /// Only for the job after a report.
+    jobs: Client,
     authority: Arc<OpenAuthority>,
     acceptor: TlsAcceptor,
     limit: Limit,
@@ -79,6 +82,7 @@ impl AgentPort {
     /// Makes the certificate of the Server, a new one at each start.
     pub fn new(
         pool: PgPool,
+        jobs: Client,
         authority: OpenAuthority,
         changes: TaskTracker,
     ) -> Result<Self, Error> {
@@ -96,6 +100,7 @@ impl AgentPort {
         config.send_tls13_tickets = 0;
         Ok(Self {
             pool,
+            jobs,
             authority: Arc::new(authority),
             acceptor: TlsAcceptor::from(Arc::new(config)),
             limit: Limit::default(),

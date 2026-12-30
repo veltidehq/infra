@@ -1,28 +1,37 @@
-//! The Vulnerability Data: a check of its source each hour, the one activation, the program Grype, and the answer for Settings.
+//! The Vulnerability Data: a check of its source each hour, the one activation, the program Grype, the vulnerabilities of each
+//! distinct package, and the answer for Settings.
 
 mod answer;
 mod check;
+mod found;
 mod grype;
 mod listing;
+mod matching;
+mod package;
 mod program;
+mod results;
 mod versions;
 
 use std::fmt;
 use std::io::{self, ErrorKind};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use riverqueue::Client;
 use serde_json::json;
 use sqlx::PgPool;
 use url::Url;
 
 use crate::history::Reason;
 use crate::outbound::{self, Outbound};
+use matching::Matching;
 
 pub use program::{RUN_LIMITED, become_program};
+pub use versions::DataActivated;
 
 /// The settings of this module, which `main` checked.
 #[derive(Clone)]
@@ -34,23 +43,33 @@ pub struct Settings {
     pub grype: PathBuf,
 }
 
-/// Everything that a check needs. Each way to new data ends in `activate`.
+/// Everything that a check and a match need. Each way to new data ends in `activate`.
 #[derive(Clone)]
 pub struct VulnerabilityData {
     pool: PgPool,
+    /// Only for the job after an activation.
+    jobs: Client,
     outbound: Outbound,
     settings: Settings,
     /// This program, which starts Grype with a limit for its memory.
     server: PathBuf,
+    matching: Arc<Matching>,
 }
 
 impl VulnerabilityData {
-    pub fn new(pool: PgPool, settings: Settings, server: PathBuf) -> Result<Self, outbound::Error> {
+    pub fn new(
+        pool: PgPool,
+        jobs: Client,
+        settings: Settings,
+        server: PathBuf,
+    ) -> Result<Self, outbound::Error> {
         Ok(Self {
             pool,
+            jobs,
             outbound: Outbound::new()?,
             settings,
             server,
+            matching: Arc::default(),
         })
     }
 }
@@ -136,6 +155,13 @@ impl From<sqlx::Error> for Error {
             }
             _ => "the connection failed".to_owned(),
         })
+    }
+}
+
+/// The next step of an activation is a job in the same transaction.
+impl From<riverqueue::Error> for Error {
+    fn from(_: riverqueue::Error) -> Self {
+        Self::Database("the job for new data is not saved".to_owned())
     }
 }
 

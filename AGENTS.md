@@ -34,8 +34,10 @@ reason for each check.
 - `container_sign_in` and `container_vulnerability_data` also run on this Mac with a PostgreSQL server that you can throw away:
   `INFRA_TEST_DATABASE_URL=postgres://<user>@<host>:<port>/<database> mise x -- cargo nextest run --workspace --exclude '*agent' --locked --profile containers -E 'binary(container_sign_in) + binary(container_vulnerability_data)'`.
   Each test makes its own database there. A test that fails keeps it.
-- **No test loads Vulnerability Data from the internet.** `server/tests/pretend_source/` is the source, and `server/tests/pretend_data/` makes small data with one vulnerability.
+- **No test loads Vulnerability Data from the internet.** `server/tests/pretend_source/` is the source, and `server/tests/pretend_data/` makes small data with a few real vulnerabilities. Its `make.py` copies them from the unpacked real data.
   A test with `Infra` gets a source that refuses the connection. The tests need the program of Grype from `mise install`, not the shim of mise.
+- `server/tests/many_machines/` makes 1,000 Machines with real packages, always the same ones. For a measurement with all data, set `INFRA_TEST_REAL_DATA=<folder>` with
+  `latest.json` and its file as `db.tar.zst`, and run `test(1000_machines)` with `--no-capture`. It needs 14 minutes, 1 GB of memory and 5 GB of disk.
 - **CI during a story:** when a story changes the Agent or the database, you may push its current change as
   the bookmark `ci/story-<n>` (`jj git push --bookmark ci/story-<n>`) and read the result. Daniel permitted
   this exception to `jj-vcs.md` on 2026-12-24. The rules for `develop` and `main` do not change.
@@ -63,16 +65,20 @@ reason for each check.
 - `protocol/`: the five operations, the messages, limits and names of a join, of a session, of a request for work and of a renewal, and `read`, which reads each message; later also the Plan and its comparison. `report.rs` has the closed list of the fields of a report, and a test compares it. No network, file or
   database code. `modules.json` lists the crates that it may use.
 - `server/`: the Rust server. `src/<module>/`, `migrations/<number>_<module>_<what>.sql`, and `tests/` for
-  tests of the whole program. `src/main/` has the settings and the database lock, which are a part of `main.rs`. `access` has the local account, sessions and permissions. `httpapi` has the routes and the access list.
+  tests of the whole program. `src/main/` has the settings, the database lock and River, which are a part of `main.rs`. `access` has the local account, sessions and permissions. `httpapi` has the routes and the access list.
 - `server/src/secrets/`: the master key and the only encryption. It has no table. A new kind of secret needs its own `Purpose`.
 - `server/src/machines/`: the certificate authority of the Server, which `main.rs` opens before the listeners, the certificates that it signs, the proofs to join, the join and the list. `agents.rs` has the check of an identity and the renewal, `sessions.rs` the session of each start of an Agent, the numbers of its requests and the conflict of two Agents with one identity, `ended.rs` the end of an Agent and of a Machine, `replacement.rs` the hardware ID of a join, the question if a new Machine is an older one, and the change of both Machines for the answers, `client_certificate.rs` what a certificate says and when it ends.
   `presence.rs` records when the Server ran, and `list.rs` decides with it which Machines do not report. Only `inventory::save` sets the last report, with `machines::record_report`.
 - `server/src/agentapi/`: the Agent port with its own TLS. One function there, `respond`, decides about each request, and `work.rs` has the answers to an Agent that joined. `client_check.rs` checks the client certificate in the handshake and permits one that ended, `places.rs` has the limits.
-- `server/src/inventory/`: the last good report of each Machine: when the next one is due, `save`, `move_report` to the record that goes on, and the answer for its page. `systems.rs` is the only place that decides which systems Infra supports, and `assessed.rs` which packages Infra will not assess.
+- `server/src/inventory/`: the last good report of each Machine: when the next one is due, `save`, `move_report` to the record that goes on, and the answer for its page. `software.rs` gives the packages and offered versions of the vendor for a match. `systems.rs` is the only place that decides which systems Infra supports, and `assessed.rs` which packages Infra will not assess.
 - `server/src/actions/`: the commands that change a Machine in several modules, in one transaction: Remove, and Yes to the question if a new Machine is an older one. It takes its rows in the order of a report: the Inventory, the Machine, the identity.
 - `server/src/outbound/`: the only module that sends requests. It checks each address after the name lookup and after each redirect, and `addresses.rs` has the forbidden ones.
 - `server/src/vulndata/`: the Vulnerability Data. `check.rs` has one check of the source and its loop, `listing.rs` what the source says, `versions.rs` the rows, the files and `activate`, the only way to active data, and `answer.rs` the answer for Settings.
-  `grype.rs` has the two uses of Grype, and `program.rs` is the only way to start it: `infra-server run-limited` limits its own memory and then becomes Grype.
+  `grype.rs` has the three uses of Grype, and `program.rs` is the only way to start it: `infra-server run-limited` limits its own memory and then becomes Grype.
+  `matching.rs` has `match_packages`: the line of all jobs for the 2 places, the parts and their halves. `package.rs` has the release of a package, the check of each text, its key and its entry in the input,
+  `found.rs` the template and the reader of the answer, and `results.rs` the rows. No other code compares versions, and a saved result never changes.
+- `server/src/findings/`: the two River jobs. `inventory::ReportSaved` matches one Machine, and `vulndata::DataActivated` removes the old results and starts a match for each Machine.
+  The sender puts a job into its own transaction with the client that only inserts. River has its own schema `river` and its own migrations: `src/main/jobs.rs`.
 - `server/src/history/`: the entries of the History, the limit of refusals and the list. `history::record` is the only function that writes an entry.
 - `agent/`: the program on each Machine, which runs as root. `join.rs` and `run.rs` are its two commands: `run/session.rs` has the session of one start and the number of each request, `link/` is the connection and the check of the
   Server, `identity.rs` the file with the key, `service.rs` the start of the systemd service. `facts/` and `packages/` (`apt`, `rpm` with `dnf` and `version_lock`, `snap`) read the Machine for a report, with a pure function for each text, and `program.rs` is the only way in which they start a program. `pretend_server.rs` is a Server with real TLS for its unit tests.

@@ -1,5 +1,8 @@
 //! Tests with the output of the real programs of Ubuntu 26.04, with other names. The tests in containers run them.
 
+use infra_protocol::Update;
+
+use super::offered::Offered;
 use super::*;
 
 const SOURCES: &str = "Package files:
@@ -83,22 +86,43 @@ docs:
         100 /var/lib/dpkg/status
 ";
 
-const INSTALLED: &str = "install\tinstalled\tdpkg\t1.23\tamd64\tdpkg
-hold\tinstalled\tlinux-image\t7.0.0-48.48\tamd64\tlinux-meta
-install\tinstalled\tlibc6\t2.43-2\tamd64\tglibc
-install\tinstalled\tlibc6\t2.43-1\ti386\tglibc
-install\thalf-configured\tpinned\t2.0\tamd64\tpinned
-deinstall\tconfig-files\tgone\t1.0\tamd64\tgone
-unknown\tnot-installed\tnever\t\t\tnever
-install\tinstalled\tlocal\t1:0.1~a\tamd64\tlocal
-install\tinstalled\tdocs\t3\tall\tdocs
+const INSTALLED: &str = "install\tinstalled\tdpkg\t1.23\tamd64\tdpkg\t1.23
+hold\tinstalled\tlinux-image\t7.0.0-48.48\tamd64\tlinux-meta\t7.0.0-48.48
+install\tinstalled\tlibc6\t2.43-2\tamd64\tglibc\t2.43-2
+install\tinstalled\tlibc6\t2.43-1\ti386\tglibc\t2.43-1
+install\thalf-configured\tpinned\t2.0\tamd64\tpinned\t2.0
+deinstall\tconfig-files\tgone\t1.0\tamd64\tgone\t1.0
+unknown\tnot-installed\tnever\t\t\tnever\t
+install\tinstalled\tlocal\t1:0.1~a\tamd64\tlocal\t1:0.1~a
+install\tinstalled\tdocs\t3\tall\tdocs-source\t2.9-1
+";
+
+/// As `apt-cache show` prints the offered versions, without most of the fields.
+const SHOWN: &str = "Package: linux-image
+Architecture: amd64
+Version: 7.0.0-56.56
+Source: linux-meta
+Description-en: an image
+ .
+ Source: no field
+
+Package: libc6
+Architecture: i386
+Version: 2.43-2
+Multi-Arch: same
+Source: glibc (2.43-2ubuntu1)
+
+Package: docs
+Architecture: all
+Version: 4
 ";
 
 fn all() -> (Vec<Package>, Vec<Update>) {
     let sources = read_sources(SOURCES);
     let known = read_versions(TABLES, &sources);
     let installed = read_installed(INSTALLED);
-    (packages(&installed, &known), updates(&installed, &known))
+    let updates = updates(&offered(&installed, &known), &read_shown(SHOWN));
+    (packages(&installed, &known), updates)
 }
 
 #[test]
@@ -122,11 +146,24 @@ fn each_installed_package_has_its_origins() {
         // A source without a name for its origin is there too.
         ("pinned 2.0 amd64 pinned", "", "|Example Ltd"),
         ("local 1:0.1~a amd64 local", "", ""),
-        ("docs 3 all docs", "|Example Ltd", "Example Ltd"),
+        ("docs 3 all docs-source", "|Example Ltd", "Example Ltd"),
     ];
     let expected = expected.map(|(names, own, other)| (names.into(), own.into(), other.into()));
     assert_eq!(found, expected);
     assert_eq!(packages[4].other_origins, ["", "Example Ltd"]);
+    // An older version of somebody says nothing about the installed one, so it does not count as newer.
+    let newer = packages.iter().filter(|one| !one.newer_origins.is_empty());
+    let newer: Vec<_> = newer
+        .map(|one| (one.name.as_str(), one.newer_origins.join("|")))
+        .collect();
+    let expected = [
+        ("linux-image", "Ubuntu"),
+        ("libc6", "Ubuntu"),
+        ("docs", "Example Ltd"),
+    ];
+    assert_eq!(newer, expected.map(|(name, newer)| (name, newer.into())));
+    assert_eq!(packages[6].source, "docs-source");
+    assert_eq!(packages[6].source_version, "2.9-1");
     let held: Vec<_> = packages.iter().filter(|one| one.is_held).collect();
     assert!(held.len() == 1 && held[0].name == "linux-image", "{held:?}");
 }
@@ -136,15 +173,33 @@ fn an_update_is_a_candidate_above_the_installed_version() {
     let (_, updates) = all();
     let found = updates.iter();
     let found: Vec<_> = found
-        .map(|one| [&*one.name, &one.architecture, &one.version])
+        .map(|one| {
+            let source = [&*one.source, &one.source_version, &one.origins.join("|")].join(" ");
+            ([&*one.name, &one.architecture, &one.version], source)
+        })
         .collect();
     // Also the one of a held package. A pin to an older version is no update.
     let expected = [
-        ["linux-image", "amd64", "7.0.0-56.56"],
-        ["libc6", "i386", "2.43-2"],
-        ["docs", "all", "4"],
+        (
+            ["linux-image", "amd64", "7.0.0-56.56"],
+            "linux-meta 7.0.0-56.56 Ubuntu",
+        ),
+        (["libc6", "i386", "2.43-2"], "glibc 2.43-2ubuntu1 Ubuntu"),
+        (["docs", "all", "4"], "docs 4 Example Ltd"),
     ];
-    assert_eq!(found, expected);
+    assert_eq!(found, expected.map(|(one, source)| (one, source.into())));
+}
+
+/// `apt-cache show` can fail, and the update is there also then.
+#[test]
+fn an_update_without_an_answer_about_its_source_has_none() {
+    let known = read_versions(TABLES, &BTreeMap::new());
+    let installed = read_installed(INSTALLED);
+    let updates = updates(&offered(&installed, &known), &read_shown(""));
+    assert_eq!(updates.len(), 3);
+    for one in updates {
+        assert_eq!((one.source, one.source_version), Default::default());
+    }
 }
 
 #[test]
@@ -193,4 +248,24 @@ async fn several_groups_of_packages_say_the_same_as_one() {
     let (_, several) = ask_apt(some, 2).await.unwrap();
     assert!(!one.is_empty());
     assert_eq!(several, one);
+}
+
+/// Each installed version of `apt` itself is one that it can show, also when no package source offers it.
+#[tokio::test]
+async fn apt_shows_the_source_of_a_version() {
+    let has = |path| std::path::Path::new(path).exists();
+    if !has(APT_CACHE) || !has(DPKG_QUERY) {
+        return;
+    }
+    let said = read_from(DPKG_QUERY, &SHOW).await.unwrap();
+    let installed = read_installed(&said);
+    let one = installed.iter().find(|one| one.name == "libc6").unwrap();
+    let offered = [Offered {
+        installed: one,
+        version: one.version,
+        origins: Vec::new(),
+    }];
+    let shown = ask_about(&offered).await.unwrap();
+    let source = read_shown(&shown)[&(one.name, one.version)];
+    assert_eq!(source, (one.source, one.source_version));
 }

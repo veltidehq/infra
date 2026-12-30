@@ -8,7 +8,7 @@ The machine counterpart to Armoury. Armoury shows which shipped software is vuln
 
 Container images and application packages belong to Dependencies.
 
-Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Its Agent then stays connected and reports each hour. Infra shows the system, the kernel, the services and the packages of each Machine. It also gets [the Vulnerability Data](#vulnerability-data) by itself, but it finds no vulnerability and updates nothing yet.
+Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Its Agent then stays connected and reports each hour. Infra shows the system, the kernel, the services and the packages of each Machine. It also gets [the Vulnerability Data](#vulnerability-data) by itself and [compares each package with it](#how-packages-are-matched), but no page shows the result yet, and Infra updates nothing.
 
 ## Start Infra
 
@@ -45,7 +45,7 @@ A browser sends a cookie to each port of an address. So other programs that you 
 - The database password is `INFRA_DATABASE_PASSWORD`, with the default `infra`. Set it before the first start: PostgreSQL keeps the first password. The port of the database is not published.
 - `GET /healthz` answers when the Server runs. `GET /readyz` answers 200 only when the database answers too and this Server has the database lock.
 - When the database is not available at the start, the Server stops, its log names the cause, and the container engine starts it again.
-- The Server needs 12 GB of disk for [the Vulnerability Data](#vulnerability-data), and gets it from the internet by itself.
+- The Server needs 12 GB of disk for [the Vulnerability Data](#vulnerability-data), and gets it from the internet by itself. It also needs [1 GB of memory](#how-packages-are-matched) for Grype.
 - Only one Server can use a database. A second one stops, and its log says that another Server holds the database lock.
 
 ### The master key
@@ -211,6 +211,21 @@ Infra uses the database of [Grype](https://github.com/anchore/grype), unchanged.
 - **Grype gets no data from outside:** it runs without a network request, without the environment of the Server, and with limits for time, memory (4 GiB of address space), output and the size of a file (16 GiB).
 - **The History has no entry for new data,** because no person makes it.
 
+### How packages are matched
+
+After each report and after each new version of the Vulnerability Data, the Server compares the packages with it. Grype does this with the data of the Linux vendor, so a fix that the vendor put into an older version counts. No page shows the results yet.
+
+- **One match for all Machines:** the same package on many Machines is matched one time for each version of the data. A package is the same one when its release, name, version, architecture, source package with its version, and module stream are the same. An offered update is matched in the same way, so Infra knows which vulnerabilities it removes.
+- **Only packages of the vendor** are matched. A snap, a package of somebody else and one from an unknown source are "not assessed". When nobody offers the installed version any more, a newer version of the vendor says that the package comes from there. An older one does not: somebody can have removed the package source of a foreign package.
+- **No answer is not "no vulnerabilities".** A package has a list, or the reason why it has none: the vendor has no data for the release, or the match failed. A match fails for a package with unusual signs in its name or version, and for one from an Agent before this version, until that Agent has an update.
+- **Extended updates:** the fixes of Ubuntu Pro (ESM) and of RHEL EUS count only for a package that comes from there, which its version shows.
+- **Limits of the data:** Oracle Linux and Amazon Linux publish only vulnerabilities with a fix. A CVE can have several versions with a fix, because several advisories repaired it, and the CVE has the highest severity of them.
+- **Time:** the kernels need most of it. The first match of 1,000 test Machines with 4 Linux releases and 3,711 different packages needed 12 minutes. More releases and more kernels need more. After that, a report needs only the packages that are new, and a new version of the data, which comes each day, needs all of them again.
+- **Memory:** at most two runs of Grype work at the same time, with about 500 MB each. So give the Server 1 GB more than without them.
+- **Space in the database:** about 4 MB for each version of the data in this test. Infra keeps the results of the active version and of the one before.
+- **When Grype itself does not work,** Infra saves nothing, writes the cause to the log and tries again. After a stop, the matches go on with the next start.
+- **Data of a Machine** goes to Grype only in a file that the Server wrote after a check of each text, and never in an argument.
+
 ### The History
 
 The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, each new and each withdrawn proof to join, each Machine that joined, each revoked Agent, each removed Machine, each identity that two Agents use, each answer about a Machine that was possibly installed again, and the start of the Server that makes its certificate authority. So has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
@@ -255,6 +270,6 @@ To run the Server without a container, build the interface (`npm ci && npm run b
 | `INFRA_AGENT_ADDRESS` | Host and port in the command that joins a Machine. See [The Agent port](#the-agent-port) | the host of `INFRA_URL` with the port 8443 |
 | `INFRA_WEB_DIR` | Folder of the built interface | `web/build` |
 | `INFRA_DATA_SOURCE` | Address of the listing of [the Vulnerability Data](#vulnerability-data): `https`, or `http` only for this machine. Without a user, a password or a query, because Settings shows it | `https://grype.anchore.io/databases/v6/latest.json` |
-| `INFRA_DATA_DIR` | Folder for the data, with 12 GB of space. The Server removes each other thing in its folders `versions` and `work` | `target/vulnerability-data` |
+| `INFRA_DATA_DIR` | Folder for the data, with 12 GB of space. The Server removes each other thing in its folders `versions`, `work` and `matching` | `target/vulnerability-data` |
 | `INFRA_GRYPE` | Path of Grype 0.124.0, or its name in `PATH`. Not a shim of mise, because Grype starts without an environment | `grype` |
 | `RUST_LOG` | Log level. `debug` and `trace` also show the logs of the libraries, which can contain private data | `info` |

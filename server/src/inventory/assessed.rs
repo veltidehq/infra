@@ -20,28 +20,32 @@ pub enum Gap {
     UnsupportedSystem,
 }
 
+/// Whether one of these origins is the vendor of the system.
+pub fn is_of_vendor(system: &System, origins: &[String]) -> bool {
+    let vendors = vendors_of(system).unwrap_or_default();
+    origins.iter().any(|one| vendors.contains(&one.as_str()))
+}
+
 /// The gap of each package in the same order. `None` for a package that Infra will assess.
 pub fn gaps(system: &System, packages: &[Package]) -> Vec<Option<Gap>> {
-    let Some(vendor) = vendors_of(system) else {
+    if vendors_of(system).is_none() {
         return vec![Some(Gap::UnsupportedSystem); packages.len()];
-    };
-    let is_vendor = |origin: &String| vendor.contains(&origin.as_str());
-    // Whether the vendor has a version of a package from this source, and whether somebody else has one.
+    }
+    let is_vendor = |origin: &String| is_of_vendor(system, std::slice::from_ref(origin));
+    // Whether the vendor offers this or a newer version of a package from this source, and whether somebody else has any one.
+    // NOTE: an older version of the vendor says nothing, because somebody can have removed the source of a foreign package.
     let mut of_sources: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
     for package in packages {
         let (has_vendor, has_other) = of_sources.entry(&package.source).or_default();
         // NOTE: also the installed versions, because each kernel is a package of its own with only one version.
-        for origin in package.origins.iter().chain(&package.other_origins) {
-            *(if is_vendor(origin) {
-                &mut *has_vendor
-            } else {
-                &mut *has_other
-            }) = true;
-        }
+        let mut own = package.origins.iter().chain(&package.newer_origins);
+        *has_vendor |= own.any(is_vendor);
+        let mut all = package.origins.iter().chain(&package.other_origins);
+        *has_other |= all.any(|origin| !is_vendor(origin));
     }
     let gap = |package: &Package| {
         if !package.origins.is_empty() {
-            let is_offered = package.origins.iter().any(is_vendor);
+            let is_offered = is_of_vendor(system, &package.origins);
             return (!is_offered).then_some(Gap::OtherSource);
         }
         // An `rpm` can have no source, and such packages have nothing to do with each other.
@@ -62,6 +66,7 @@ pub fn gaps(system: &System, packages: &[Package]) -> Vec<Option<Gap>> {
 mod tests {
     use super::*;
 
+    /// Each other version is a newer one.
     fn package(source: &str, origins: &[&str], other_origins: &[&str]) -> Package {
         let texts = |texts: &[&str]| texts.iter().map(|&one| one.to_owned()).collect();
         Package {
@@ -69,9 +74,11 @@ mod tests {
             version: "1".to_owned(),
             architecture: "amd64".to_owned(),
             source: source.to_owned(),
+            source_version: "1".to_owned(),
             module_stream: None,
             origins: texts(origins),
             other_origins: texts(other_origins),
+            newer_origins: texts(other_origins),
             is_held: false,
         }
     }
@@ -161,6 +168,30 @@ mod tests {
             None,
         ];
         assert_eq!(gaps(&system("ubuntu"), &packages), expected);
+    }
+
+    /// Item 207: `nginx` of nginx.org after somebody removed its package source, and Ubuntu has only an older one.
+    #[test]
+    fn an_older_version_of_the_vendor_says_nothing() {
+        let removed = Package {
+            newer_origins: Vec::new(),
+            ..package("nginx", &[], &["Ubuntu"])
+        };
+        let unknown = Some(Gap::UnknownSource);
+        assert_eq!(
+            gaps(&system("ubuntu"), std::slice::from_ref(&removed)),
+            [unknown]
+        );
+        // Another package of the same source that the vendor does offer.
+        let offered = package("nginx", &["Ubuntu"], &[]);
+        let both = [removed, offered];
+        assert_eq!(gaps(&system("ubuntu"), &both), [None, None]);
+        // An older version of somebody else is still a sign that this one is not from the vendor.
+        let other = Package {
+            newer_origins: vec!["Ubuntu".to_owned()],
+            ..package("nginx", &[], &["Ubuntu", "Docker"])
+        };
+        assert_eq!(gaps(&system("ubuntu"), &[other]), [unknown]);
     }
 
     #[test]

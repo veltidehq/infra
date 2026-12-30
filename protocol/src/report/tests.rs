@@ -28,10 +28,11 @@ fn report() -> Value {
                 {"name": "ssh.service", "state": "active", "sub_state": "running"}]},
             "packages": {"state": "known", "value": [
                 {"name": "bash", "version": "5.2", "architecture": "amd64", "source": "bash",
-                    "module_stream": "bash:5",
-                    "origins": ["Ubuntu"], "other_origins": [""], "is_held": true}]},
+                    "source_version": "5.2", "module_stream": "bash:5",
+                    "origins": ["Ubuntu"], "other_origins": [""], "newer_origins": [""], "is_held": true}]},
             "updates": {"state": "known", "value": [
-                {"name": "bash", "architecture": "amd64", "version": "5.3"}]},
+                {"name": "bash", "architecture": "amd64", "version": "5.3", "source": "bash", "source_version": "5.3",
+                    "origins": ["Ubuntu"]}]},
             "snaps": {"state": "known", "value": [{"name": "core22", "version": "1"}]},
         },
     })
@@ -88,9 +89,11 @@ fn a_report_has_only_these_fields() {
         ".facts.packages.value[].is_held",
         ".facts.packages.value[].module_stream",
         ".facts.packages.value[].name",
+        ".facts.packages.value[].newer_origins[]",
         ".facts.packages.value[].origins[]",
         ".facts.packages.value[].other_origins[]",
         ".facts.packages.value[].source",
+        ".facts.packages.value[].source_version",
         ".facts.packages.value[].version",
         ".facts.repository_version",
         ".facts.running_kernel",
@@ -109,6 +112,9 @@ fn a_report_has_only_these_fields() {
         ".facts.updates.state",
         ".facts.updates.value[].architecture",
         ".facts.updates.value[].name",
+        ".facts.updates.value[].origins[]",
+        ".facts.updates.value[].source",
+        ".facts.updates.value[].source_version",
         ".facts.updates.value[].version",
         ".facts.virtual_machines",
         ".machine_id",
@@ -189,6 +195,11 @@ fn a_report_of_an_older_agent_stays_readable() {
         ("/facts/system", "is_image_based"),
         ("/facts", "repository_version"),
         ("/facts/packages/value/0", "module_stream"),
+        ("/facts/packages/value/0", "source_version"),
+        ("/facts/packages/value/0", "newer_origins"),
+        ("/facts/updates/value/0", "source"),
+        ("/facts/updates/value/0", "source_version"),
+        ("/facts/updates/value/0", "origins"),
     ] {
         let object = older.pointer_mut(place).unwrap().as_object_mut().unwrap();
         assert!(object.remove(field).is_some());
@@ -197,7 +208,13 @@ fn a_report_of_an_older_agent_stays_readable() {
     assert!(read.is_permitted());
     assert!(!read.facts.system.is_image_based);
     assert_eq!(read.facts.repository_version, None);
-    assert_eq!(read.facts.packages.known().unwrap()[0].module_stream, None);
+    let package = &read.facts.packages.known().unwrap()[0];
+    assert_eq!(package.module_stream, None);
+    assert_eq!(package.source_version, "");
+    assert!(package.newer_origins.is_empty());
+    let update = &read.facts.updates.known().unwrap()[0];
+    assert_eq!((&*update.source, &*update.source_version), ("", ""));
+    assert!(update.origins.is_empty());
 }
 
 #[test]
@@ -221,6 +238,8 @@ fn each_text_and_each_list_has_its_limits() {
         "/facts/packages/value/0/module_stream",
         "/facts/packages/value/0/origins/0",
         "/facts/packages/value/0/other_origins/0",
+        "/facts/packages/value/0/newer_origins/0",
+        "/facts/updates/value/0/origins/0",
     ] {
         check(place);
     }
@@ -229,9 +248,24 @@ fn each_text_and_each_list_has_its_limits() {
         ("services/value/0", &["name", "state", "sub_state"]),
         (
             "packages/value/0",
-            &["name", "version", "architecture", "source"],
+            &[
+                "name",
+                "version",
+                "architecture",
+                "source",
+                "source_version",
+            ],
         ),
-        ("updates/value/0", &["name", "architecture", "version"]),
+        (
+            "updates/value/0",
+            &[
+                "name",
+                "architecture",
+                "version",
+                "source",
+                "source_version",
+            ],
+        ),
         ("snaps/value/0", &["name", "version"]),
     ] {
         for name in names {
@@ -239,7 +273,7 @@ fn each_text_and_each_list_has_its_limits() {
         }
     }
     // Each text of the closed list, without the words of an enum.
-    assert_eq!(texts, 25);
+    assert_eq!(texts, 30);
 
     for part in ["services", "packages", "updates", "snaps"] {
         let place = format!("/facts/{part}/value");
@@ -248,8 +282,13 @@ fn each_text_and_each_list_has_its_limits() {
         assert!(is_permitted(&list(LIST_LIMIT)), "{part}");
         assert!(!is_permitted(&list(LIST_LIMIT + 1)), "{part}");
     }
-    for origins in ["origins", "other_origins"] {
-        let place = format!("/facts/packages/value/0/{origins}");
+    for origins in [
+        "packages/value/0/origins",
+        "packages/value/0/other_origins",
+        "packages/value/0/newer_origins",
+        "updates/value/0/origins",
+    ] {
+        let place = format!("/facts/{origins}");
         let list = |length| with(&place, json!(vec!["Ubuntu"; length]));
         assert!(is_permitted(&list(ORIGINS_LIMIT)), "{origins}");
         assert!(!is_permitted(&list(ORIGINS_LIMIT + 1)), "{origins}");

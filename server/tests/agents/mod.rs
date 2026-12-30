@@ -60,7 +60,7 @@ const IDENTITY: &str = "SELECT id FROM machines.identities WHERE machine_id = $1
 const ROWS_WITHOUT_SESSIONS: &str = "SELECT coalesce(string_agg(query_to_xml(\
         format('SELECT xmin, * FROM %I.%I', schemaname, tablename), true, false, '')::text, \
         '' ORDER BY schemaname, tablename), '') \
-    FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') \
+    FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema', 'river') \
         AND tablename NOT IN ('server_presence', 'agent_sessions')";
 
 type Connection = TlsStream<TcpStream>;

@@ -4,6 +4,8 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
+use riverqueue::JobArgs;
+use serde::{Deserialize, Serialize};
 use tokio::fs;
 use uuid::Uuid;
 
@@ -12,7 +14,7 @@ use super::{Error, VulnerabilityData};
 /// What Grype needs below the folder of a version. It refuses the database without the other file.
 const FILES: [&str; 2] = ["6/vulnerability.db", "6/import.json"];
 
-const ACTIVE: &str = "SELECT checksum,
+const ACTIVE: &str = "SELECT id, checksum,
         to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
     FROM vulndata.data_versions WHERE is_active";
 const END_THE_OLDER_ONE: &str =
@@ -25,7 +27,13 @@ const ACTIVATE: &str = "INSERT INTO vulndata.data_versions AS version
 const SAVE_CHECK: &str = "INSERT INTO vulndata.last_check (ended_at, result) VALUES (now(), $1)
     ON CONFLICT ((true)) DO UPDATE SET ended_at = excluded.ended_at, result = excluded.result";
 
+/// The job after each activation.
+#[derive(Clone, Debug, Deserialize, JobArgs, Serialize)]
+#[river(kind = "data_activated")]
+pub struct DataActivated {}
+
 pub struct Active {
+    pub id: Uuid,
     pub checksum: String,
     pub published_at: Timestamp,
 }
@@ -33,12 +41,13 @@ pub struct Active {
 impl VulnerabilityData {
     pub(super) async fn active(&self) -> Result<Option<Active>, Error> {
         let row = sqlx::query_as(ACTIVE).fetch_optional(&self.pool).await?;
-        let Some((checksum, published_at)) = row else {
+        let Some((id, checksum, published_at)) = row else {
             return Ok(None);
         };
         let published_at: String = published_at;
         let published_at = published_at.parse();
         Ok(Some(Active {
+            id,
             checksum,
             published_at: published_at
                 .map_err(|_| Error::Database("a time is not readable".to_owned()))?,
@@ -51,7 +60,7 @@ impl VulnerabilityData {
     }
 
     /// NOTE: `checksum` has only hexadecimal digits, so it is one name and no path.
-    fn files_of(&self, checksum: &str) -> PathBuf {
+    pub(super) fn files_of(&self, checksum: &str) -> PathBuf {
         self.settings.folder.join("versions").join(checksum)
     }
 
@@ -81,11 +90,7 @@ impl VulnerabilityData {
     }
 
     pub(super) async fn empty_work(&self) -> Result<(), Error> {
-        match fs::remove_dir_all(self.work()).await {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
-            _ => {}
-        }
-        Ok(fs::create_dir_all(self.work()).await?)
+        empty(&self.work()).await
     }
 
     /// The only place that makes data active, for each way to it. `files` is a folder of `work` that Grype proved.
@@ -111,6 +116,8 @@ impl VulnerabilityData {
         let activation = sqlx::query(ACTIVATE).bind(Uuid::now_v7()).bind(checksum);
         let activation = activation.bind(published_at.to_string());
         activation.execute(&mut *transaction).await?;
+        let next = self.jobs.insert(DataActivated {});
+        next.tx(&mut transaction).await?;
         transaction.commit().await?;
         // The History has no entry for it, so only this line says when each version came.
         tracing::info!(checksum, %published_at, "new Vulnerability Data is active");
@@ -122,6 +129,15 @@ impl VulnerabilityData {
         check.execute(&self.pool).await?;
         Ok(())
     }
+}
+
+/// Makes a new folder in the place of this one.
+pub(super) async fn empty(folder: &Path) -> Result<(), Error> {
+    match fs::remove_dir_all(folder).await {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    Ok(fs::create_dir_all(folder).await?)
 }
 
 async fn has_all_files(folder: &Path) -> bool {

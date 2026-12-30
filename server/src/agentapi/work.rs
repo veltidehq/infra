@@ -135,7 +135,8 @@ impl AgentPort {
                 return Ok(refusal);
             }
         };
-        inventory::save(&self.pool, machine, shown, &request, &report).await?;
+        let (pool, jobs) = (&self.pool, &self.jobs);
+        inventory::save(pool, jobs, machine, shown, &request, &report).await?;
         Ok(Json(ReportAnswer {}).into_response())
     }
 

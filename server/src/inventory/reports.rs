@@ -1,17 +1,21 @@
 //! The last good report of each Machine: when the next one is due, which one stays, and its move to the record that goes on.
 
-use std::time::Duration;
-
 use infra_protocol::Report;
+use riverqueue::{Client, JobArgs};
+use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::{ANSWER_LIMIT, Error, in_time};
+use super::{ANSWER_LIMIT, Error, SAVE_LIMIT, in_time};
 use crate::machines::{self, ClientCertificate, Numbered};
 
-/// A report can have 4 MiB, and no page waits for this.
-const SAVE_LIMIT: Duration = Duration::from_secs(10);
+/// The job after each report that Infra saved.
+#[derive(Clone, Debug, Deserialize, JobArgs, Serialize)]
+#[river(kind = "report_saved")]
+pub struct ReportSaved {
+    pub machine: Uuid,
+}
 
 // NOTE: 55 minutes and not 60, because the Server can hold a request for 1 minute before the Agent asks again.
 const IS_DUE: &str = "SELECT NOT EXISTS (SELECT FROM inventory.inventories
@@ -47,10 +51,11 @@ pub async fn is_report_due(pool: &PgPool, machine: Uuid) -> Result<bool, Error> 
     in_time(ANSWER_LIMIT, is_due.fetch_one(pool)).await
 }
 
-/// Also tells `machines` the time, in the same transaction. `machine` is the one of the certificate `shown`, and `request`
+/// Also tells `machines` the time and starts the next step of the report with `jobs`, in the same transaction. `machine` is the one of the certificate `shown`, and `request`
 /// says when it came and in which session.
 pub async fn save(
     pool: &PgPool,
+    jobs: &Client,
     machine: Uuid,
     shown: &ClientCertificate,
     request: &Numbered,
@@ -69,6 +74,8 @@ pub async fn save(
         // Without a row, a newer report is there already.
         if let Some(reported_at) = kept {
             machines::record_report(&mut transaction, machine, &reported_at).await?;
+            let next = ReportSaved { machine };
+            jobs.insert(next).tx(&mut transaction).await?;
         }
         // Last, so that a revocation or a newer session waits only for the commit, and no report is saved after it.
         machines::confirm(&mut transaction, machine, shown, request.session).await?;

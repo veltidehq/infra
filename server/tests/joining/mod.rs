@@ -27,7 +27,7 @@ const THREE_MACHINES: &str = "UPDATE machines.join_proofs SET machine_count = 3 
 const END: &str = "SELECT to_char(now() AT TIME ZONE 'UTC' + $1::interval, \
     'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')";
 const TABLES: &str = "SELECT format('%I.%I', schemaname, tablename) FROM pg_tables
-    WHERE schemaname NOT IN ('pg_catalog', 'information_schema', 'test_guard') ORDER BY 1";
+    WHERE schemaname NOT IN ('pg_catalog', 'information_schema', 'test_guard', 'river') ORDER BY 1";
 
 /// The address of an operation of the contract, with a new UUID for `{id}`.
 /// A test of a refusal uses it, because each refusal comes before Infra looks for the row.

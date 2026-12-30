@@ -22,7 +22,7 @@ pub struct Exception {
 }
 
 /// NOTE: a table for data that is no change by a person, for example the reports of an Agent, needs a row here.
-const EXCEPTIONS: [Exception; 15] = [
+const EXCEPTIONS: [Exception; 21] = [
     Exception {
         table: "access.local_accounts",
         change: "UPDATE",
@@ -113,10 +113,47 @@ const EXCEPTIONS: [Exception; 15] = [
         columns: &["ended_at", "result"],
         reason: "each further check of the source",
     },
+    Exception {
+        table: "vulndata.packages",
+        change: "INSERT",
+        columns: &[],
+        reason: "a package that a Machine reported",
+    },
+    Exception {
+        table: "vulndata.packages",
+        change: "DELETE",
+        columns: &[],
+        reason: "the end of the results for old data",
+    },
+    Exception {
+        table: "vulndata.vulnerability_sets",
+        change: "INSERT",
+        columns: &[],
+        reason: "what Grype found for a package",
+    },
+    Exception {
+        table: "vulndata.vulnerability_sets",
+        change: "DELETE",
+        columns: &[],
+        reason: "the end of the results for old data",
+    },
+    Exception {
+        table: "vulndata.results",
+        change: "INSERT",
+        columns: &[],
+        reason: "the result of a package for one version of the data",
+    },
+    Exception {
+        table: "vulndata.results",
+        change: "DELETE",
+        columns: &[],
+        reason: "the end of the results for old data",
+    },
 ];
 
 // An entry notes its transaction. At the commit, each changed row of each table asks for the note.
 // NOTE: not `xmin` of the entry, because an entry in a savepoint has another one.
+// The schema `river` has only the jobs of River, which nobody sees.
 const GUARD: &str = "
     CREATE SCHEMA test_guard;
     CREATE TABLE test_guard.exceptions (
@@ -156,7 +193,7 @@ const GUARD: &str = "
 
     DO $$ DECLARE one record; BEGIN
         FOR one IN SELECT schemaname, tablename FROM pg_tables
-            WHERE schemaname NOT IN ('pg_catalog', 'information_schema', 'test_guard')
+            WHERE schemaname NOT IN ('pg_catalog', 'information_schema', 'test_guard', 'river')
         LOOP
             EXECUTE format('CREATE CONSTRAINT TRIGGER test_guard_row
                 AFTER INSERT OR UPDATE OR DELETE ON %I.%I DEFERRABLE INITIALLY DEFERRED
@@ -180,7 +217,7 @@ const WORDS: &str = "SELECT DISTINCT 'action ' || action FROM history.entries
 /// Each table that `GUARD` would watch and that has no trigger for its rows.
 const WITHOUT_GUARD: &str =
     "SELECT format('%s.%s', one.schemaname, one.tablename) FROM pg_tables AS one
-    WHERE one.schemaname NOT IN ('pg_catalog', 'information_schema', 'test_guard')
+    WHERE one.schemaname NOT IN ('pg_catalog', 'information_schema', 'test_guard', 'river')
         AND NOT EXISTS (SELECT FROM pg_trigger WHERE tgname = 'test_guard_row'
             AND tgrelid = format('%I.%I', one.schemaname, one.tablename)::regclass)
     ORDER BY 1";

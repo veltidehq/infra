@@ -9,6 +9,7 @@ use crate::TestResult;
 use crate::rpm_packages::{
     INSTALLED, UPDATES, installed, reported, reported_updates, updates as updates_in,
 };
+use crate::running_infra::Infra;
 use crate::virtual_machine::VirtualMachine;
 
 /// The public repositories of RHEL, because a machine without a subscription has no other one.
@@ -98,6 +99,19 @@ pub fn assert_vendor(report: &Value) -> TestResult {
     for package in packages.iter().filter(|one| one["name"] != "infra-agent") {
         assert_eq!(package["not_assessed"], Value::Null, "{package}");
     }
+    Ok(())
+}
+
+/// The packages without a source, and the updates without a source or without the vendor, in the saved report.
+const WITHOUT_SOURCE: &str = "SELECT
+    (SELECT count(*) FROM inventory.inventories, jsonb_array_elements(facts #> '{packages,value}') AS one
+        WHERE one ->> 'name' <> 'infra-agent' AND '' IN (one ->> 'source', one ->> 'source_version'))
+    + (SELECT count(*) FROM inventory.inventories, jsonb_array_elements(facts #> '{updates,value}') AS one
+        WHERE '' IN (one ->> 'source', one ->> 'source_version') OR one -> 'origins' = '[]')";
+
+/// Without them, Infra cannot match a package.
+pub async fn assert_sources(infra: &Infra) -> TestResult {
+    assert_eq!(infra.database.number(WITHOUT_SOURCE).await?, 0);
     Ok(())
 }
 

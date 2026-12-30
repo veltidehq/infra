@@ -1,33 +1,40 @@
 //! The packages of `dpkg`, with the origins and the offered versions that `apt` knows. It never asks a package source.
 
+mod offered;
+
 use std::collections::{BTreeMap, BTreeSet};
 
-use infra_protocol::{Fact, ORIGINS_LIMIT, Package, Reason, Update, clean};
+use infra_protocol::{Fact, ORIGINS_LIMIT, Package, Reason, clean};
 
 use super::Known;
 use crate::program::{Error, read_from};
+use offered::{ask_about, offered, read_shown, updates};
 
 const DPKG_QUERY: &str = "/usr/bin/dpkg-query";
 const SHOW: [&str; 2] = [
     "--show",
-    "--showformat=${db:Status-Want}\\t${db:Status-Status}\\t${Package}\\t${Version}\\t${Architecture}\\t${source:Package}\\n",
+    "--showformat=${db:Status-Want}\\t${db:Status-Status}\\t${Package}\\t${Version}\\t${Architecture}\\t${source:Package}\\t${source:Version}\\n",
 ];
 const APT_CACHE: &str = "/usr/bin/apt-cache";
-/// Without the names of the two cache files, `apt-cache` writes none.
-const POLICY: [&str; 6] = [
-    "-o",
-    "Dir::Cache::pkgcache=",
-    "-o",
-    "Dir::Cache::srcpkgcache=",
-    "policy",
-    "--",
-];
+const POLICY: [&str; 6] = question("policy");
 /// How many packages one `apt-cache` gets, because Linux limits the length of all arguments.
 const PACKAGES_AT_ONCE: usize = 5_000;
 /// Its own architecture is always the one of the Machine.
 const DPKG: &str = "dpkg";
 /// For each architecture, for example documentation.
 const EACH_ARCHITECTURE: &str = "all";
+
+/// Without the names of the two cache files, `apt-cache` writes none.
+const fn question(command: &str) -> [&str; 6] {
+    [
+        "-o",
+        "Dir::Cache::pkgcache=",
+        "-o",
+        "Dir::Cache::srcpkgcache=",
+        command,
+        "--",
+    ]
+}
 
 /// One line of `dpkg-query`.
 struct Installed<'a> {
@@ -36,6 +43,7 @@ struct Installed<'a> {
     version: &'a str,
     architecture: &'a str,
     source: &'a str,
+    source_version: &'a str,
 }
 
 /// The versions of one package that `apt` knows, the highest first.
@@ -67,7 +75,10 @@ pub async fn installed() -> Result<Known, Reason> {
     let updates = if sources.is_empty() {
         Fact::Unknown(Reason::NoPackageLists)
     } else {
-        Fact::of_list(updates(&installed, &versions))
+        let offered = offered(&installed, &versions);
+        // Without this answer, each update is still there, and only its source is not known.
+        let said = ask_about(&offered).await.unwrap_or_default();
+        Fact::of_list(updates(&offered, &read_shown(&said)))
     };
     Ok(known(&versions, updates))
 }
@@ -76,13 +87,22 @@ pub async fn installed() -> Result<Known, Reason> {
 async fn ask_apt(installed: &[Installed<'_>], at_once: usize) -> Result<(String, String), Error> {
     let sources = read_from(APT_CACHE, &POLICY).await?;
     let names: Vec<_> = installed.iter().map(Installed::argument).collect();
-    let mut tables = String::new();
-    for names in names.chunks(at_once) {
-        let names = names.iter().map(String::as_str);
-        let arguments: Vec<_> = POLICY.into_iter().chain(names).collect();
-        tables += &read_from(APT_CACHE, &arguments).await?;
-    }
+    let tables = ask_in_groups(&POLICY, &names, at_once).await?;
     Ok((sources, tables))
+}
+
+async fn ask_in_groups(
+    question: &[&str],
+    packages: &[String],
+    at_once: usize,
+) -> Result<String, Error> {
+    let mut said = String::new();
+    for packages in packages.chunks(at_once) {
+        let packages = packages.iter().map(String::as_str);
+        let arguments: Vec<_> = question.iter().copied().chain(packages).collect();
+        said += &read_from(APT_CACHE, &arguments).await?;
+    }
+    Ok(said)
 }
 
 impl Installed<'_> {
@@ -108,7 +128,16 @@ impl Installed<'_> {
 fn read_installed(said: &str) -> Vec<Installed<'_>> {
     let installed = |line| {
         let columns: Vec<&str> = str::split(line, '\t').collect();
-        let [want, status, name, version, architecture, source] = columns[..] else {
+        let [
+            want,
+            status,
+            name,
+            version,
+            architecture,
+            source,
+            source_version,
+        ] = columns[..]
+        else {
             return None;
         };
         // The files of each other state are there, also when an installation did not end.
@@ -119,6 +148,7 @@ fn read_installed(said: &str) -> Vec<Installed<'_>> {
             version,
             architecture,
             source,
+            source_version,
         })
     };
     said.lines().filter_map(installed).collect()
@@ -192,44 +222,33 @@ fn packages(installed: &[Installed], known: &BTreeMap<&str, Versions>) -> Vec<Pa
     let package = |one: &Installed| {
         let versions = known.get(one.printed(own).as_str());
         let table = versions.map(|versions| versions.table.as_slice());
-        let origins = |is_installed: bool| {
-            let rows = table.unwrap_or_default().iter();
-            let rows = rows.filter(|(version, _)| (*version == one.version) == is_installed);
-            let origins: BTreeSet<_> = rows.flat_map(|(_, origins)| origins).collect();
-            let origins = origins.into_iter().take(ORIGINS_LIMIT);
-            origins.map(|origin| clean(origin)).collect()
-        };
+        let table = table.unwrap_or_default();
+        let place = table
+            .iter()
+            .position(|(version, _)| *version == one.version);
+        let newer = &table[..place.unwrap_or_default()];
+        let is_installed = |(version, _): &&(&str, _)| *version == one.version;
+        let (own_rows, others): (Vec<_>, Vec<_>) = table.iter().partition(is_installed);
         Package {
             name: clean(one.name),
             version: clean(one.version),
             architecture: clean(one.architecture),
             source: clean(one.source),
+            source_version: clean(one.source_version),
             module_stream: None,
-            origins: origins(true),
-            other_origins: origins(false),
+            origins: origins(own_rows),
+            other_origins: origins(others),
+            newer_origins: origins(newer),
             is_held: one.is_held,
         }
     };
     installed.iter().map(package).collect()
 }
 
-/// NOTE: the order of the table says which version is higher. A candidate below the installed version is no update.
-fn updates(installed: &[Installed], known: &BTreeMap<&str, Versions>) -> Vec<Update> {
-    let own = own_architecture(installed);
-    let update = |one: &Installed| {
-        let versions = known.get(one.printed(own).as_str())?;
-        let place = |wanted: &str| {
-            let mut table = versions.table.iter();
-            table.position(|(version, _)| *version == wanted)
-        };
-        let is_higher = place(versions.candidate)? < place(one.version)?;
-        is_higher.then(|| Update {
-            name: clean(one.name),
-            architecture: clean(one.architecture),
-            version: clean(versions.candidate),
-        })
-    };
-    installed.iter().filter_map(update).collect()
+fn origins<'a>(rows: impl IntoIterator<Item = &'a (&'a str, BTreeSet<&'a str>)>) -> Vec<String> {
+    let origins: BTreeSet<_> = rows.into_iter().flat_map(|(_, origins)| origins).collect();
+    let origins = origins.into_iter().take(ORIGINS_LIMIT);
+    origins.map(|origin| clean(origin)).collect()
 }
 
 #[cfg(test)]

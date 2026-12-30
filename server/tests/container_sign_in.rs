@@ -369,11 +369,11 @@ async fn container_a_request_that_infra_cannot_read_is_no_attempt() -> TestResul
 
 /// Each row of each table with its version, which also changes when a write keeps the values.
 /// NOTE: all tables of the database, so that a table of a later story needs no change here. Only the last sign of the Server
-/// is not here, because it changes every 30 s by itself.
+/// and the jobs of River are not here, because they change by themselves.
 const ROWS: &str = "SELECT coalesce(string_agg(query_to_xml(\
         format('SELECT xmin, * FROM %I.%I', schemaname, tablename), true, false, '')::text, \
         '' ORDER BY schemaname, tablename), '') \
-    FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') \
+    FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema', 'river') \
         AND tablename <> 'server_presence'";
 
 #[tokio::test]

@@ -11,9 +11,11 @@ fn package(name: &str, architecture: &str, origins: &[&str]) -> infra_protocol::
         version: "1".to_owned(),
         architecture: architecture.to_owned(),
         source: name.to_owned(),
+        source_version: "1".to_owned(),
         module_stream: (name == "nginx").then(|| "nginx:1.24".to_owned()),
         origins: origins.iter().map(|&one| one.to_owned()).collect(),
         other_origins: Vec::new(),
+        newer_origins: Vec::new(),
         is_held: name == "held",
     }
 }
@@ -23,6 +25,9 @@ fn facts() -> Facts {
         name: name.to_owned(),
         architecture: architecture.to_owned(),
         version: "2".to_owned(),
+        source: name.to_owned(),
+        source_version: "2".to_owned(),
+        origins: vec!["Ubuntu".to_owned()],
     };
     let snap = |name: &str| Snap {
         name: name.to_owned(),
@@ -146,6 +151,9 @@ fn each_installed_version_has_the_offered_one() {
         name: "kernel".to_owned(),
         architecture: "x86_64".to_owned(),
         version: "3".to_owned(),
+        source: "kernel".to_owned(),
+        source_version: "3".to_owned(),
+        origins: vec!["Ubuntu".to_owned()],
     }]);
     let answer = answer(facts);
     for (place, version) in ["1", "2"].iter().enumerate() {

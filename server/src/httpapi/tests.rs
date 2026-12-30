@@ -43,7 +43,9 @@ fn vulnerability_data(pool: &PgPool) -> VulnerabilityData {
         folder: "/no-such-folder".into(),
         grype: "/bin/false".into(),
     };
-    VulnerabilityData::new(pool.clone(), settings, "/bin/false".into()).unwrap()
+    let database = riverqueue::database::PostgresDatabase::new(pool.clone());
+    let jobs = riverqueue::Client::builder(database).build().unwrap();
+    VulnerabilityData::new(pool.clone(), jobs, settings, "/bin/false".into()).unwrap()
 }
 
 fn server(web: &Path, port: u16) -> Router {

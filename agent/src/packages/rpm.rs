@@ -39,6 +39,7 @@ struct Installed<'a> {
     version: String,
     architecture: &'a str,
     source: &'a str,
+    source_version: &'a str,
     module_stream: Option<String>,
     vendor: Option<&'a str>,
 }
@@ -89,9 +90,11 @@ fn read_installed(said: &str) -> Vec<Installed<'_>> {
             return None;
         };
         let version = format!("{version}-{release}");
+        let (source, source_version) = value_of(source).map(source_of).unwrap_or_default();
         (name != SIGNING_KEY).then(|| Installed {
             name,
-            source: value_of(source).map(source_name).unwrap_or_default(),
+            source,
+            source_version,
             version: match epoch {
                 "0" => version,
                 epoch => format!("{epoch}:{version}"),
@@ -104,14 +107,21 @@ fn read_installed(said: &str) -> Vec<Installed<'_>> {
     said.lines().filter_map(installed).collect()
 }
 
-fn value_of(text: &str) -> Option<&str> {
+/// NOTE: `dnf` prints a missing value as nothing, and `rpm` as a word.
+pub fn value_of(text: &str) -> Option<&str> {
     (text != NO_VALUE && !text.is_empty()).then_some(text)
 }
 
-/// `nginx` of `nginx-1.24.0-5.el9.src.rpm`.
-fn source_name(file: &str) -> &str {
-    let mut parts = file.rsplitn(3, '-');
-    parts.nth(2).unwrap_or(file)
+/// `nginx` and `1.24.0-5.el9` of `nginx-1.24.0-5.el9.src.rpm`.
+pub fn source_of(file: &str) -> (&str, &str) {
+    let ending = [".src.rpm", ".nosrc.rpm"];
+    let whole = ending.iter().find_map(|end| file.strip_suffix(end));
+    let whole = whole.unwrap_or(file);
+    let mut places = whole.rmatch_indices('-');
+    match places.nth(1) {
+        Some((place, _)) => (&whole[..place], &whole[place + 1..]),
+        None => (file, ""),
+    }
 }
 
 /// `nginx:1.24` of `nginx:1.24:9040020240905101129:9`.
@@ -126,15 +136,17 @@ fn packages(installed: &[Installed], offers: Option<&Offers>, lock: &VersionLock
         let is_excluded = offers.is_some_and(|all| all.is_hidden(one.name, one.architecture));
         let names = Names::of(one.name, one.architecture, &one.version);
         let newest =
-            newest.map(|(architecture, version)| Names::of(one.name, architecture, version));
+            newest.map(|(architecture, one_of)| Names::of(one.name, architecture, one_of.version));
         Package {
             name: clean(one.name),
             version: clean(&one.version),
             architecture: clean(one.architecture),
             source: clean(one.source),
+            source_version: clean(one.source_version),
             module_stream: one.module_stream.as_deref().map(clean),
             origins: one.vendor.map(clean).into_iter().collect(),
             other_origins: Vec::new(),
+            newer_origins: Vec::new(),
             is_held: is_excluded || lock.holds(&names, newest.as_ref()),
         }
     };
@@ -149,10 +161,19 @@ fn updates(installed: &[Installed], offers: &Offers) -> Fact<Vec<Update>> {
         .collect();
     let update = |(name, architecture)| {
         let version = offers.update(name, architecture)?;
+        // Only the newest version says where it comes from, and an update can be another one.
+        let newest = offers.newest(name, architecture).map(|(_, newest)| newest);
+        let newest = newest.filter(|newest| newest.version == version);
+        let source = newest.and_then(|newest| newest.source);
+        let (source, source_version) = source.map(source_of).unwrap_or_default();
+        let vendor = newest.and_then(|newest| newest.vendor);
         Some(Update {
             name: clean(name),
             architecture: clean(architecture),
             version: clean(version),
+            source: clean(source),
+            source_version: clean(source_version),
+            origins: vendor.map(clean).into_iter().collect(),
         })
     };
     if offers.is_complete() {

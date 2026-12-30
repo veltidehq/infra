@@ -180,6 +180,7 @@ pub async fn works_on(id: &str, family: Family, image: &Path) -> TestResult {
     }
     packages::assert_same(&site.machine, family, &report, &[])?;
     packages::assert_vendor(&report)?;
+    packages::assert_sources(&site.infra).await?;
     packages::assert_repository_version(&site.machine, id, &report)?;
 
     let held = packages::hold(&site.machine, family)?;
