@@ -9,11 +9,14 @@ mod inventory;
 #[path = "main/lock.rs"]
 mod lock;
 mod machines;
+mod outbound;
 mod secrets;
 #[path = "main/settings.rs"]
 mod settings;
+mod vulndata;
 
 use std::env;
+use std::ffi::OsString;
 use std::io::Write;
 use std::pin::pin;
 use std::time::Duration;
@@ -34,9 +37,10 @@ use lock::{connect_in_time, keep_lock, lock_and_migrate};
 use machines::OpenAuthority;
 use secrets::MasterKey;
 use settings::{read_config, read_database, setting};
+use vulndata::{RUN_LIMITED, VulnerabilityData, become_program};
 
 // The other crates of the stack: later stories call them, and Cargo warns about an unused dependency.
-use {openidconnect as _, reqwest as _, riverqueue as _};
+use {openidconnect as _, riverqueue as _};
 
 const USAGE: &str = "Usage:
   infra-server               start the Server
@@ -45,11 +49,25 @@ const USAGE: &str = "Usage:
 const DATABASE_LIMIT: Duration = Duration::from_secs(5);
 // Shorter than the 10 s after which a container engine kills the process.
 const STOP_LIMIT: Duration = Duration::from_secs(5);
+/// As a shell says it. NOTE: not 1, with which Grype says that the data is not usable.
+const NO_PROGRAM: i32 = 126;
+
+fn main() {
+    let arguments: Vec<_> = env::args_os().skip(1).collect();
+    // Not in the usage, because only the Server itself starts it.
+    // NOTE: before the runtime, whose threads take a large part of the limit on a computer with many CPUs.
+    if let [command, memory, program, arguments @ ..] = arguments.as_slice()
+        && command == RUN_LIMITED
+    {
+        fail(&become_program(memory, program, arguments));
+        std::process::exit(NO_PROGRAM);
+    }
+    run_command(&arguments);
+}
 
 #[tokio::main]
-async fn main() {
-    let arguments: Vec<_> = env::args_os().skip(1).collect();
-    let code = match arguments.as_slice() {
+async fn run_command(arguments: &[OsString]) {
+    let code = match arguments {
         [] => start_server().await,
         [command] if command == "set-password" => set_password().await,
         // NOTE: without the words themselves, because one of them can be a password.
@@ -116,6 +134,7 @@ async fn run() -> Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let config = read_config(setting)?;
+    let server = env::current_exe().context("cannot find the program of this Server")?;
 
     // The name is unique, so that this process recognises its own lost session.
     let lock_session = format!("infra-server-lock {}", Uuid::now_v7());
@@ -128,6 +147,8 @@ async fn run() -> Result<()> {
     let (lock_state, has_lock) = watch::channel(true);
     let mut lock_lost = pin!(keep_lock(lock, &lock_options, &lock_state));
     let pool = PgPoolOptions::new().connect_lazy_with(config.database);
+    let data = VulnerabilityData::new(pool.clone(), config.data, server)
+        .context("cannot prepare the requests to other computers")?;
 
     let listener = TcpListener::bind(config.listen)
         .await
@@ -157,6 +178,7 @@ async fn run() -> Result<()> {
         config.agent_address,
         &config.web,
         changes.clone(),
+        data.clone(),
     );
     let mut server = pin!(
         axum::serve(httpapi::Connections(listener), router)
@@ -168,6 +190,8 @@ async fn run() -> Result<()> {
         error = &mut lock_lost => return Err(error),
         never = agents.serve(agent_listener) => match never {},
         never = machines::keep_presence(&pool) => match never {},
+        // NOTE: the end of this select ends a check too, and with it Grype.
+        never = data.keep_current() => match never {},
         () = stop_signal(&mut terminate, &mut interrupt) => {}
     }
     drop(begin_stop);

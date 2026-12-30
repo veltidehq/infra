@@ -1,6 +1,7 @@
 //! Starts the real program with a configuration or a database that is not usable.
 
 mod agent_port_settings;
+mod data_settings;
 mod master_key;
 
 use std::ffi::OsStr;
@@ -53,6 +54,10 @@ fn program(database_url: Option<&str>, web: &Path) -> Command {
         // Shows each line that the program itself can write, so that none of them has a secret.
         .env("RUST_LOG", "info,infra_server=trace")
         .env("INFRA_MASTER_KEY", own_master_key())
+        // No test loads data from the internet.
+        .env("INFRA_DATA_SOURCE", "http://127.0.0.1:1/latest.json")
+        .env("INFRA_DATA_DIR", web.join("data"))
+        .env("INFRA_GRYPE", env!("CARGO_BIN_EXE_infra-server"))
         .env("INFRA_WEB_DIR", web);
     if let Some(url) = database_url {
         program.env("DATABASE_URL", url);

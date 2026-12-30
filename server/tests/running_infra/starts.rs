@@ -94,6 +94,10 @@ pub(super) async fn program(
         .env("INFRA_AGENT_LISTEN", agent)
         .env("INFRA_WEB_DIR", &folder)
         .env("INFRA_MASTER_KEY", master_key)
+        // No test loads data from the internet. This source refuses the connection, so Grype never starts.
+        .env("INFRA_DATA_SOURCE", "http://127.0.0.1:1/latest.json")
+        .env("INFRA_DATA_DIR", folder.join("data"))
+        .env("INFRA_GRYPE", env!("CARGO_BIN_EXE_infra-server"))
         // Shows each line that the program itself can write, so that none of them has a secret.
         .env("RUST_LOG", "info,infra_server=trace")
         // Also the standard error, where a panic writes.

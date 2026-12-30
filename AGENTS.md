@@ -31,9 +31,11 @@ reason for each check.
   `~/.cache/infra-machines`. A machine needs 2 GB of memory, and without `/dev/kvm` a test needs 4 to 25 minutes.
   RHEL runs only with `INFRA_RHEL_IMAGE=<path of the qcow2 file>`, because Red Hat gives it only to people with an account. Run them after a change of
   `agent/src/packages/`, `agent/src/facts/` or `deploy/agent/`.
-- `container_sign_in` also runs on this Mac with a PostgreSQL server that you can throw away:
-  `INFRA_TEST_DATABASE_URL=postgres://<user>@<host>:<port>/<database> mise x -- cargo nextest run --workspace --exclude '*agent' --locked --profile containers -E 'binary(container_sign_in)'`.
+- `container_sign_in` and `container_vulnerability_data` also run on this Mac with a PostgreSQL server that you can throw away:
+  `INFRA_TEST_DATABASE_URL=postgres://<user>@<host>:<port>/<database> mise x -- cargo nextest run --workspace --exclude '*agent' --locked --profile containers -E 'binary(container_sign_in) + binary(container_vulnerability_data)'`.
   Each test makes its own database there. A test that fails keeps it.
+- **No test loads Vulnerability Data from the internet.** `server/tests/pretend_source/` is the source, and `server/tests/pretend_data/` makes small data with one vulnerability.
+  A test with `Infra` gets a source that refuses the connection. The tests need the program of Grype from `mise install`, not the shim of mise.
 - **CI during a story:** when a story changes the Agent or the database, you may push its current change as
   the bookmark `ci/story-<n>` (`jj git push --bookmark ci/story-<n>`) and read the result. Daniel permitted
   this exception to `jj-vcs.md` on 2026-12-24. The rules for `develop` and `main` do not change.
@@ -47,6 +49,7 @@ reason for each check.
   `INFRA_MASTER_KEY="$(openssl rand -base64 32)"` and keep it: another key does not fit the same database.
 - **A checkout for development has no `deploy/.env`,** because the sync of the dev loop and each tool here can read it. Keep the master key of an
   install outside the checkout, and start with `docker compose --env-file <file> -f deploy/compose.yaml up --build`.
+- The dev loop loads the real Vulnerability Data, 250 MB, into its own volume. The deployment for `e2e` has no source.
 - The dev database keeps its data. A saved migration runs at once, so finish it before you save it: PostgreSQL refuses
   a migration that changes after it ran.
 - Each `okteto` and `kubectl` command names its context and namespace. Never use the current context, because this Mac
@@ -67,12 +70,15 @@ reason for each check.
 - `server/src/agentapi/`: the Agent port with its own TLS. One function there, `respond`, decides about each request, and `work.rs` has the answers to an Agent that joined. `client_check.rs` checks the client certificate in the handshake and permits one that ended, `places.rs` has the limits.
 - `server/src/inventory/`: the last good report of each Machine: when the next one is due, `save`, `move_report` to the record that goes on, and the answer for its page. `systems.rs` is the only place that decides which systems Infra supports, and `assessed.rs` which packages Infra will not assess.
 - `server/src/actions/`: the commands that change a Machine in several modules, in one transaction: Remove, and Yes to the question if a new Machine is an older one. It takes its rows in the order of a report: the Inventory, the Machine, the identity.
+- `server/src/outbound/`: the only module that sends requests. It checks each address after the name lookup and after each redirect, and `addresses.rs` has the forbidden ones.
+- `server/src/vulndata/`: the Vulnerability Data. `check.rs` has one check of the source and its loop, `listing.rs` what the source says, `versions.rs` the rows, the files and `activate`, the only way to active data, and `answer.rs` the answer for Settings.
+  `grype.rs` has the two uses of Grype, and `program.rs` is the only way to start it: `infra-server run-limited` limits its own memory and then becomes Grype.
 - `server/src/history/`: the entries of the History, the limit of refusals and the list. `history::record` is the only function that writes an entry.
 - `agent/`: the program on each Machine, which runs as root. `join.rs` and `run.rs` are its two commands: `run/session.rs` has the session of one start and the number of each request, `link/` is the connection and the check of the
   Server, `identity.rs` the file with the key, `service.rs` the start of the systemd service. `facts/` and `packages/` (`apt`, `rpm` with `dnf` and `version_lock`, `snap`) read the Machine for a report, with a pure function for each text, and `program.rs` is the only way in which they start a program. `pretend_server.rs` is a Server with real TLS for its unit tests.
 - `web/`: the SvelteKit interface. The server sends the static files of `web/build/`.
-  `src/app.css` has the design tokens, `src/lib/text.ts` all UI text with `report-words.ts` for the gaps of a report, `src/lib/shell/` the layout, the sign-in page and `Confirmation.svelte` for each confirmation in place, `StaleText.svelte` for words about old data, `TroubleText.svelte` for a problem that a person must solve, `QuestionText.svelte` for a question and `SpokenWords.svelte` for words only for a screen reader, `src/lib/machines.svelte.ts` the one list of Machines for the badge and the page Machines, `src/lib/api/` the client and `src/lib/ui/` the shadcn components.
-  `src/routes/machines/rows.ts` has the groups, the filter and what changed in an open list, `MachineList.svelte` shows them, and `open-machine.svelte.ts` is what the page of a Machine and the list tell each other. `[id]/MachineMenu.svelte` has Revoke and Remove, `[id]/Conflict.svelte` the words about two Agents with one identity, and `[id]/Replacement.svelte` the question if a new Machine is an older one, with both answers. A row has its place from the list that the person opened, and its text from the newest one.
+  `src/app.css` has the design tokens, `src/lib/text.ts` all UI text with `report-words.ts` for the gaps of a report and `data-words.ts` for the Vulnerability Data, `src/lib/shell/` the layout, the sign-in page and `Confirmation.svelte` for each confirmation in place, `StaleText.svelte` for words about old data, `TroubleText.svelte` for a problem that a person must solve, `QuestionText.svelte` for a question and `SpokenWords.svelte` for words only for a screen reader, `src/lib/machines.svelte.ts` the one list of Machines for the badge and the page Machines, `src/lib/api/` the client and `src/lib/ui/` the shadcn components.
+  `src/routes/machines/rows.ts` has the groups, the filter and what changed in an open list, `MachineList.svelte` shows them, and `open-machine.svelte.ts` is what the page of a Machine and the list tell each other. `NoData.svelte` says that there is no Vulnerability Data. `[id]/MachineMenu.svelte` has Revoke and Remove, `[id]/Conflict.svelte` the words about two Agents with one identity, and `[id]/Replacement.svelte` the question if a new Machine is an older one, with both answers. A row has its place from the list that the person opened, and its text from the newest one.
 - `okteto.yaml` and `deploy/dev/`: the dev loop and the deployment for the end-to-end tests, never for an install.
 - `deploy/`: the Dockerfile, the Compose file, and in `agent/` the packages of the Agent with its service and their two scripts. `README.md` says how to start Infra and lists the settings.
 - Planned: `talos-reader/`, and charts in `deploy/`.

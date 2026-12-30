@@ -39,6 +39,14 @@ fn server(web: &Path, port: u16) -> Router {
     let (_state, has_lock) = watch::channel(true);
     let pool = PgPool::connect_lazy(&url).unwrap();
     let origin = HeaderValue::from_static(INFRA);
+    // Another test of this process can have installed it before, and no route here needs a request.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let settings = vulndata::Settings {
+        source: "http://127.0.0.1:1/latest.json".parse().unwrap(),
+        folder: web.join("data"),
+        grype: "/bin/false".into(),
+    };
+    let data = VulnerabilityData::new(pool.clone(), settings, "/bin/false".into()).unwrap();
     let agent_address = "infra.example:8443".to_owned();
     router(
         pool,
@@ -47,6 +55,7 @@ fn server(web: &Path, port: u16) -> Router {
         agent_address,
         web,
         TaskTracker::new(),
+        data,
     )
 }
 

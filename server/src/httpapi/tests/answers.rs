@@ -102,6 +102,7 @@ async fn each_answer_has_the_fields_of_its_schema() {
     let examples = access::answer_examples().into_iter();
     let examples = examples.chain(history::answer_examples());
     let examples = examples.chain(machines::answer_examples());
+    let examples = examples.chain(vulndata::answer_examples());
     for (name, example) in examples.chain(inventory::answer_examples()) {
         compare(schemas, &schemas[name], &example, name).unwrap();
     }
@@ -153,6 +154,8 @@ async fn each_answer_has_the_fields_of_its_schema() {
     .map(inventory::Error::into_response);
     let answers = errors.into_iter().chain(of_the_history);
     let answers = answers.chain(of_the_inventory);
+    let of_the_data = vulndata::Error::Database("a cause for the log".to_owned());
+    let answers = answers.chain([of_the_data.into_response()]);
     for answer in answers.chain(of_the_machines) {
         let (_, body) = read(answer).await;
         assert!(!body.contains("a cause for the log"), "{body}");

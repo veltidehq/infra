@@ -35,6 +35,8 @@ services:
       INFRA_URL: ${INFRA_URL:-http://127.0.0.1:8080}
       # The host and the port at which other Machines reach the port 8443. Empty: the host of INFRA_URL with 8443.
       INFRA_AGENT_ADDRESS: ${INFRA_AGENT_ADDRESS:-}
+      # The listing of the Vulnerability Data. Empty: the one of Anchore, which the Server checks each hour.
+      INFRA_DATA_SOURCE: ${INFRA_DATA_SOURCE:-}
       # Not in the URL, so that a password may contain each character.
       PGPASSWORD: ${INFRA_DATABASE_PASSWORD:-infra}
     ports:
@@ -42,6 +44,9 @@ services:
       - "127.0.0.1:8080:8080"
       # Each address, because other Machines must reach it. This port has its own TLS and answers only Agents.
       - "8443:8443"
+    volumes:
+      # The Vulnerability Data, which needs 12 GB. The Server gets it again when it is lost.
+      - vulnerability-data:/var/lib/infra-data
     # Each Agent keeps a connection open, and Docker can give a container only 1,024 files.
     ulimits:
       nofile: 65536
@@ -51,3 +56,4 @@ services:
 
 volumes:
   db-data:
+  vulnerability-data:

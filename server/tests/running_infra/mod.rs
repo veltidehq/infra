@@ -84,13 +84,21 @@ impl Infra {
 
     /// Starts the program with a database that the test prepared, for example with a planted failure.
     pub async fn start_with(database: Database) -> TestResult<Self> {
+        Self::start_with_settings(database, &[]).await
+    }
+
+    /// The same with more settings, each a name and a value.
+    pub async fn start_with_settings(
+        database: Database,
+        settings: &[(&str, &str)],
+    ) -> TestResult<Self> {
         let [address, agent_port] = free_addresses()?;
         let master_key = master_key()?;
         let (mut program, log) =
             starts::program(&database, [&address, &agent_port], &master_key).await?;
         let mut infra = Self {
             log_start: std::fs::read_to_string(&log)?.len(),
-            program: program.spawn()?,
+            program: program.envs(settings.iter().copied()).spawn()?,
             log,
             url: format!("http://{address}"),
             agent_port,
@@ -212,7 +220,7 @@ impl Infra {
 
     /// Stops the program and gives its log. Removes the database, which a test that fails keeps for the search.
     /// Fails when the program or the command changed a row without a History entry in the same transaction.
-    async fn stop(mut self) -> TestResult<String> {
+    pub async fn stop(mut self) -> TestResult<String> {
         let log = self.stop_program()?;
         guard::check(&self.database.pool).await?;
         self.database.remove().await?;

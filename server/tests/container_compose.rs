@@ -1,6 +1,9 @@
 //! Starts the Compose file of the installation and watches the traffic of the server. It runs only in CI.
 
 mod captured_traffic;
+mod compose_data;
+#[expect(dead_code, reason = "the other test program uses the rest")]
+mod pretend_data;
 
 use std::error::Error;
 use std::io::{Read, Write};
@@ -12,7 +15,8 @@ use std::time::{Duration, Instant};
 use aws_lc_rs::digest;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use captured_traffic::{DATABASE_PORT, packets};
+use captured_traffic::{DATABASE_PORT, SOURCE_PORT, packets};
+use compose_data::{DATA_FOLDER, DATA_SOURCE, assert_data_is_active, publish_data};
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -60,6 +64,8 @@ fn compose_command(files: &[&str], arguments: &[&str]) -> Command {
         .args(arguments)
         .env("INFRA_DATABASE_PASSWORD", PASSWORD)
         .env("INFRA_MASTER_KEY", master_key())
+        .env("INFRA_DATA_SOURCE", DATA_SOURCE)
+        .env("INFRA_TEST_DATA", DATA_FOLDER)
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
     command
 }
@@ -286,6 +292,7 @@ fn assert_settings_name_no_licence() -> TestResult {
     let expected = [
         "DATABASE_URL",
         "INFRA_AGENT_ADDRESS",
+        "INFRA_DATA_SOURCE",
         "INFRA_MASTER_KEY",
         "INFRA_URL",
         "PGPASSWORD",
@@ -365,6 +372,10 @@ fn assert_only_expected_traffic() -> TestResult {
         packets.iter().any(|packet| packet.port == DATABASE_PORT),
         "{capture}"
     );
+    assert!(
+        packets.iter().any(|packet| packet.port == SOURCE_PORT),
+        "{capture}"
+    );
     for packet in packets {
         assert!(packet.is_expected(), "{packet:?}\n{capture}");
     }
@@ -375,8 +386,10 @@ fn assert_only_expected_traffic() -> TestResult {
 #[test]
 fn container_compose_starts_infra() -> TestResult {
     let _installation = Installation;
+    publish_data()?;
     compose(&["up", "--build", "--detach"])?;
     wait_until_ready()?;
+    assert_data_is_active()?;
     assert_agent_port_answers_with_tls()?;
     assert_web_interface_opens()?;
     assert_migrations_ran_first()?;

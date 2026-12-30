@@ -1328,6 +1328,7 @@ dependencies = [
  "rcgen",
  "reqwest",
  "riverqueue",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",

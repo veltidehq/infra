@@ -182,6 +182,31 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/vulnerability-data:
+    get:
+      operationId: getVulnerabilityData
+      summary: The source, the active Vulnerability Data and the last check
+      description: The Server checks the source each hour, and 10 minutes after a check without an answer of the source.
+      x-access:
+        permission: view
+        limited_to_machines: false
+        recent_sign_in: false
+      responses:
+        "200":
+          description: What Infra knows about its data.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VulnerabilityData"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/machines:
     get:
       operationId: listMachines
@@ -645,6 +670,53 @@ components:
           type: [string, "null"]
           format: uuid
           description: The `cursor` of the next page. `null` on the last page.
+    VulnerabilityData:
+      type: object
+      required: [source, active, last_check]
+      properties:
+        source:
+          type: string
+          format: uri
+          description: The address that the Server checks, from `INFRA_DATA_SOURCE`. It never has a password.
+        active:
+          type: [object, "null"]
+          description: The data that all parts of Infra use. `null` when there is none, and then nothing is assessed.
+          required: [published_at, seconds_since_publication, is_old, has_files]
+          properties:
+            published_at:
+              type: string
+              format: date-time
+              description: When the source published the data, in UTC with microseconds. The download is later.
+            seconds_since_publication:
+              type: integer
+              minimum: 0
+              description: Whole seconds since `published_at`, never below 0.
+            is_old:
+              type: boolean
+              description: More than 7 days since `published_at`. Infra still uses the data, but newer vulnerabilities are missing.
+            has_files:
+              type: boolean
+              description: "`false` after a loss of the folder of the data, until the Server got the data again."
+        last_check:
+          type: [object, "null"]
+          description: "`null` until the first check ended."
+          required: [ended_at, result]
+          properties:
+            ended_at:
+              type: string
+              format: date-time
+              description: In UTC with microseconds, by the clock of the database.
+            result:
+              $ref: "#/components/schemas/DataCheckResult"
+    DataCheckResult:
+      type: string
+      description: >-
+        `activated`: new data is active. `current`: the source has no newer data. After each other result, the active data stays:
+        `wrong_checksum`: the file is not the published one. `incomplete`: the source does not have all parts. `from_the_future`: the
+        time of the data is after the time of the Server. `older`: the data is older than the active one. `unusable`: Grype cannot use
+        it. `no_space`: the folder of the data is full. `unreachable`: the source did not answer. `address_refused`: Infra never
+        connects to the address. `failed`: something else on the Server, and its log has the cause.
+      enum: [activated, current, wrong_checksum, incomplete, from_the_future, older, unusable, no_space, unreachable, address_refused, failed]
     Machine:
       type: object
       required: [id, name, joined_at, last_reported_at, seconds_since_report, is_reporting, revoked_at, conflict_since, possible_replacement_of]

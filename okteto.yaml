@@ -32,12 +32,16 @@ dev:
       INFRA_WEB_DIR: /usr/src/infra/web/build
       # Infra refuses a change that comes from a page of another address.
       INFRA_URL: http://127.0.0.1:8082
+      INFRA_DATA_SOURCE: https://grype.anchore.io/databases/v6/latest.json
+      INFRA_DATA_DIR: /var/cache/infra/data
+      INFRA_GRYPE: /usr/local/bin/grype
     sync:
       - .:/usr/src/infra
-    # The crates and the build stay here, so a change builds only our own code again.
+    # The crates, the build and the Vulnerability Data stay here, so a change builds only our own code again.
     volumes:
       - /usr/local/cargo/registry
       - /var/cache/infra/target
+      - /var/cache/infra/data
     persistentVolume:
       size: 30Gi
     forward:

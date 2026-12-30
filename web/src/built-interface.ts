@@ -4,6 +4,7 @@ import type { components } from '#lib/api/generated/schema.js';
 import { JoinProofs } from './join-proofs';
 import { Machines } from './machines';
 import { done, refusals } from './server-answers';
+import { PretendData } from './vulnerability-data';
 
 export { expect };
 
@@ -166,6 +167,8 @@ export class Server {
 	joining = new JoinProofs();
 	/** The Machines that joined. None at the start, as on a new Server. */
 	machines = new Machines();
+	/** Infra has data at the start, so no page has a line about it. */
+	data = new PretendData();
 
 	async handle(route: Route): Promise<void> {
 		const { origin, pathname } = new URL(route.request().url());
@@ -215,6 +218,8 @@ export class Server {
 				return route.fulfill({ status: done['DELETE /api/v1/sessions/current'] });
 			case 'GET /api/v1/history-entries':
 				return this.#history(route, session);
+			case 'GET /api/v1/vulnerability-data':
+				return this.data.handle(route, session);
 			case 'GET /api/v1/machines':
 				return this.machines.handle(route, session);
 			default:

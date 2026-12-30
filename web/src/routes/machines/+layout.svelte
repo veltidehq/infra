@@ -18,6 +18,7 @@
 	import AddMachine from './AddMachine.svelte';
 	import Filters from './Filters.svelte';
 	import MachineList from './MachineList.svelte';
+	import NoData from './NoData.svelte';
 	import { OpenMachine, setOpenMachine } from './open-machine.svelte.js';
 	import { type Filter, changesOf, fits, groupsOf, queryOf, readFilter } from './rows';
 
@@ -214,6 +215,7 @@
 	>
 		{#snippet list()}
 			<SpokenWords spoken={said} />
+			<NoData />
 			{#if shown?.length}
 				<Filters {filter} {empty} onchange={changeFilter} />
 			{/if}

@@ -8,7 +8,7 @@ The machine counterpart to Armoury. Armoury shows which shipped software is vuln
 
 Container images and application packages belong to Dependencies.
 
-Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Its Agent then stays connected and reports each hour. Infra shows the system, the kernel, the services and the packages of each Machine: it finds no vulnerability and updates nothing yet.
+Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Its Agent then stays connected and reports each hour. Infra shows the system, the kernel, the services and the packages of each Machine. It also gets [the Vulnerability Data](#vulnerability-data) by itself, but it finds no vulnerability and updates nothing yet.
 
 ## Start Infra
 
@@ -45,6 +45,7 @@ A browser sends a cookie to each port of an address. So other programs that you 
 - The database password is `INFRA_DATABASE_PASSWORD`, with the default `infra`. Set it before the first start: PostgreSQL keeps the first password. The port of the database is not published.
 - `GET /healthz` answers when the Server runs. `GET /readyz` answers 200 only when the database answers too and this Server has the database lock.
 - When the database is not available at the start, the Server stops, its log names the cause, and the container engine starts it again.
+- The Server needs 12 GB of disk for [the Vulnerability Data](#vulnerability-data), and gets it from the internet by itself.
 - Only one Server can use a database. A second one stops, and its log says that another Server holds the database lock.
 
 ### The master key
@@ -196,6 +197,20 @@ Agents connect to a port of their own, 8443. It has its own TLS 1.3 with the cer
 - **Who can delay a join or an Agent:** the port takes 100 connections without a certificate at a time and gives each one 10 seconds. A new connection of an Agent is one of them until its handshake ends. So a person who can reach the port can fill it with silent connections, and a join or an Agent then waits for a free place. An Agent tries again by itself. After 10 seconds without one, the command `join` stops with "The Agent cannot connect to Infra". It sent nothing then, so you can run it again. Nobody can stop the web interface in this way. Permit the port 8443 in the firewall only for the networks of your Machines. With Docker, a published port goes past the rules of `ufw`: put the rule in the chain `DOCKER-USER`, or in a firewall before the host. A rule for the number of connections from one address helps too.
 - **Open connections:** Infra holds the request of each Agent for 60 seconds, so each Agent keeps one connection open. One Agent can have at most 10. Each connection needs an open file: the Compose file permits 65,536. Without a container, set the limit of open files (`ulimit -n`) to at least 10 for each of your Machines, and 1,000 more for the rest of Infra.
 
+### Vulnerability Data
+
+Infra uses the database of [Grype](https://github.com/anchore/grype), unchanged. The Server looks for a new one at its start and then each hour, and 10 minutes after a source that did not answer. Settings, Vulnerability Data shows the source, when it published the data, and the last check with its result. Nobody has to start a check. Until the first data is there, the page Machines says "No Vulnerability Data yet. Nothing is assessed."
+
+- **What the Server checks:** the time of the data, which must not be in the future or before the data that it has, and then the published checksum of the file. Only then Grype unpacks it. The new data must have the same time inside, and Grype must find a known vulnerability with it. After that, all parts of Infra use it from the same moment.
+- **When a check fails,** the data before it stays, Settings has the reason, and the log of the Server has the cause. The next check tries it again.
+- **The published checksum is no signature.** It finds a file that is damaged or not complete. HTTPS protects the way to the source, so whoever controls the source controls the data.
+- **Old data** still works. After 7 days, counted from the publication, Settings says that newer vulnerabilities are missing.
+- **Disk:** one version needs about 4 GB. While the Server changes to a new one, it needs about 9 GB, so give the folder 12 GB. In the Compose file, this is the volume `vulnerability-data`. It needs no backup: when it is lost, the Server gets the same or newer data again.
+- **Network:** the Server connects to `grype.anchore.io` with HTTPS, about 250 MB for each new version. It uses no HTTP proxy, because it connects only to an address that it checked itself. It never connects to a link-local address or to the metadata service of a cloud, also not after a redirect.
+- **Your own copy:** set `INFRA_DATA_SOURCE` to the address of a listing on your web server. Copy `latest.json` and the file that it names from <https://grype.anchore.io/databases/v6/latest.json> into one folder there, the listing last.
+- **Grype gets no data from outside:** it runs without a network request, without the environment of the Server, and with limits for time, memory (4 GiB of address space) and output.
+- **The History has no entry for new data,** because no person makes it.
+
 ### The History
 
 The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, each new and each withdrawn proof to join, each Machine that joined, each revoked Agent, each removed Machine, each identity that two Agents use, each answer about a Machine that was possibly installed again, and the start of the Server that makes its certificate authority. So has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
@@ -239,4 +254,7 @@ To run the Server without a container, build the interface (`npm ci && npm run b
 | `INFRA_AGENT_LISTEN` | IP address and port for Agents. For other Machines, for example `0.0.0.0:8443` | `127.0.0.1:8443` |
 | `INFRA_AGENT_ADDRESS` | Host and port in the command that joins a Machine. See [The Agent port](#the-agent-port) | the host of `INFRA_URL` with the port 8443 |
 | `INFRA_WEB_DIR` | Folder of the built interface | `web/build` |
+| `INFRA_DATA_SOURCE` | Address of the listing of [the Vulnerability Data](#vulnerability-data): `https`, or `http` only for this machine. Without a user, a password or a query, because Settings shows it | `https://grype.anchore.io/databases/v6/latest.json` |
+| `INFRA_DATA_DIR` | Folder for the data, with 12 GB of space. The Server removes each other thing in its folders `versions` and `work` | `target/vulnerability-data` |
+| `INFRA_GRYPE` | Path of Grype 0.124.0, or its name in `PATH`. Not a shim of mise, because Grype starts without an environment | `grype` |
 | `RUST_LOG` | Log level. `debug` and `trace` also show the logs of the libraries, which can contain private data | `info` |

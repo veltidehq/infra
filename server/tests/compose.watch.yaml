@@ -1,4 +1,5 @@
 # For container_compose.rs: `watch` owns the network of the server, so it sees the traffic from the first packet.
+# `source` has the Vulnerability Data of the test in the same network, because the server takes http only from its own computer.
 services:
   watch:
     image: nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a
@@ -23,9 +24,27 @@ services:
       timeout: 3s
       retries: 30
 
+  source:
+    image: nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a
+    network_mode: service:watch
+    command: [python3, -m, http.server, "9000", --bind, 127.0.0.1, --directory, /data]
+    volumes:
+      - ${INFRA_TEST_DATA:?the folder of the pretend data}:/data:ro
+    depends_on:
+      watch:
+        condition: service_healthy
+    healthcheck:
+      # Without a request, because `watch` counts the ones of the server.
+      test: ["CMD-SHELL", "grep -q ':2328 00000000:0000 0A' /proc/net/tcp"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
   server:
     network_mode: service:watch
     ports: !reset []
     depends_on:
       watch:
+        condition: service_healthy
+      source:
         condition: service_healthy

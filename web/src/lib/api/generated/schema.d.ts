@@ -82,6 +82,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/vulnerability-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The source, the active Vulnerability Data and the last check
+         * @description The Server checks the source each hour, and 10 minutes after a check without an answer of the source.
+         */
+        get: operations["getVulnerabilityData"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/machines": {
         parameters: {
             query?: never;
@@ -279,6 +299,41 @@ export interface components {
              */
             next_cursor: string | null;
         };
+        VulnerabilityData: {
+            /**
+             * Format: uri
+             * @description The address that the Server checks, from `INFRA_DATA_SOURCE`. It never has a password.
+             */
+            source: string;
+            /** @description The data that all parts of Infra use. `null` when there is none, and then nothing is assessed. */
+            active: {
+                /**
+                 * Format: date-time
+                 * @description When the source published the data, in UTC with microseconds. The download is later.
+                 */
+                published_at: string;
+                /** @description Whole seconds since `published_at`, never below 0. */
+                seconds_since_publication: number;
+                /** @description More than 7 days since `published_at`. Infra still uses the data, but newer vulnerabilities are missing. */
+                is_old: boolean;
+                /** @description `false` after a loss of the folder of the data, until the Server got the data again. */
+                has_files: boolean;
+            } | null;
+            /** @description `null` until the first check ended. */
+            last_check: {
+                /**
+                 * Format: date-time
+                 * @description In UTC with microseconds, by the clock of the database.
+                 */
+                ended_at: string;
+                result: components["schemas"]["DataCheckResult"];
+            } | null;
+        };
+        /**
+         * @description `activated`: new data is active. `current`: the source has no newer data. After each other result, the active data stays: `wrong_checksum`: the file is not the published one. `incomplete`: the source does not have all parts. `from_the_future`: the time of the data is after the time of the Server. `older`: the data is older than the active one. `unusable`: Grype cannot use it. `no_space`: the folder of the data is full. `unreachable`: the source did not answer. `address_refused`: Infra never connects to the address. `failed`: something else on the Server, and its log has the cause.
+         * @enum {string}
+         */
+        DataCheckResult: "activated" | "current" | "wrong_checksum" | "incomplete" | "from_the_future" | "older" | "unusable" | "no_space" | "unreachable" | "address_refused" | "failed";
         Machine: {
             /** Format: uuid */
             id: string;
@@ -690,6 +745,30 @@ export interface operations {
                 };
             };
             400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getVulnerabilityData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What Infra knows about its data. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VulnerabilityData"];
+                };
+            };
             401: components["responses"]["SignedOut"];
             403: components["responses"]["Forbidden"];
             503: components["responses"]["Unavailable"];

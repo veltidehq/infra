@@ -67,7 +67,11 @@ test.beforeEach(({ page }) => useServerClock(page));
 
 test('Joining is above Personal in Settings, and opens its panel', async ({ page, server }) => {
 	await page.goto('/settings');
-	await expect(list(page).getByRole('link')).toHaveText([/^\s*Joining/, /^\s*Personal/]);
+	await expect(list(page).getByRole('link')).toHaveText([
+		/^\s*Joining/,
+		/^\s*Vulnerability Data/,
+		/^\s*Personal/
+	]);
 	// The address /settings still opens Personal.
 	await expect(panelRow(page, 'Personal')).toHaveAttribute('aria-current', 'true');
 	await expect(panelRow(page, 'Joining')).not.toHaveAttribute('aria-current');
@@ -271,11 +275,15 @@ test('without the Role administrator, Settings has no row Joining and its addres
 	server
 }) => {
 	await page.goto('/settings');
-	await expect(list(page).getByRole('link')).toHaveText([/^\s*Joining/, /^\s*Personal/]);
+	await expect(list(page).getByRole('link')).toHaveText([
+		/^\s*Joining/,
+		/^\s*Vulnerability Data/,
+		/^\s*Personal/
+	]);
 
 	server.session = { ...administrator, roles: [] };
 	await page.reload();
-	await expect(list(page).getByRole('link')).toHaveText([/^\s*Personal/]);
+	await expect(list(page).getByRole('link')).toHaveText([/^\s*Vulnerability Data/, /^\s*Personal/]);
 	await expect(panelRow(page, 'Personal')).toHaveAttribute('aria-current', 'true');
 	await page.goto('/settings/joining');
 	await expect(
@@ -299,7 +307,11 @@ test('without an answer about the session, Settings keeps the row Joining and it
 	await page.goto('/settings/joining');
 	await expectSeen(title(page));
 	await expectSeen(createProof(page));
-	await expect(list(page).getByRole('link')).toHaveText([/^\s*Joining/, /^\s*Personal/]);
+	await expect(list(page).getByRole('link')).toHaveText([
+		/^\s*Joining/,
+		/^\s*Vulnerability Data/,
+		/^\s*Personal/
+	]);
 	await expect(page.getByRole('heading', { name: 'This page does not exist.' })).toHaveCount(0);
 });
 
@@ -313,7 +325,11 @@ test('below 1024px the panel is one column with Back', async ({ page, server }) 
 
 	await page.getByRole('link', { name: 'Back to Settings' }).click();
 	await expect(page).toHaveURL('/settings');
-	await expect(list(page).getByRole('link')).toHaveText([/^\s*Joining/, /^\s*Personal/]);
+	await expect(list(page).getByRole('link')).toHaveText([
+		/^\s*Joining/,
+		/^\s*Vulnerability Data/,
+		/^\s*Personal/
+	]);
 	await expect(detail(page)).toBeHidden();
 	// No row is the open one, because the window shows no detail.
 	await expect(list(page).locator('[aria-current]')).toHaveCount(0);

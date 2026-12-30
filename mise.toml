@@ -19,3 +19,5 @@ shellcheck = "0.12.0"
 "github:mikefarah/yq" = { version = "4.54.3", rename_exe = "yq" }
 "aqua:nextest-rs/nextest/cargo-nextest" = "0.9.152"
 "aqua:EmbarkStudios/cargo-deny" = "0.22.2"
+# Matches packages with vulnerabilities. NOTE: deploy/Dockerfile has the same version, by digest.
+"aqua:anchore/grype" = "0.124.0"

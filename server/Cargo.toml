@@ -15,11 +15,12 @@ hyper-util = { version = "=0.1.22", features = ["tokio"] }
 infra-protocol.workspace = true
 jiff = "=0.2.46"
 rcgen = { workspace = true, features = ["x509-parser"] }
+rustix = { version = "=1.1.7", features = ["process"] }
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx = { version = "=0.9.1", default-features = false, features = ["json", "macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-aws-lc-rs", "uuid"] }
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "process"] }
 tokio-rustls.workspace = true
 tokio-util = { version = "=0.7.20", features = ["rt"] }
 tower-http = { version = "=0.7.1", features = ["fs", "set-header"] }
@@ -37,7 +38,7 @@ riverqueue = "=0.6.0"
 [dev-dependencies]
 # Reads `api/openapi.yaml` in the tests that compare the contract with the Server.
 serde_yaml = "=0.9.34"
-tokio = { workspace = true, features = ["io-util", "test-util"] }
+tokio = { workspace = true, features = ["test-util"] }
 tower = { version = "=0.5.3", features = ["util"] }
 
 [lints]

@@ -30,6 +30,7 @@ use crate::actions;
 use crate::history::{self, Person, Reason, Refusal};
 use crate::inventory;
 use crate::machines;
+use crate::vulndata::{self, VulnerabilityData};
 pub use connections::Connections;
 use operations::{OPERATIONS, Operation, close};
 use refused::record_refusals;
@@ -139,6 +140,7 @@ pub fn router(
     agent_address: String,
     web: &Path,
     changes: TaskTracker,
+    data: VulnerabilityData,
 ) -> Router {
     let files = |folder| ServeDir::new(web.join(folder)).append_index_html_on_directories(false);
     let immutable = files("_app/immutable");
@@ -158,7 +160,8 @@ pub fn router(
             .merge(history::api_routes())
             .merge(machines::api_routes(agent_address))
             .merge(inventory::api_routes())
-            .merge(actions::api_routes()),
+            .merge(actions::api_routes())
+            .merge(vulndata::api_routes(data)),
         &OPERATIONS,
         find_session,
         record_refusal,

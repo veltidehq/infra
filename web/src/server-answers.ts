@@ -6,6 +6,7 @@ const SESSION = 'GET /api/v1/sessions/current';
 const SIGN_OUT = 'DELETE /api/v1/sessions/current';
 const METHODS = 'GET /api/v1/sign-in-methods';
 const HISTORY = 'GET /api/v1/history-entries';
+const DATA = 'GET /api/v1/vulnerability-data';
 const PROOFS = 'GET /api/v1/join-proofs';
 const CREATE_PROOF = 'POST /api/v1/join-proofs';
 const WITHDRAW_PROOF = 'DELETE /api/v1/join-proofs/{id}';
@@ -26,6 +27,7 @@ export const done = {
 	[SESSION]: 200,
 	[SIGN_OUT]: 204,
 	[HISTORY]: 200,
+	[DATA]: 200,
 	[PROOFS]: 200,
 	[CREATE_PROOF]: 201,
 	[WITHDRAW_PROOF]: 204,
@@ -48,6 +50,7 @@ export const refusals = {
 			SESSION,
 			SIGN_OUT,
 			HISTORY,
+			DATA,
 			...JOINING,
 			MACHINES,
 			INVENTORY,
@@ -57,7 +60,7 @@ export const refusals = {
 	signedOut: {
 		status: 401,
 		code: 'signed_out',
-		from: [SESSION, SIGN_OUT, HISTORY, ...JOINING, MACHINES, INVENTORY, ...CHANGES]
+		from: [SESSION, SIGN_OUT, HISTORY, DATA, ...JOINING, MACHINES, INVENTORY, ...CHANGES]
 	},
 	signInRefused: { status: 401, code: 'sign_in_refused', from: [SIGN_IN] },
 	tooManyAttempts: { status: 429, code: 'too_many_attempts', from: [SIGN_IN] },
@@ -66,7 +69,7 @@ export const refusals = {
 	forbidden: {
 		status: 403,
 		code: 'forbidden',
-		from: [...JOINING, MACHINES, INVENTORY, ...CHANGES]
+		from: [DATA, ...JOINING, MACHINES, INVENTORY, ...CHANGES]
 	},
 	noMachine: { status: 404, code: 'not_found', from: [INVENTORY, ...CHANGES] },
 	notOpen: { status: 409, code: 'replacement_not_open', from: [YES] },

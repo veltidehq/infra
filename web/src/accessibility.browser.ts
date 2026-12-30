@@ -19,6 +19,7 @@ const paths = [
 	'/settings',
 	'/settings/joining',
 	'/settings/personal',
+	'/settings/vulnerability-data',
 	'/nothing-here'
 ];
 
@@ -131,7 +132,8 @@ for (const theme of ['light', 'dark']) {
 			const bothLinks = ['Skip to the list', 'Skip to the detail'];
 			const themes = ['Light', 'Dark'];
 			// The row has a second line, which is a part of its name.
-			const rows = [expect.stringMatching(/^Joining /), 'Personal Theme'];
+			const data = 'Vulnerability Data Source, age and last check';
+			const rows = [expect.stringMatching(/^Joining /), data, 'Personal Theme'];
 			const orders = {
 				'/': [...bothLinks, ...start],
 				'/machines': [...bothLinks, ...start, 'Create a proof to join'],
@@ -146,6 +148,9 @@ for (const theme of ['light', 'dark']) {
 				'/settings/personal': isOneColumn
 					? ['Skip to the detail', ...start, 'Back to Settings', ...themes]
 					: [...bothLinks, ...start, ...rows, ...themes],
+				'/settings/vulnerability-data': isOneColumn
+					? ['Skip to the detail', ...start, 'Back to Settings']
+					: [...bothLinks, ...start, ...rows],
 				'/nothing-here': ['Skip to the detail', ...start, 'Go to Home']
 			};
 			for (const [path, order] of Object.entries(orders)) {

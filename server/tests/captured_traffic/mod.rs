@@ -3,6 +3,8 @@
 use std::net::IpAddr;
 
 pub const DATABASE_PORT: u16 = 5432;
+/// The pretend source of the Vulnerability Data, which is in the same network.
+pub const SOURCE_PORT: u16 = 9000;
 const LOOKUP_PORT: u16 = 53;
 const SERVER_PORT: u16 = 8080;
 const AGENT_PORT: u16 = 8443;
@@ -20,6 +22,9 @@ impl Packet {
         // NOTE: Docker sends the name `db` to the name server of the host while the database is stopped.
         if self.port == LOOKUP_PORT {
             return self.asks_for_database;
+        }
+        if self.port == SOURCE_PORT {
+            return self.to.is_loopback();
         }
         let known_port = [DATABASE_PORT, SERVER_PORT, AGENT_PORT].contains(&self.port);
         is_local(self.to) && (known_port || !self.opens_connection)
@@ -68,7 +73,9 @@ fn each_captured_packet_is_checked() {
         12:00:00.8 eth0  Out IP 172.18.0.3.48 > 168.63.129.16.123: NTPv4, Client, length 48\n\
         12:00:00.9 eth0  Out IP 172.18.0.3.49 > 172.18.0.2.443: Flags [S], seq 1\n\
         12:00:01.0 eth0  Out IP6 fd00::3.50 > fd00::2.443: Flags [SEW], seq 1\n\
-        12:00:01.1 eth0  In  IP 168.63.129.16.53 > 172.18.0.3.44: 2 NXDomain 0/1/1 (106)\n";
+        12:00:01.1 eth0  In  IP 168.63.129.16.53 > 172.18.0.3.44: 2 NXDomain 0/1/1 (106)\n\
+        12:00:01.2 lo    In  IP 127.0.0.1.51 > 127.0.0.1.9000: Flags [S], seq 1\n\
+        12:00:01.3 eth0  Out IP 172.18.0.3.52 > 172.18.0.2.9000: Flags [S], seq 1\n";
     let expected: Vec<_> = packets(capture)
         .unwrap_or_default()
         .iter()
@@ -77,7 +84,7 @@ fn each_captured_packet_is_checked() {
     assert_eq!(
         expected,
         [
-            true, true, false, true, false, false, false, false, false, false, true
+            true, true, false, true, false, false, false, false, false, false, true, true, false
         ]
     );
     assert_eq!(

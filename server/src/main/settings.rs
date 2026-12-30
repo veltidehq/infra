@@ -2,6 +2,7 @@
 
 use std::env;
 use std::net::{Ipv6Addr, SocketAddr};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -10,6 +11,7 @@ use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use url::{Host, Url};
 
 use crate::secrets::MasterKey;
+use crate::vulndata;
 
 /// The parameters that sqlx knows. It ignores any other one, for example a misspelt `sslmode`, and logs its value.
 const DATABASE_PARAMETERS: [&str; 18] = [
@@ -38,6 +40,12 @@ const AGENT_PORT: u16 = 8443;
 /// The longest name that DNS permits.
 const HOST_LIMIT: usize = 253;
 
+const DATA_SOURCE: &str = "INFRA_DATA_SOURCE";
+const ANCHORE: &str = "https://grype.anchore.io/databases/v6/latest.json";
+/// Below the build output, so that a checkout never takes 4 GB of data for a source file.
+const DATA_FOLDER: &str = "target/vulnerability-data";
+const GRYPE: &str = "INFRA_GRYPE";
+
 pub struct Config {
     pub database: PgConnectOptions,
     pub listen: SocketAddr,
@@ -49,6 +57,7 @@ pub struct Config {
     pub agent_address: String,
     pub web: PathBuf,
     pub master_key: MasterKey,
+    pub data: vulndata::Settings,
 }
 
 /// A value that is no UTF-8 is wrong and not missing, so the check of the setting must see it.
@@ -70,6 +79,11 @@ pub fn read_config(setting: impl Fn(&str) -> Option<String>) -> Result<Config> {
         Path::is_file(&web.join("index.html")),
         "INFRA_WEB_DIR has no index.html; build the web interface first"
     );
+    let data = vulndata::Settings {
+        source: read_data_source(given(&setting, DATA_SOURCE))?,
+        folder: read_data_folder(given(&setting, "INFRA_DATA_DIR"))?,
+        grype: find_grype(given(&setting, GRYPE), setting("PATH"))?,
+    };
     Ok(Config {
         database,
         listen,
@@ -78,7 +92,58 @@ pub fn read_config(setting: impl Fn(&str) -> Option<String>) -> Result<Config> {
         agent_address,
         web,
         master_key: MasterKey::read(setting)?,
+        data,
     })
+}
+
+/// Compose gives an empty text for a setting that is not there.
+fn given(setting: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+    setting(name).filter(|value| !value.is_empty())
+}
+
+/// The address of the listing. Without TLS, anybody on the way could give other data with its own checksum.
+fn read_data_source(setting: Option<String>) -> Result<Url> {
+    let source = Url::parse(setting.as_deref().unwrap_or(ANCHORE))
+        .map_err(|_| anyhow!("{DATA_SOURCE} is not an address"))?;
+    ensure!(
+        source.scheme() == "https" || (source.scheme() == "http" && is_this_machine(&source)),
+        "{DATA_SOURCE} does not start with https://, which only an address of this machine can leave out"
+    );
+    // NOTE: Settings shows the address to everybody, so it must not have a secret.
+    ensure!(
+        source.username().is_empty()
+            && source.password().is_none()
+            && source.query().is_none()
+            && source.fragment().is_none(),
+        "{DATA_SOURCE} has a user, a password, a query or a fragment"
+    );
+    Ok(source)
+}
+
+/// The full path, because Grype starts in another folder.
+fn read_data_folder(setting: Option<String>) -> Result<PathBuf> {
+    let folder = setting.unwrap_or_else(|| DATA_FOLDER.to_owned());
+    std::path::absolute(folder).context("INFRA_DATA_DIR is not usable as a folder")
+}
+
+/// A path, or a name in `PATH`. NOTE: Grype starts without an environment, which a shim of mise needs.
+fn find_grype(setting: Option<String>, path: Option<String>) -> Result<PathBuf> {
+    let grype = setting.unwrap_or_else(|| "grype".to_owned());
+    let places = if grype.contains('/') {
+        vec![PathBuf::from(&grype)]
+    } else {
+        let folders = path.unwrap_or_default();
+        env::split_paths(&folders)
+            .map(|folder| folder.join(&grype))
+            .collect()
+    };
+    let is_program = |place: &PathBuf| {
+        let file = place.metadata();
+        file.is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+    };
+    let found = places.into_iter().find(is_program);
+    let found = found.with_context(|| format!("{GRYPE} names no program that can start"))?;
+    std::path::absolute(found).with_context(|| format!("{GRYPE} is not usable as a path"))
 }
 
 fn read_listen(
@@ -120,18 +185,21 @@ pub fn read_database(setting: &impl Fn(&str) -> Option<String>) -> Result<PgConn
     Ok(database)
 }
 
-/// The browser sends the session cookie only over https or to this machine, so each other address is useless.
-fn read_url(setting: Option<String>) -> Result<Url> {
-    let url = setting.unwrap_or_else(|| "http://127.0.0.1:8080".to_owned());
-    let url = Url::parse(&url).map_err(|_| anyhow!("INFRA_URL is not an address"))?;
-    let is_this_machine = match url.host() {
+fn is_this_machine(url: &Url) -> bool {
+    match url.host() {
         Some(Host::Domain(name)) => name == "localhost",
         Some(Host::Ipv4(address)) => address.is_loopback(),
         Some(Host::Ipv6(address)) => address.is_loopback(),
         None => false,
-    };
+    }
+}
+
+/// The browser sends the session cookie only over https or to this machine, so each other address is useless.
+fn read_url(setting: Option<String>) -> Result<Url> {
+    let url = setting.unwrap_or_else(|| "http://127.0.0.1:8080".to_owned());
+    let url = Url::parse(&url).map_err(|_| anyhow!("INFRA_URL is not an address"))?;
     ensure!(
-        url.scheme() == "https" || (url.scheme() == "http" && is_this_machine),
+        url.scheme() == "https" || (url.scheme() == "http" && is_this_machine(&url)),
         "INFRA_URL does not start with https://, which only an address of this machine can leave out"
     );
     ensure!(
@@ -204,6 +272,9 @@ mod tests {
             "DATABASE_URL" => Some("postgres://infra@localhost/infra?sslmode=require".to_owned()),
             "INFRA_WEB_DIR" => web.to_str().map(str::to_owned),
             secrets::KEY => Some(STANDARD.encode(key)),
+            GRYPE if !settings.iter().any(|(setting, _)| *setting == GRYPE) => {
+                Some("/bin/sh".to_owned())
+            }
             _ => {
                 let mut named = settings.iter().filter(|(setting, _)| *setting == name);
                 named.next().map(|(_, value)| (*value).to_owned())
@@ -283,6 +354,58 @@ mod tests {
         ] {
             let url = read_url(setting.map(str::to_owned)).unwrap();
             assert_eq!(url.origin().ascii_serialization(), expected);
+        }
+    }
+
+    #[test]
+    fn the_source_of_the_data_is_https_or_this_machine_and_has_no_secret() {
+        assert_eq!(config(&[]).unwrap().data.source.as_str(), ANCHORE);
+        let empty = config(&[(DATA_SOURCE, "")]).unwrap();
+        assert_eq!(empty.data.source.as_str(), ANCHORE);
+        for good in [
+            "https://data.example/grype/latest.json",
+            "http://127.0.0.1:9000/latest.json",
+            "http://localhost/latest.json",
+            "http://[::1]/latest.json",
+        ] {
+            let read = config(&[(DATA_SOURCE, good)]).unwrap();
+            assert_eq!(read.data.source.as_str(), good);
+        }
+        for bad in [
+            "http://data.example/hidden.json",
+            "http://10.0.0.1/hidden.json",
+            "https://hidden@data.example/latest.json",
+            "https://user:hidden@data.example/latest.json",
+            "https://data.example/latest.json?token=hidden",
+            "https://data.example/latest.json#hidden",
+            "ftp://127.0.0.1/hidden.json",
+            "file:///hidden.json",
+            "hidden",
+        ] {
+            let error = config(&[(DATA_SOURCE, bad)]).err().unwrap();
+            let error = format!("{error:#}");
+            assert!(error.contains(DATA_SOURCE), "{bad}: {error}");
+            assert!(!error.contains("hidden"), "{bad}: {error}");
+        }
+    }
+
+    #[test]
+    fn grype_is_a_path_or_a_name_in_path() {
+        let found = config(&[(GRYPE, "sh"), ("PATH", "/no-such-folder:/bin")]).unwrap();
+        assert_eq!(found.data.grype, Path::new("/bin/sh"));
+        assert_eq!(config(&[]).unwrap().data.grype, Path::new("/bin/sh"));
+        for (grype, path) in [
+            ("sh", ""),
+            ("", "/no-such-folder"),
+            ("/bin/no-hidden-program", "/bin"),
+            // A file that is no program, and a folder.
+            ("/etc/passwd", ""),
+            ("/bin", ""),
+        ] {
+            let error = config(&[(GRYPE, grype), ("PATH", path)]).err().unwrap();
+            let error = format!("{error:#}");
+            assert!(error.contains(GRYPE), "{grype}: {error}");
+            assert!(!error.contains("hidden"), "{grype}: {error}");
         }
     }
 

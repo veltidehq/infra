@@ -11,6 +11,7 @@ export type MachineList = components['schemas']['MachineList'];
 /** What the last good report of a Machine says. NOTE: each text in it is from the Machine, so show it only as text. */
 export type Inventory = components['schemas']['Inventory'];
 export type Report = NonNullable<Inventory['report']>;
+export type VulnerabilityData = components['schemas']['VulnerabilityData'];
 export type JoinProof = components['schemas']['JoinProof'];
 export type JoinProofList = components['schemas']['JoinProofList'];
 /** Has the proof itself. NOTE: keep it only in the panel that shows it, never in a storage or an address. */
@@ -196,6 +197,34 @@ const isReport = (data: unknown): data is Report =>
 const isInventory = (data: unknown): data is Inventory =>
 	isObject(data) && (data.report === null || isReport(data.report));
 
+const checkResults: Record<NonNullable<VulnerabilityData['last_check']>['result'], true> = {
+	activated: true,
+	current: true,
+	wrong_checksum: true,
+	incomplete: true,
+	from_the_future: true,
+	older: true,
+	unusable: true,
+	no_space: true,
+	unreachable: true,
+	address_refused: true,
+	failed: true
+};
+const isActiveData = (data: unknown) =>
+	isObject(data) &&
+	isTime(data.published_at) &&
+	Number.isInteger(data.seconds_since_publication) &&
+	typeof data.is_old === 'boolean' &&
+	typeof data.has_files === 'boolean';
+const isLastCheck = (data: unknown) =>
+	isObject(data) && isTime(data.ended_at) && isWordOf(checkResults, data.result);
+/** NOTE: a field that is missing is no `null`. Else a wrong answer would say that there is no data. */
+const isVulnerabilityData = (data: unknown): data is VulnerabilityData =>
+	isObject(data) &&
+	typeof data.source === 'string' &&
+	(data.active === null || isActiveData(data.active)) &&
+	(data.last_check === null || isLastCheck(data.last_check));
+
 const isJoinProof = (data: unknown): data is JoinProof =>
 	isObject(data) &&
 	typeof data.id === 'string' &&
@@ -245,6 +274,10 @@ export function getInventory(id: string): Promise<Answer<Inventory>> {
 		(signal) => client.GET('/api/v1/machines/{id}/inventory', { params, signal }),
 		isInventory
 	);
+}
+
+export function getVulnerabilityData(): Promise<Answer<VulnerabilityData>> {
+	return ask((signal) => client.GET('/api/v1/vulnerability-data', { signal }), isVulnerabilityData);
 }
 
 export function getJoinProofs(): Promise<Answer<JoinProofList>> {

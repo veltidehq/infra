@@ -22,7 +22,7 @@ pub struct Exception {
 }
 
 /// NOTE: a table for data that is no change by a person, for example the reports of an Agent, needs a row here.
-const EXCEPTIONS: [Exception; 11] = [
+const EXCEPTIONS: [Exception; 15] = [
     Exception {
         table: "access.local_accounts",
         change: "UPDATE",
@@ -88,6 +88,30 @@ const EXCEPTIONS: [Exception; 11] = [
         change: "DELETE",
         columns: &[],
         reason: "an absence that was in the future as a whole, because of a wrong clock",
+    },
+    Exception {
+        table: "vulndata.data_versions",
+        change: "INSERT",
+        columns: &[],
+        reason: "new data that the Server got by itself, which is no change by a person",
+    },
+    Exception {
+        table: "vulndata.data_versions",
+        change: "UPDATE",
+        columns: &["is_active", "activated_at"],
+        reason: "the end of the data before",
+    },
+    Exception {
+        table: "vulndata.last_check",
+        change: "INSERT",
+        columns: &[],
+        reason: "the first check of the source by the Server itself",
+    },
+    Exception {
+        table: "vulndata.last_check",
+        change: "UPDATE",
+        columns: &["ended_at", "result"],
+        reason: "each further check of the source",
     },
 ];
 

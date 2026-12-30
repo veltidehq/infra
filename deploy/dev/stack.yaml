@@ -103,6 +103,9 @@ spec:
             # Test data only: 32 zero bytes in base64. The dev loop gets it from here too.
             - name: INFRA_MASTER_KEY
               value: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+            # No test loads data from the internet, so nobody answers here. okteto.yaml has the real one for the dev loop.
+            - name: INFRA_DATA_SOURCE
+              value: http://127.0.0.1:1/latest.json
           ports:
             - containerPort: 8080
           readinessProbe:
@@ -116,9 +119,15 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
+          volumeMounts:
+            - name: vulnerability-data
+              mountPath: /var/lib/infra-data
           resources:
             requests:
               cpu: 100m
               memory: 128Mi
             limits:
               memory: 1Gi
+      volumes:
+        - name: vulnerability-data
+          emptyDir: {}

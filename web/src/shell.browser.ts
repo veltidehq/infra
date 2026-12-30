@@ -23,6 +23,7 @@ const allPaths = [
 	'/settings',
 	'/settings/joining',
 	'/settings/personal',
+	'/settings/vulnerability-data',
 	'/nothing-here'
 ];
 
@@ -55,6 +56,8 @@ test('each page has its sidebar name as the title and one summary sentence', asy
 	await expect(page).toHaveTitle('Personal - Settings - Infra');
 	await page.goto('/settings/joining');
 	await expect(page).toHaveTitle('Joining - Settings - Infra');
+	await page.goto('/settings/vulnerability-data');
+	await expect(page).toHaveTitle('Vulnerability Data - Settings - Infra');
 });
 
 test('Home does not say that this version cannot add a Machine', async ({ page }) => {
