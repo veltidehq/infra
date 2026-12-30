@@ -11,14 +11,13 @@ use std::fmt;
 use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 
-use axum::extract::Extension;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use reqwest::Url;
 use serde_json::json;
 use sqlx::PgPool;
+use url::Url;
 
 use crate::history::Reason;
 use crate::outbound::{self, Outbound};
@@ -158,11 +157,25 @@ impl IntoResponse for Error {
 
 /// The operations of this module below `/api/v1`. `httpapi` closes each one that its list does not open.
 pub fn api_routes(data: VulnerabilityData) -> Router<PgPool> {
-    Router::new()
-        .route("/vulnerability-data", get(answer::vulnerability_data))
-        .layer(Extension(data))
+    // NOTE: not an `Extension`, which CodeQL takes for a value of the browser, and then each path of the folder too.
+    let read = async move || answer::vulnerability_data(&data).await;
+    Router::new().route("/vulnerability-data", get(read))
 }
 
 /// Each value of each answer for a schema of the contract, for the test that compares the two.
 #[cfg(test)]
 pub use answer::answer_examples;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The download is the first large write, before Grype can say anything about the disk.
+    #[test]
+    fn a_full_disk_has_its_own_word() {
+        let word = |kind: ErrorKind| Error::from(io::Error::from(kind)).word();
+        assert_eq!(word(ErrorKind::StorageFull), "no_space");
+        assert_eq!(word(ErrorKind::QuotaExceeded), "no_space");
+        assert_eq!(word(ErrorKind::PermissionDenied), "failed");
+    }
+}

@@ -7,10 +7,10 @@ use std::time::Duration;
 use aws_lc_rs::digest::{Context, SHA256};
 use axum::http::StatusCode;
 use jiff::Timestamp;
-use reqwest::Url;
 use tokio::fs::File;
 use tokio::io::{AsyncWriteExt, BufWriter};
 use tokio::time::{sleep, timeout};
+use url::Url;
 
 use super::grype::Grype;
 use super::listing::{self, Listing};
@@ -58,26 +58,38 @@ fn wait_after(result: &Result<Checked, Error>) -> Duration {
     }
 }
 
+async fn repeat(check: impl AsyncFn() -> Result<Checked, Error>) -> Infallible {
+    loop {
+        let result = check().await;
+        sleep(wait_after(&result)).await;
+    }
+}
+
 impl VulnerabilityData {
     /// Checks the source at once and then again and again, until the program ends.
     pub async fn keep_current(&self) -> Infallible {
-        loop {
+        repeat(async || {
             let result = self.check().await;
-            let word = word_of(&result);
-            match &result {
-                Ok(_) => tracing::info!(result = word, "a check of the Vulnerability Data ended"),
-                Err(error) => {
-                    tracing::warn!(result = word, cause = %error, "a check of the Vulnerability Data gave no data");
-                }
+            self.end_check(&result).await;
+            result
+        })
+        .await
+    }
+
+    async fn end_check(&self, result: &Result<Checked, Error>) {
+        let word = word_of(result);
+        match result {
+            Ok(_) => tracing::info!(result = word, "a check of the Vulnerability Data ended"),
+            Err(error) => {
+                tracing::warn!(result = word, cause = %error, "a check of the Vulnerability Data gave no data");
             }
-            // No part of a check stays, for example after a full disk.
-            if let Err(error) = self.empty_work().await {
-                tracing::warn!(cause = %error, "the files of a check are still there");
-            }
-            if let Err(error) = self.save_check(word).await {
-                tracing::warn!(cause = %error, "the result of a check is not saved");
-            }
-            sleep(wait_after(&result)).await;
+        }
+        // No part of a check stays, for example after a full disk.
+        if let Err(error) = self.empty_work().await {
+            tracing::warn!(cause = %error, "the files of a check are still there");
+        }
+        if let Err(error) = self.save_check(word).await {
+            tracing::warn!(cause = %error, "the result of a check is not saved");
         }
     }
 
@@ -207,6 +219,10 @@ fn address_of(listing: &Url, file: &str) -> Url {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    use tokio::time::Instant;
+
     use super::*;
 
     #[test]
@@ -220,6 +236,25 @@ mod tests {
         ] {
             assert_eq!(wait_after(&result).as_secs(), 3600, "{result:?}");
         }
+    }
+
+    /// The clock of the test goes on by itself while nothing happens.
+    #[tokio::test(start_paused = true)]
+    async fn a_check_comes_again_and_again_and_sooner_without_an_answer() {
+        let begin = Instant::now();
+        let times = Mutex::new(Vec::new());
+        let check = async || {
+            let mut times = times.lock().unwrap();
+            times.push(begin.elapsed().as_secs());
+            match times.len() {
+                1 => Err(Error::Unreachable),
+                2 => Err(Error::WrongChecksum),
+                _ => Ok(Checked::Current),
+            }
+        };
+        let ends = timeout(Duration::from_secs(8000), repeat(check)).await;
+        assert!(ends.is_err());
+        assert_eq!(*times.lock().unwrap(), [0, 600, 4200, 7800]);
     }
 
     #[test]

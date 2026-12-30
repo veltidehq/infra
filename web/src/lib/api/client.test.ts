@@ -1,4 +1,4 @@
-// Test that the page takes only an answer with entries, proofs, Machines or an Inventory that it can show.
+// Test that the page takes only an answer with entries, proofs, Machines, an Inventory or Vulnerability Data that it can show.
 import { afterAll, expect, test, vi } from 'vitest';
 
 let page: unknown;
@@ -12,8 +12,14 @@ vi.stubGlobal(
 		}
 	}
 );
-const { createJoinProof, getHistoryPage, getInventory, getJoinProofs, getMachines } =
-	await import('./client');
+const {
+	createJoinProof,
+	getHistoryPage,
+	getInventory,
+	getJoinProofs,
+	getMachines,
+	getVulnerabilityData
+} = await import('./client');
 afterAll(() => vi.unstubAllGlobals());
 
 const entry = {
@@ -236,4 +242,40 @@ test.each([
 ])('the page refuses an Inventory with a wrong %s', async (field, value) => {
 	page = { report: { ...report, [field]: value } };
 	expect(await getInventory(machine.id)).toBeUndefined();
+});
+
+const activeData = {
+	published_at: '2026-12-30T06:20:26.000000Z',
+	seconds_since_publication: 3600,
+	is_old: false,
+	has_files: true
+};
+const vulnerabilityData = {
+	source: 'https://data.example/latest.json',
+	active: activeData,
+	last_check: { ended_at: '2026-12-30T07:20:26.000000Z', result: 'current' }
+};
+
+test.each([
+	['data and a check', {}],
+	['no data', { active: null }],
+	['no check', { active: null, last_check: null }]
+])('the page takes Vulnerability Data with %s', async (_, change) => {
+	page = { ...vulnerabilityData, ...change };
+	expect(await getVulnerabilityData()).toEqual({ data: page });
+});
+
+test.each([
+	['source', { source: null }],
+	['active', { active: undefined }],
+	['published_at', { active: { ...activeData, published_at: 'no time' } }],
+	['seconds_since_publication', { active: { ...activeData, seconds_since_publication: '1' } }],
+	['is_old', { active: { ...activeData, is_old: undefined } }],
+	['has_files', { active: { ...activeData, has_files: undefined } }],
+	['last_check', { last_check: undefined }],
+	['ended_at', { last_check: { ...vulnerabilityData.last_check, ended_at: null } }],
+	['result', { last_check: { ...vulnerabilityData.last_check, result: 'later' } }]
+])('the page refuses Vulnerability Data with a wrong %s', async (_, change) => {
+	page = { ...vulnerabilityData, ...change };
+	expect(await getVulnerabilityData()).toBeUndefined();
 });

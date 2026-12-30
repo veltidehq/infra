@@ -98,7 +98,8 @@
 		else if (refusal === 'replacement_not_open') await end(words.closed);
 		else {
 			failures += 1;
-			if (isYes) opened.hasLostYes = true;
+			// A person without the right did not lose an answer: Infra refused the Yes.
+			if (isYes && refusal !== 'signed_out' && refusal !== 'forbidden') opened.hasLostYes = true;
 		}
 		if (isAlive) opened.isEnding = isSending = false;
 	}

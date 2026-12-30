@@ -193,7 +193,9 @@ impl VirtualMachine {
     }
 
     pub fn copy_in(&self, file: &Path, inside: &str) -> TestResult {
-        let output = self.run(&format!("cat > {inside}"), &std::fs::read(file)?)?;
+        let content = std::fs::read(file)?;
+        // NOTE: not `cat`, because Docker sometimes loses the end of an input.
+        let output = self.run(&format!("head -c {} > {inside}", content.len()), &content)?;
         assert_ne!(output.status.code(), Some(NO_CONNECTION), "no connection");
         assert!(output.status.success(), "cannot write {inside}");
         Ok(())

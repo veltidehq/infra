@@ -115,9 +115,9 @@ async fn a_redirect_is_checked_as_the_first_address() {
     let port = server.port();
     let redirect = |to: &str| format!("http://{server}/to/{to}");
     let outbound = outbound(&[&[metadata(port)]]);
-    for to in ["http://169.254.169.254/", "http://metadata.example/"] {
-        let answer = get(&outbound, &redirect(to)).await;
-        assert_eq!(answer, Err(Error::AddressRefused), "{to}");
+    for host in ["169.254.169.254", "metadata.example"] {
+        let answer = get(&outbound, &redirect(&format!("http://{host}/"))).await;
+        assert_eq!(answer, Err(Error::AddressRefused), "{host}");
     }
     let good = redirect(&format!("http://{server}/hello"));
     assert_eq!(get(&outbound, &good).await, Ok("hello".to_owned()));
@@ -131,13 +131,14 @@ async fn a_redirect_is_checked_as_the_first_address() {
 /// The rule itself, because a test server with TLS would need an authority that this computer trusts.
 #[test]
 fn a_redirect_never_leaves_tls() {
-    let leaves = |from: &str, to: &str| {
+    let check = |from: &str, to: &str| {
         let (from, to): (Url, Url) = (from.parse().unwrap(), to.parse().unwrap());
-        leaves_tls(Some(&from), &to)
+        check_redirect(&[from], &to)
     };
-    assert!(leaves("https://a.example", "http://a.example"));
-    assert!(!leaves("https://a.example", "https://b.example"));
-    assert!(!leaves("http://a.example", "http://b.example"));
+    let refused = check("https://a.example", "http://a.example");
+    assert_eq!(refused, Err(Error::Unreachable));
+    assert_eq!(check("https://a.example", "https://b.example"), Ok(()));
+    assert_eq!(check("http://a.example", "http://b.example"), Ok(()));
 }
 
 #[tokio::test]
@@ -146,12 +147,9 @@ async fn a_failure_gives_only_a_general_reason() {
     let address = closed.local_addr().unwrap();
     drop(closed);
     let outbound = outbound(&[&[]]);
-    for address in [
-        format!("http://{address}/"),
-        "http://no.example/".to_owned(),
-    ] {
-        let answer = get(&outbound, &address).await;
-        assert_eq!(answer, Err(Error::Unreachable), "{address}");
+    for host in [address.to_string(), "no.example".to_owned()] {
+        let answer = get(&outbound, &format!("http://{host}/")).await;
+        assert_eq!(answer, Err(Error::Unreachable), "{host}");
     }
 }
 

@@ -1,6 +1,7 @@
 // Browser tests: a Yes to "Is this the new web-09?" that Infra saved, or not, and whose answer got lost.
 import type { Page } from '@playwright/test';
 import { type Server, answers, expect, expectSeen, test } from './built-interface';
+import { refuse } from './join-proofs';
 import { letTimePass } from './machines';
 import {
 	CONTINUED,
@@ -13,6 +14,7 @@ import {
 	title,
 	yes
 } from './replacement-question';
+import { refusals } from './server-answers';
 
 /** Infra saves this Yes, and the page gets no useful answer. */
 async function loseYes(page: Page, server: Server, id: string) {
@@ -87,4 +89,18 @@ test('a lost Yes for a Machine that somebody removed says that Infra did not fin
 	await letTimePass(page);
 	await expectSeen(page.getByText('Infra did not find this.'));
 	expect(server.machines.continuations).toHaveLength(2);
+});
+
+test('a refused Yes is no lost one, so the page does not send it again', async ({
+	page,
+	server
+}) => {
+	const { one } = await open(page, server);
+	server.machines.continueAnswer = refuse(refusals.forbidden);
+	await yes(page).click();
+	await expect(alert(page)).toHaveCount(1);
+	server.machines.remove(one.id);
+	await letTimePass(page);
+	await expectSeen(page.getByText('Infra did not find this.'));
+	expect(server.machines.continuations).toHaveLength(1);
 });

@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::Extension;
 use serde::Serialize;
 use sqlx::FromRow;
 use tokio::time::timeout;
@@ -56,10 +55,8 @@ pub struct Answer {
     last_check: Option<LastCheck>,
 }
 
-pub async fn vulnerability_data(
-    Extension(data): Extension<VulnerabilityData>,
-) -> Result<Json<Answer>, Error> {
-    let answer = timeout(ANSWER_LIMIT, read(&data)).await;
+pub async fn vulnerability_data(data: &VulnerabilityData) -> Result<Json<Answer>, Error> {
+    let answer = timeout(ANSWER_LIMIT, read(data)).await;
     let answer = answer.map_err(|_| Error::Database("no answer in time".to_owned()))?;
     Ok(Json(answer?))
 }

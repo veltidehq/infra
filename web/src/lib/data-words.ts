@@ -17,7 +17,7 @@ export const dataWords = {
 	firstCheck: 'The first check runs now.',
 	noData: 'None. Nothing is assessed.',
 	lost: 'The files are missing on this Server.',
-	/** From 7 days on. Counted from the publication, because a download today can bring old data. */
+	/** After 7 days. Counted from the publication, because a download today can bring old data. */
 	old: (seconds: number) =>
 		`The data is ${Math.floor(seconds / DAY)} days old. Newer vulnerabilities are missing here.`,
 	failed: 'Infra cannot show its Vulnerability Data.',

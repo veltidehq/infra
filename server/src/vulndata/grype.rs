@@ -166,6 +166,9 @@ mod tests {
         assert_eq!(word(Some(1), "unable to open the database"), "unusable");
         assert_eq!(word(Some(2), "fatal error: out of memory"), "failed");
         assert_eq!(word(None, ""), "failed");
+        for error in [program::Error::TooSlow, program::Error::TooMuchOutput] {
+            assert_eq!(error_of(error).word(), "failed");
+        }
         for words in [
             "write a: no space left on device",
             "database or disk is full (13)",

@@ -175,19 +175,26 @@ impl Machine {
         let proxy = ["HTTPS_PROXY=http://127.0.0.1:1", "NO_PROXY=", "no_proxy="];
         // NOTE: never with `input`, which can be a proof.
         println!("in the container: {command:?}");
+        // Without an input, a lost output is not possible either: Podman loses the one of a command that does not read.
+        let (mode, stdin) = if input.is_empty() {
+            (&["exec"][..], Stdio::null())
+        } else {
+            (&["exec", "--interactive"][..], Stdio::piped())
+        };
         let mut run = Command::new("docker")
-            .args(["exec", "--interactive", "--user", user])
+            .args(mode)
+            .args(["--user", user])
             .args(proxy.iter().flat_map(|one| ["--env", one]))
             .arg(&self.0)
             .args(command)
-            .stdin(Stdio::piped())
+            .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        let mut stdin = run.stdin.take().ok_or("no standard input")?;
-        // A command that stops before it reads leaves a closed input, which is no failure here.
-        let _ = stdin.write_all(input.as_bytes());
-        drop(stdin);
+        if let Some(mut stdin) = run.stdin.take() {
+            // A command that stops before it reads leaves a closed input, which is no failure here.
+            let _ = stdin.write_all(input.as_bytes());
+        }
         Ok(run.wait_with_output()?)
     }
 
@@ -207,8 +214,10 @@ impl Machine {
     }
 
     /// Replaces the content of a file and keeps its mode.
+    /// NOTE: the command counts, because Docker sometimes loses the end of an input, and `cat` then waits for it without an end.
     pub fn write(&self, path: &str, content: &str) -> TestResult {
-        let output = self.run("root", &["sh", "-c", &format!("cat > {path}")], content)?;
+        let command = format!("head -c {} > {path}", content.len());
+        let output = self.run("root", &["sh", "-c", &command], content)?;
         assert!(output.status.success(), "cannot write {path}");
         Ok(())
     }

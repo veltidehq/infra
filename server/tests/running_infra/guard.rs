@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 
 use super::TestResult;
 use crate::contract;
@@ -188,15 +188,17 @@ const WITHOUT_GUARD: &str =
 /// Watches each table that the database has now. Call it when the Server ran its migrations.
 pub async fn install(pool: &PgPool) -> TestResult {
     assert!(GUARD.contains(&format!("'{TEST_CONNECTION}'")));
-    sqlx::raw_sql(GUARD).execute(pool).await?;
+    // One transaction, because the Server writes at once: a change between the two would look like one without its exception.
+    let mut transaction = pool.begin().await?;
+    sqlx::raw_sql(GUARD).execute(&mut *transaction).await?;
     for exception in &EXCEPTIONS {
-        permit(pool, exception).await?;
+        permit(&mut *transaction, exception).await?;
     }
-    Ok(())
+    Ok(transaction.commit().await?)
 }
 
 /// Adds an exception for this database only, for a test that plants such a change.
-pub async fn permit(pool: &PgPool, exception: &Exception) -> TestResult {
+pub async fn permit(database: impl PgExecutor<'_>, exception: &Exception) -> TestResult {
     assert!(!exception.reason.is_empty(), "an exception has a reason");
     let columns: Vec<String> = exception
         .columns
@@ -208,7 +210,7 @@ pub async fn permit(pool: &PgPool, exception: &Exception) -> TestResult {
         .bind(exception.change)
         .bind(columns)
         .bind(exception.reason)
-        .execute(pool)
+        .execute(database)
         .await?;
     Ok(())
 }

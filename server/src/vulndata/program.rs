@@ -15,6 +15,8 @@ use tokio::time::timeout;
 /// The command of `infra-server` that limits its own memory and then becomes the program.
 /// NOTE: std has no safe way to do it between the start of a process and its program.
 pub const RUN_LIMITED: &str = "run-limited";
+/// The largest file that a program may write: four times the database of today.
+const FILE_LIMIT: u64 = 16 << 30;
 /// How much of the end of the standard error stays.
 const LAST_WORDS: usize = 4096;
 
@@ -119,17 +121,19 @@ async fn read_last_words(mut errors: impl AsyncRead + Unpin) -> Result<String, E
     }
 }
 
-/// The other side of `run`: takes the limit for its memory and becomes the program. Only a failure comes back, as its words.
+/// The other side of `run`: takes the limits for its memory and its files, and becomes the program. Only a failure comes back, as its words.
 pub fn become_program(memory: &OsStr, program: &OsStr, arguments: &[OsString]) -> String {
     let Some(memory) = memory.to_str().and_then(|memory| memory.parse().ok()) else {
         return "the limit for the memory is no number".to_owned();
     };
-    let limit = Rlimit {
-        current: Some(memory),
-        maximum: Some(memory),
-    };
-    if let Err(error) = setrlimit(Resource::As, limit) {
-        return format!("the limit for the memory does not work: {error}");
+    for (resource, most) in [(Resource::As, memory), (Resource::Fsize, FILE_LIMIT)] {
+        let limit = Rlimit {
+            current: Some(most),
+            maximum: Some(most),
+        };
+        if let Err(error) = setrlimit(resource, limit) {
+            return format!("the limit for {resource:?} does not work: {error}");
+        }
     }
     let error = std::process::Command::new(program).args(arguments).exec();
     format!("{} does not start: {error}", program.display())

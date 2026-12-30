@@ -206,9 +206,9 @@ Infra uses the database of [Grype](https://github.com/anchore/grype), unchanged.
 - **The published checksum is no signature.** It finds a file that is damaged or not complete. HTTPS protects the way to the source, so whoever controls the source controls the data.
 - **Old data** still works. After 7 days, counted from the publication, Settings says that newer vulnerabilities are missing.
 - **Disk:** one version needs about 4 GB. While the Server changes to a new one, it needs about 9 GB, so give the folder 12 GB. In the Compose file, this is the volume `vulnerability-data`. It needs no backup: when it is lost, the Server gets the same or newer data again.
-- **Network:** the Server connects to `grype.anchore.io` with HTTPS, about 250 MB for each new version. It uses no HTTP proxy, because it connects only to an address that it checked itself. It never connects to a link-local address or to the metadata service of a cloud, also not after a redirect.
-- **Your own copy:** set `INFRA_DATA_SOURCE` to the address of a listing on your web server. Copy `latest.json` and the file that it names from <https://grype.anchore.io/databases/v6/latest.json> into one folder there, the listing last.
-- **Grype gets no data from outside:** it runs without a network request, without the environment of the Server, and with limits for time, memory (4 GiB of address space) and output.
+- **Network:** the Server connects to `grype.anchore.io` with HTTPS, about 250 MB for each new version. It uses no HTTP proxy, because it connects only to an address that it checked itself. It never connects to a link-local address or to the metadata service of a cloud, also not after a redirect. It cannot recognise such an address behind a NAT64 gateway with a prefix of its own, so a firewall must stop it there.
+- **Your own copy:** set `INFRA_DATA_SOURCE` to the address of a listing on your web server. Copy `latest.json` and the file that it names from <https://grype.anchore.io/databases/v6/latest.json> into one folder there, the listing last. The Server must trust the certificate of the web server, from the certificate authorities of its system.
+- **Grype gets no data from outside:** it runs without a network request, without the environment of the Server, and with limits for time, memory (4 GiB of address space), output and the size of a file (16 GiB).
 - **The History has no entry for new data,** because no person makes it.
 
 ### The History
@@ -242,7 +242,7 @@ Put a proxy with HTTPS before Infra, and set `INFRA_URL` to its address, for exa
 
 ### Without a container
 
-To run the Server without a container, build the interface (`npm ci && npm run build` in `web/`) and start `cargo run --locked --package infra-server` with these settings. For the password, add `-- set-password` to the same command; it needs only the database settings, and no master key.
+To run the Server without a container, build the interface (`npm ci && npm run build` in `web/`), install Grype 0.124.0 (`mise install` does it) and start `cargo run --locked --package infra-server` with these settings. For the password, add `-- set-password` to the same command; it needs only the database settings, and no master key. The Server then loads [the Vulnerability Data](#vulnerability-data), which needs 12 GB of disk. To work without it, set `INFRA_DATA_SOURCE=http://127.0.0.1:1/latest.json`, where nobody answers.
 
 | Setting | Meaning | Default |
 | --- | --- | --- |

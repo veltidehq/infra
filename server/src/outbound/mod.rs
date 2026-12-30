@@ -44,17 +44,21 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-impl From<reqwest::Error> for Error {
-    fn from(error: reqwest::Error) -> Self {
-        let mut cause = error.source();
-        while let Some(error) = cause {
-            if let Some(refusal) = error.downcast_ref::<Self>() {
-                return *refusal;
-            }
-            cause = error.source();
+/// The general reason. Only the log gets the cause, without the address, which can have a secret.
+fn reason_of(error: reqwest::Error) -> Error {
+    let error = error.without_url();
+    let mut causes = error.to_string();
+    let mut reason = Error::Unreachable;
+    let mut next = error.source();
+    while let Some(cause) = next {
+        causes = format!("{causes}: {cause}");
+        if let Some(refusal) = cause.downcast_ref::<Error>() {
+            reason = *refusal;
         }
-        Self::Unreachable
+        next = cause.source();
     }
+    tracing::warn!(cause = causes, "a request of the Server failed");
+    reason
 }
 
 #[derive(Clone)]
@@ -86,7 +90,8 @@ impl Outbound {
 
     pub async fn get(&self, address: &Url) -> Result<Response, Error> {
         check_literal(address)?;
-        Ok(Response(self.0.get(address.clone()).send().await?))
+        let sent = self.0.get(address.clone()).send().await;
+        Ok(Response(sent.map_err(reason_of)?))
     }
 }
 
@@ -102,23 +107,24 @@ impl Response {
 
     /// `None` at the end. An answer that is shorter than its length is an error.
     pub async fn chunk(&mut self) -> Result<Option<Bytes>, Error> {
-        Ok(self.0.chunk().await?)
+        self.0.chunk().await.map_err(reason_of)
     }
 }
 
 fn follow(attempt: Attempt<'_>) -> reqwest::redirect::Action {
-    let previous = attempt.previous();
-    if previous.len() > MOST_REDIRECTS || leaves_tls(previous.last(), attempt.url()) {
-        return attempt.error(Error::Unreachable);
-    }
-    match check_literal(attempt.url()) {
+    match check_redirect(attempt.previous(), attempt.url()) {
         Ok(()) => attempt.follow(),
         Err(refusal) => attempt.error(refusal),
     }
 }
 
-fn leaves_tls(from: Option<&Url>, to: &Url) -> bool {
-    from.is_some_and(|from| from.scheme() == "https") && to.scheme() != "https"
+/// `previous` has each address before `to`, the first one first.
+fn check_redirect(previous: &[Url], to: &Url) -> Result<(), Error> {
+    let has_tls = previous.last().is_some_and(|from| from.scheme() == "https");
+    if previous.len() > MOST_REDIRECTS || (has_tls && to.scheme() != "https") {
+        return Err(Error::Unreachable);
+    }
+    check_literal(to)
 }
 
 /// An address without a name, for which nobody asks the lookup.

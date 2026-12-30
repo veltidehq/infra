@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use super::{Error, VulnerabilityData};
 
-/// Below the folder of a version, where Grype looks for it.
-const DATABASE: &str = "6/vulnerability.db";
+/// What Grype needs below the folder of a version. It refuses the database without the other file.
+const FILES: [&str; 2] = ["6/vulnerability.db", "6/import.json"];
 
 const ACTIVE: &str = "SELECT checksum,
         to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
@@ -56,7 +56,7 @@ impl VulnerabilityData {
     }
 
     pub(super) async fn has_files(&self, checksum: &str) -> bool {
-        has_database(&self.files_of(checksum)).await
+        has_all_files(&self.files_of(checksum)).await
     }
 
     /// Removes the files of each version that is not active, and those of a check that stopped in the middle.
@@ -67,8 +67,14 @@ impl VulnerabilityData {
         let mut folders = fs::read_dir(&versions).await?;
         while let Some(folder) = folders.next_entry().await? {
             let is_active = active.is_some_and(|active| folder.file_name() == active);
-            if !is_active || !has_database(&folder.path()).await {
+            if is_active && has_all_files(&folder.path()).await {
+                continue;
+            }
+            // Something else can put a file here, and it must not stop each check.
+            if folder.file_type().await?.is_dir() {
                 fs::remove_dir_all(folder.path()).await?;
+            } else {
+                fs::remove_file(folder.path()).await?;
             }
         }
         Ok(())
@@ -91,10 +97,9 @@ impl VulnerabilityData {
         published_at: Timestamp,
     ) -> Result<(), Error> {
         // Else a crash of the computer can leave an active version with a part of its files.
-        fs::File::open(files.join(DATABASE))
-            .await?
-            .sync_all()
-            .await?;
+        for file in FILES.into_iter().chain(["6"]) {
+            fs::File::open(files.join(file)).await?.sync_all().await?;
+        }
         let place = self.files_of(checksum);
         fs::rename(files, &place).await?;
         if let Some(parent) = place.parent() {
@@ -106,7 +111,10 @@ impl VulnerabilityData {
         let activation = sqlx::query(ACTIVATE).bind(Uuid::now_v7()).bind(checksum);
         let activation = activation.bind(published_at.to_string());
         activation.execute(&mut *transaction).await?;
-        Ok(transaction.commit().await?)
+        transaction.commit().await?;
+        // The History has no entry for it, so only this line says when each version came.
+        tracing::info!(checksum, %published_at, "new Vulnerability Data is active");
+        Ok(())
     }
 
     pub(super) async fn save_check(&self, result: &str) -> Result<(), Error> {
@@ -116,7 +124,12 @@ impl VulnerabilityData {
     }
 }
 
-async fn has_database(folder: &Path) -> bool {
-    let file = fs::metadata(folder.join(DATABASE)).await;
-    file.is_ok_and(|file| file.is_file())
+async fn has_all_files(folder: &Path) -> bool {
+    for file in FILES {
+        let file = fs::metadata(folder.join(file)).await;
+        if !file.is_ok_and(|file| file.is_file()) {
+            return false;
+        }
+    }
+    true
 }

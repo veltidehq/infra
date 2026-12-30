@@ -34,19 +34,24 @@ async fn send(test: &str, port: u16, request: Request) -> Response {
 }
 
 /// The routes of one Server with its own limit of refusals, and a database at `port` of this machine.
+/// Nothing here starts a check.
+fn vulnerability_data(pool: &PgPool) -> VulnerabilityData {
+    // Another test of this process can have installed it before, and no route here needs a request.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let settings = vulndata::Settings {
+        source: "http://127.0.0.1:1/latest.json".parse().unwrap(),
+        folder: "/no-such-folder".into(),
+        grype: "/bin/false".into(),
+    };
+    VulnerabilityData::new(pool.clone(), settings, "/bin/false".into()).unwrap()
+}
+
 fn server(web: &Path, port: u16) -> Router {
     let url = format!("postgres://infra:hidden@127.0.0.1:{port}/infra");
     let (_state, has_lock) = watch::channel(true);
     let pool = PgPool::connect_lazy(&url).unwrap();
     let origin = HeaderValue::from_static(INFRA);
-    // Another test of this process can have installed it before, and no route here needs a request.
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let settings = vulndata::Settings {
-        source: "http://127.0.0.1:1/latest.json".parse().unwrap(),
-        folder: web.join("data"),
-        grype: "/bin/false".into(),
-    };
-    let data = VulnerabilityData::new(pool.clone(), settings, "/bin/false".into()).unwrap();
+    let data = vulnerability_data(&pool);
     let agent_address = "infra.example:8443".to_owned();
     router(
         pool,
@@ -395,17 +400,19 @@ async fn a_refusal_ends_in_time_when_the_database_is_away_or_silent() {
 /// The session is planted, so the only question to the database at `port` is the one of the operation itself.
 fn api_for_administrator(port: u16) -> Router {
     let url = format!("postgres://infra@127.0.0.1:{port}/infra");
+    let pool = PgPool::connect_lazy(&url).unwrap();
     let administrator = || Session::planted(vec![access::Role::Administrator], true);
     api(
         access::api_routes()
             .merge(history::api_routes())
             .merge(machines::api_routes("infra.example:8443".to_owned()))
             .merge(inventory::api_routes())
-            .merge(actions::api_routes()),
+            .merge(actions::api_routes())
+            .merge(vulndata::api_routes(vulnerability_data(&pool))),
         &OPERATIONS,
         move |_| async move { Ok(administrator()) },
         async |_| {},
-        PgPool::connect_lazy(&url).unwrap(),
+        pool,
         HeaderValue::from_static(INFRA),
         TaskTracker::new(),
     )
@@ -418,6 +425,7 @@ async fn an_operation_ends_in_time_when_the_database_goes_silent_after_the_sessi
     for (method, path) in [
         (Method::DELETE, CURRENT),
         (Method::GET, "/api/v1/history-entries"),
+        (Method::GET, "/api/v1/vulnerability-data"),
     ] {
         let start = tokio::time::Instant::now();
         let request = api_request(method, path, &[INFRA], None);

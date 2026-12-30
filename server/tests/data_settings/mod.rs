@@ -47,7 +47,7 @@ fn a_program_with_a_limit_cannot_take_more_memory() -> TestResult {
     let takes = |size: u64| {
         format!("/usr/bin/head -c {size} /dev/zero | /usr/bin/tail -c {size} | /usr/bin/wc -c")
     };
-    let (limit, few, many) = ((512 * MIB).to_string(), 8 * MIB, 700 * MIB);
+    let (limit, few, many) = ((128 * MIB).to_string(), 8 * MIB, 160 * MIB);
     let output = limited(&limit, "/bin/sh", &["-c", &takes(few)])?;
     let said = String::from_utf8_lossy(&output.stdout);
     assert_eq!(said.trim(), few.to_string(), "{output:?}");
@@ -55,9 +55,19 @@ fn a_program_with_a_limit_cannot_take_more_memory() -> TestResult {
     let said = String::from_utf8_lossy(&output.stdout);
     assert_ne!(said.trim(), many.to_string(), "the limit does nothing");
     // The control: without a small limit, the same program works.
-    let output = limited(&(8192 * MIB).to_string(), "/bin/sh", &["-c", &takes(many)])?;
+    let output = limited(&(4096 * MIB).to_string(), "/bin/sh", &["-c", &takes(many)])?;
     let said = String::from_utf8_lossy(&output.stdout);
     assert_eq!(said.trim(), many.to_string(), "{output:?}");
+    Ok(())
+}
+
+/// A small archive can become a very large file, on the disk of the database too.
+#[test]
+fn a_program_has_a_limit_for_its_files() -> TestResult {
+    let output = limited(&(512 * MIB).to_string(), "/bin/bash", &["-c", "ulimit -f"])?;
+    // bash counts in KiB.
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(said.trim(), (16 * 1024 * 1024).to_string(), "{output:?}");
     Ok(())
 }
 
