@@ -256,6 +256,12 @@ fn each_old_version_has_what_it_needs() {
             None,
             json!({"needs": "no_safe_restart", "services": [], "others": ["a process"], "is_old_kernel": false})
         ),
+        // Somebody removed it, and a process still uses it.
+        row(
+            "gone",
+            Some("1"),
+            json!({"needs": "no_safe_restart", "services": [], "others": ["a process"], "is_old_kernel": false})
+        ),
         row(
             "libc6",
             Some("0"),

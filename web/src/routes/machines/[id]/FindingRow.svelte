@@ -6,15 +6,29 @@
 	import ExploitedText from '#lib/shell/ExploitedText.svelte';
 	import Severity from '#lib/shell/Severity.svelte';
 	import StatusChip from '#lib/shell/StatusChip.svelte';
-	import { shortDayInWords } from '#lib/text.js';
+	import { chipInWords, hasEnded, noteInWords, stateIcons } from '#lib/state-words.js';
 
 	interface Props {
 		finding: Finding;
 		/** The source package. Without it, the row is below something that already names the package. */
 		source?: string;
+		/** The name of the Machine, for the reason why nothing confirms a fix. */
+		machine?: string;
 	}
-	let { finding, source }: Props = $props();
+	let { finding, source, machine = '' }: Props = $props();
+	const note = $derived(noteInWords(finding, machine));
+	const isNow = $derived(!hasEnded(finding.state));
 </script>
+
+{#snippet packages(label: string, all: Finding['packages'])}
+	{#if all.length}
+		<p class="mt-1.5 text-meta text-text-2">
+			{label}
+			{#each all as { name, version }, place (place)}
+				{place ? ', ' : ''}{name} <span class="font-mono text-mono-small">{version}</span>{/each}
+		</p>
+	{/if}
+{/snippet}
 
 <!-- A show of more rows gives the focus to the first new one. -->
 <li tabindex="-1" class="border-t border-rule py-row-y-wide first:border-t-0 wrap-anywhere">
@@ -27,21 +41,15 @@
 		{#if finding.score !== null}<span>{words.score(finding.score)}</span>{/if}
 		{#if finding.is_exploited}<ExploitedText />{/if}
 		{#if source !== undefined}
-			{#if finding.restart}
-				<StatusChip icon="restart" words={restartWords.state} />
-				<span class="min-w-0">{restartInWords(finding.restart)}</span>
-			{:else}
-				<span>{words.fixes[finding.fix]}</span>
-				<StatusChip icon="open" words={words.openSince(shortDayInWords(finding.open_since))} />
-			{/if}
+			{#if finding.fix && !finding.restart}<span>{words.fixes[finding.fix]}</span>{/if}
+			<StatusChip icon={stateIcons[finding.state]} words={chipInWords(finding)} />
+			{#if finding.restart}<span class="min-w-0">{restartInWords(finding.restart)}</span>{/if}
+			{#if note}<span class="min-w-0">{note}</span>{/if}
 		{/if}
 	</p>
 	{#if source !== undefined}
-		<p class="mt-1.5 text-meta text-text-2">
-			{words.installed}
-			{#each finding.packages as { name, version }, place (place)}
-				{place ? ', ' : ''}{name} <span class="font-mono text-mono-small">{version}</span>{/each}
-		</p>
+		{@render packages(isNow ? words.installed : words.vulnerable, finding.packages)}
+		{@render packages(words.removedPackages, finding.removed_packages)}
 		{#if finding.old_versions.length}
 			<p class="mt-1.5 text-meta text-text-2">
 				{restartWords.stillInUse}

@@ -5,12 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use super::evaluate::{Findings, Named};
+use super::confirmation::Confirmation;
+use super::finding::{Findings, Named};
 use super::fix::Fix;
 use super::groups::{Cursor, Group, MOST_ROWS, OfGroup, Shown, groups, page};
 use super::lists::Entry;
 use super::saved::SavedUpdate;
+use super::state::{FindingState, NOW};
 use crate::inventory::{PackageLists, Restart};
+use crate::machines::Wait;
 use crate::vulndata::Severity;
 
 #[derive(Serialize)]
@@ -19,10 +22,15 @@ pub struct Finding<'a> {
     severity: &'static str,
     score: Option<f64>,
     is_exploited: bool,
-    fix: Fix,
+    /// `None` for a Finding that ended.
+    fix: Option<Fix>,
     state: &'static str,
-    open_since: &'a str,
+    since: &'a str,
+    came_back: bool,
+    /// `None` for each Finding that is not Fixed.
+    confirmation: Option<Confirmation>,
     packages: Vec<&'a Named>,
+    removed_packages: BTreeSet<&'a Named>,
     /// `None` for a Finding that is open.
     restart: Option<Restart>,
     /// The ones that somebody knows.
@@ -31,6 +39,8 @@ pub struct Finding<'a> {
 
 #[derive(Serialize)]
 pub struct Groups<'a> {
+    fixed_count: usize,
+    confirmed_count: usize,
     groups: Vec<ShownGroup<'a>>,
 }
 
@@ -92,7 +102,7 @@ pub struct Update<'a> {
 impl Fixes {
     fn of(shown: &[Shown]) -> Self {
         let mut fixes = Self::default();
-        for one in shown {
+        for one in shown.iter().filter(|one| !one.finding.state.has_ended()) {
             fixes.add(one.finding.fix, 1);
         }
         fixes
@@ -137,13 +147,14 @@ pub const fn word_of(severity: Severity) -> &'static str {
     }
 }
 
-impl<'a> From<Shown<'a>> for Finding<'a> {
-    fn from(
+impl<'a> Finding<'a> {
+    fn of(
         Shown {
             id,
             finding,
             of_source,
         }: Shown<'a>,
+        wait: &Wait,
     ) -> Self {
         // A package with two old versions in use is there two times.
         let packages: BTreeSet<_> = of_source.installed_of(finding).collect();
@@ -152,10 +163,13 @@ impl<'a> From<Shown<'a>> for Finding<'a> {
             severity: word_of(finding.severity),
             score: finding.score,
             is_exploited: finding.is_exploited,
-            fix: finding.fix,
-            state: finding.fix.state().word(),
-            open_since: &finding.open_since,
+            fix: (!finding.state.has_ended()).then_some(finding.fix),
+            state: finding.state.word(),
+            since: &finding.since,
+            came_back: finding.came_back,
+            confirmation: Confirmation::of(finding, wait),
             packages: packages.into_iter().collect(),
+            removed_packages: of_source.removed_of(finding).collect(),
             restart: of_source.restart_of(finding),
             old_versions: of_source.old_versions_of(finding).collect(),
         }
@@ -163,13 +177,14 @@ impl<'a> From<Shown<'a>> for Finding<'a> {
 }
 
 /// All of them, or nothing when they are pages of their own.
-fn few<'a>(shown: Vec<Shown<'a>>) -> Option<Vec<Finding<'a>>> {
+fn few<'a>(shown: Vec<Shown<'a>>, wait: &Wait) -> Option<Vec<Finding<'a>>> {
     let are_few = shown.len() <= MOST_ROWS;
-    are_few.then(|| shown.into_iter().map(Finding::from).collect())
+    let shown = shown.into_iter();
+    are_few.then(|| shown.map(|one| Finding::of(one, wait)).collect())
 }
 
-impl<'a> From<OfGroup<'a>> for ShownGroup<'a> {
-    fn from(OfGroup { group, packages }: OfGroup<'a>) -> Self {
+impl<'a> ShownGroup<'a> {
+    fn of(OfGroup { group, packages }: OfGroup<'a>, wait: &Wait) -> Self {
         let of_package = |(source_package, shown): (&'a str, Vec<Shown<'a>>)| {
             let mut packages: Vec<&Named> = Vec::new();
             for one in &shown {
@@ -182,7 +197,7 @@ impl<'a> From<OfGroup<'a>> for ShownGroup<'a> {
                 count: shown.len(),
                 fixes: Fixes::of(&shown),
                 packages,
-                findings: few(shown),
+                findings: few(shown, wait),
             }
         };
         Self {
@@ -193,20 +208,32 @@ impl<'a> From<OfGroup<'a>> for ShownGroup<'a> {
     }
 }
 
-pub fn groups_answer(findings: &Findings) -> Groups<'_> {
-    let groups = groups(findings).into_iter().map(ShownGroup::from);
+/// `wait` is how far the Machine is with the 24 hours after a fix.
+pub fn groups_answer<'a>(
+    findings: &'a Findings,
+    states: &[FindingState],
+    wait: &Wait,
+) -> Groups<'a> {
+    let groups = groups(findings, states).into_iter();
+    let count = |state| {
+        let all = findings.values().flat_map(|one| one.findings.values());
+        all.filter(|one| one.state == state).count()
+    };
     Groups {
-        groups: groups.collect(),
+        fixed_count: count(FindingState::Fixed),
+        confirmed_count: count(FindingState::Confirmed),
+        groups: groups.map(|one| ShownGroup::of(one, wait)).collect(),
     }
 }
 
 pub fn page_answer<'a>(
     shown: impl IntoIterator<Item = Shown<'a>>,
     cursor: Option<&Cursor>,
+    wait: &Wait,
 ) -> FindingPage<'a> {
     let (page, next_cursor) = page(shown, cursor);
     FindingPage {
-        findings: page.into_iter().map(Finding::from).collect(),
+        findings: page.into_iter().map(|one| Finding::of(one, wait)).collect(),
         next_cursor,
     }
 }
@@ -218,7 +245,7 @@ pub fn closed_by<'a>(
     list: &[Entry],
 ) -> Vec<Shown<'a>> {
     let of_source = findings.get(&update.source_package);
-    let shown = of_source.into_iter().flat_map(|one| one.shown());
+    let shown = of_source.into_iter().flat_map(|one| one.shown(NOW));
     // The lists are in the order of the IDs.
     let is_closed = |id: &str| list.binary_search_by(|one| one.id.as_str().cmp(id)).is_ok();
     shown.filter(|one| is_closed(one.id)).collect()
@@ -244,7 +271,7 @@ pub fn updates_answer<'a>(
             findings: if one.finding_count > MOST_ROWS {
                 None
             } else {
-                few(closed())
+                few(closed(), &Wait::default())
             },
         }
     };

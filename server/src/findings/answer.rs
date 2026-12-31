@@ -11,6 +11,7 @@ use sqlx::types::Json as Stored;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use super::filter::OfMachine;
 use super::forms::{closed_by, groups_answer, page_answer, updates_answer};
 use super::groups::{Cursor, Group, MOST_ROWS};
 use super::lists::Entry;
@@ -19,7 +20,7 @@ use super::saved::SavedUpdate;
 use super::{Error, in_time};
 use crate::history::Scope;
 use crate::inventory;
-use crate::machines;
+use crate::machines::{self, Wait};
 
 // All reads of one answer see the same evaluation, also when the next one ends between them.
 pub const ONE_MOMENT: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY";
@@ -28,7 +29,16 @@ const LISTS: &str = "SELECT id, findings FROM findings.lists WHERE id = ANY ($1)
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Chosen {
+    #[serde(default)]
+    state: OfMachine,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OfFindings {
+    #[serde(default)]
+    state: OfMachine,
     source_package: String,
     group: Group,
     cursor: Option<String>,
@@ -53,6 +63,15 @@ async fn read_known(pool: &PgPool, id: Result<Path<String>, PathRejection>) -> R
 
 fn read_cursor(cursor: Option<&String>) -> Result<Option<Cursor>, Error> {
     cursor.map(|cursor| Cursor::read(cursor)).transpose()
+}
+
+/// How far the Machine is with the 24 hours. Only the page of the fixed Findings needs it.
+async fn wait_of(pool: &PgPool, machine: Uuid, state: OfMachine) -> Result<Wait, Error> {
+    if state != OfMachine::Fixed {
+        return Ok(Wait::default());
+    }
+    let mut waits = machines::waits(pool, &[machine]).await?;
+    Ok(waits.remove(&machine).unwrap_or_default())
 }
 
 async fn saved_updates(
@@ -94,10 +113,13 @@ pub async fn findings(
     State(pool): State<PgPool>,
     Extension(_scope): Extension<Scope>,
     id: Result<Path<String>, PathRejection>,
+    parameters: Result<Query<Chosen>, QueryRejection>,
 ) -> Answer {
+    let Query(Chosen { state }) = parameters.map_err(|_| Error::InvalidRequest)?;
     let machine = read_known(&pool, id).await?;
     let (findings, _) = in_time(load(&pool, machine)).await?;
-    json(groups_answer(&findings))
+    let wait = wait_of(&pool, machine, state).await?;
+    json(groups_answer(&findings, state.states(), &wait))
 }
 
 /// NOTE: without the scope from the access check, axum does not run this. Now the only scope is all Machines.
@@ -111,10 +133,12 @@ pub async fn findings_page(
     let cursor = read_cursor(asked.cursor.as_ref())?;
     let machine = read_known(&pool, id).await?;
     let (findings, _) = in_time(load(&pool, machine)).await?;
+    let wait = wait_of(&pool, machine, asked.state).await?;
     let of_source = findings.get(&asked.source_package);
-    let shown = of_source.into_iter().flat_map(|one| one.shown());
+    let states = asked.state.states();
+    let shown = of_source.into_iter().flat_map(|one| one.shown(states));
     let shown = shown.filter(|one| Group::of(one.finding) == asked.group);
-    json(page_answer(shown, cursor.as_ref()))
+    json(page_answer(shown, cursor.as_ref(), &wait))
 }
 
 /// NOTE: without the scope from the access check, axum does not run this. Now the only scope is all Machines.
@@ -157,7 +181,7 @@ pub async fn update_page(
         let is_asked =
             |one: &&SavedUpdate| one.name == asked.name && one.architecture == asked.architecture;
         let Some(update) = updates.iter().find(is_asked) else {
-            return json(page_answer([], None));
+            return json(page_answer([], None, &Wait::default()));
         };
         let lists = read_lists(&mut moment, update.list_id.into_iter().collect()).await?;
         let (findings, _) = load(&mut *moment, machine).await?;
@@ -165,6 +189,7 @@ pub async fn update_page(
         json(page_answer(
             closed_by(&findings, update, list),
             cursor.as_ref(),
+            &Wait::default(),
         ))
     };
     in_time(read).await

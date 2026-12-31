@@ -63,7 +63,7 @@ test('the Overview has the name of each service, also of many', async ({ page, s
 });
 
 test('no old version and an unknown one are different', async ({ page, server }) => {
-	const none = 'No process uses an old version of an installed package.';
+	const none = 'No process uses an old version of a package.';
 	const one = await open(page, server, {});
 	await expect(detail(page).getByText(none)).toBeVisible();
 	await expect(detail(page).getByText(/daemon-reexec/)).toHaveCount(0);
@@ -143,7 +143,9 @@ test('a CVE shows the Machines that only need a restart', async ({ page, server 
 	await page.goto('/findings/CVE-1');
 	await expect(detail(page).getByText(/An update is available for 1\. 1 needs/)).toBeVisible();
 	const machines = detail(page).getByRole('list', { name: 'Machines' }).getByRole('listitem');
-	await expect(machines.nth(1)).toContainText('Restart needed · Restart nginx');
+	// Each open one is before it.
+	await expect(machines.last()).toContainText('web-02');
+	await expect(machines.last()).toContainText('Restart needed · Restart nginx');
 
 	await page.goto('/findings/CVE-1/machines');
 	const row = (name: string) => detail(page).getByRole('row', { name: new RegExp(name) });

@@ -4,11 +4,21 @@ import type { AffectedMachine } from '#lib/api/client.js';
 export const COLUMNS = ['name', 'state', 'installed', 'offered', 'fix'] as const;
 export type Column = (typeof COLUMNS)[number];
 export interface Order {
-	column: Column;
+	/** `undefined` for the first order: the open ones first, then each later state, and the names below each one. */
+	column: Column | undefined;
 	isDescending: boolean;
 }
 
-const FIXES: Record<AffectedMachine['fix'], number> = {
+export const FIRST_ORDER: Order = { column: undefined, isDescending: false };
+
+const STATES: Record<AffectedMachine['state'], number> = {
+	open: 0,
+	restart_needed: 1,
+	fixed: 2,
+	confirmed: 3,
+	closed: 4
+};
+const FIXES: Record<NonNullable<AffectedMachine['fix']>, number> = {
 	installed: 0,
 	available: 1,
 	held: 2,
@@ -16,6 +26,8 @@ const FIXES: Record<AffectedMachine['fix'], number> = {
 	not_released: 4,
 	refused: 5
 };
+/** After each date that Infra can have. */
+const LATER = '9999-12-31T00:00:00Z';
 const { compare } = new Intl.Collator('en', { numeric: true });
 
 /** Each installed version one time, with the names of its packages. */
@@ -33,11 +45,12 @@ export function versionsOf(
 /** What a column compares. `undefined` for a cell without a value. */
 const values: Record<Column, (one: AffectedMachine) => string | number | undefined> = {
 	name: ({ name }) => name,
-	// Only an open one shows its date.
-	state: ({ state, open_since }) => (state === 'open' ? Date.parse(open_since) : undefined),
+	// Only an open one has a date in the order. Each other one comes after them, by its state.
+	state: ({ state, since }) =>
+		state === 'open' ? Date.parse(since) : Date.parse(LATER) + STATES[state],
 	installed: ({ installed }) => textOf(versionsOf(installed).map(({ version }) => version)),
 	offered: ({ offered_versions }) => textOf(offered_versions ?? []),
-	fix: ({ fix }) => FIXES[fix]
+	fix: ({ fix }) => (fix === null ? undefined : FIXES[fix])
 };
 const textOf = (versions: string[]) => (versions.length ? versions.join(' ') : undefined);
 
@@ -51,7 +64,8 @@ export function sorted(
 	machines: AffectedMachine[],
 	{ column, isDescending }: Order
 ): AffectedMachine[] {
-	const rows = machines.map((one) => ({ one, value: values[column](one) }));
+	const valueOf = column ? values[column] : ({ state }: AffectedMachine) => STATES[state];
+	const rows = machines.map((one) => ({ one, value: valueOf(one) }));
 	rows.sort((one, other) => {
 		const byName = compare(one.one.name, other.one.name) || (one.one.id < other.one.id ? -1 : 1);
 		if (one.value === undefined || other.value === undefined)

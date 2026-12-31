@@ -15,11 +15,11 @@ const BY_MACHINE: &str = "/api/v1/findings/by-machine";
 /// The state before the first evaluation of this version.
 const FORGET_THE_SYSTEMS: &str = "UPDATE findings.evaluations SET system = NULL, release = NULL";
 /// As if Infra found the vulnerabilities of the kernel on Ubuntu one day later in `openssl` alone.
-const FOUND_LATER: &str = "INSERT INTO findings.findings (machine_id, source_package, state, open_since, packages, list_id)
-    SELECT machine_id, 'openssl', state, open_since + interval '1 day', '[{\"name\": \"openssl\"}]', list_id
+const FOUND_LATER: &str = "INSERT INTO findings.findings (machine_id, source_package, state, since, packages, list_id)
+    SELECT machine_id, 'openssl', state, since + interval '1 day', '[{\"name\": \"openssl\"}]', list_id
     FROM findings.findings WHERE source_package = 'linux' AND packages #>> '{0,version}' = '6.8.0-31.31'";
 const FORGET_THE_LATER: &str =
-    "DELETE FROM findings.findings WHERE open_since > now() + interval '1 hour'";
+    "DELETE FROM findings.findings WHERE since > now() + interval '1 hour'";
 const OLD_KERNEL: &str = "6.8.0-31.31";
 
 /// Each row as `group package ID severity machines`, or as `group package count machines` for many of them.
@@ -242,7 +242,7 @@ impl Site {
         }
         for query in [
             "severity=red",
-            "state=fixed",
+            "state=ended",
             "system=plan9-4",
             "page=0",
             "source_package=linux",
@@ -292,6 +292,7 @@ impl Site {
             "id": "CVE-2024-53104", "severity": "high", "score": 7.8, "is_exploited": true,
             "source_packages": ["linux", "kernel"], "machine_count": 4,
             "fixes": {"installed": 0, "available": 0, "held": 0, "not_in_sources": 4, "not_released": 0, "refused": 0},
+            "states": {"open": 4, "restart_needed": 0, "fixed": 0, "confirmed": 0, "closed": 0},
             "vendors": [
                 {"vendor": "debian", "severity": "high", "score": 7.8, "machine_count": 2},
                 {"vendor": "ubuntu", "severity": "high", "score": 7.8, "machine_count": 1},

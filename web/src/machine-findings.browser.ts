@@ -113,7 +113,7 @@ test('each Finding has its package, its severity, its fix and its date', async (
 	await expectSeen(
 		detail(page).getByText(/^In each group, the package with the highest severity is first\./)
 	);
-	// No state that a later version brings.
+	// Without an ended one, there is nothing to choose.
 	await expect(detail(page).getByText(/Fixed|Closed|Confirmed/)).toHaveCount(0);
 });
 

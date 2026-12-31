@@ -1,5 +1,5 @@
-//! The parameters of the page Findings. System, severity, exploited, the search and "Restart needed" select Findings, and then
-//! "Needs attention" and the group select rows.
+//! The parameters of the page Findings. System, severity, exploited, the search and the state of a Finding select Findings, and
+//! then "Needs attention" and the group select rows.
 
 use axum::extract::Query;
 use axum::extract::rejection::QueryRejection;
@@ -8,7 +8,7 @@ use serde::Deserialize;
 use super::Error;
 use super::forms::word_of;
 use super::groups::Group;
-use super::restarts::FindingState;
+use super::state::{FindingState, NOW};
 use crate::vulndata::{Severity, Vendor};
 
 const SEARCH_LIMIT: usize = 100;
@@ -42,6 +42,19 @@ pub enum ListState {
     MainList,
     NeedsAttention,
     RestartNeeded,
+    Fixed,
+    Confirmed,
+    Closed,
+}
+
+/// Which Findings of one Machine a page shows. A closed one has no Machine any more.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum OfMachine {
+    #[default]
+    MainList,
+    Fixed,
+    Confirmed,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -60,10 +73,34 @@ pub struct Filter {
     pub page: usize,
 }
 
+impl OfMachine {
+    pub const fn states(self) -> &'static [FindingState] {
+        match self {
+            Self::MainList => NOW,
+            Self::Fixed => &[FindingState::Fixed],
+            Self::Confirmed => &[FindingState::Confirmed],
+        }
+    }
+}
+
 impl ListState {
-    /// The state that a Finding must have. NOTE: `NeedsAttention` is about the whole vulnerability, so it selects rows.
-    pub fn of_findings(self) -> Option<FindingState> {
-        (self == Self::RestartNeeded).then_some(FindingState::RestartNeeded)
+    /// The states that a Finding must have. NOTE: `NeedsAttention` is about the whole vulnerability, so it selects rows.
+    pub const fn of_findings(self) -> &'static [FindingState] {
+        match self {
+            Self::MainList | Self::NeedsAttention => NOW,
+            Self::RestartNeeded => &[FindingState::RestartNeeded],
+            Self::Fixed => &[FindingState::Fixed],
+            Self::Confirmed => &[FindingState::Confirmed],
+            Self::Closed => &[FindingState::Closed],
+        }
+    }
+
+    /// The states that the database gives for it. An ID of an open one is still a whole ID below "Restart needed".
+    pub const fn to_read(self) -> &'static [FindingState] {
+        match self {
+            Self::RestartNeeded => NOW,
+            other => other.of_findings(),
+        }
     }
 }
 
@@ -153,9 +190,21 @@ mod tests {
         };
         assert_eq!(read(query).unwrap(), expected);
         let state = read("state=restart_needed").unwrap().state;
-        assert_eq!(state.of_findings(), Some(FindingState::RestartNeeded));
-        for other in [ListState::MainList, ListState::NeedsAttention] {
-            assert_eq!(other.of_findings(), None);
+        assert_eq!(state.of_findings(), [FindingState::RestartNeeded]);
+        for other in ["main_list", "needs_attention"] {
+            let state = read(&format!("state={other}")).unwrap().state;
+            assert_eq!(state.of_findings(), NOW);
+        }
+        for ended in [
+            FindingState::Fixed,
+            FindingState::Confirmed,
+            FindingState::Closed,
+        ] {
+            let state = read(&format!("state={}", ended.word())).unwrap().state;
+            assert_eq!(
+                (state.of_findings(), state.to_read()),
+                (&[ended][..], &[ended][..])
+            );
         }
         // Signs count, not bytes.
         assert!(read(&format!("search={}", "%C3%BC".repeat(100))).is_ok());

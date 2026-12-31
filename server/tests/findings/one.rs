@@ -19,8 +19,8 @@ const UBUNTU: [&str; 2] = ["ubuntu", "24.04"];
 const SECOND_KERNEL: &str = "WITH list AS (
         INSERT INTO findings.lists (digest, findings)
         VALUES (sha256('a'), '[{\"id\": \"CVE-2024-53104\", \"severity\": \"High\", \"fix\": \"not_released\"}]') RETURNING id)
-    INSERT INTO findings.findings (machine_id, source_package, state, open_since, packages, list_id)
-    SELECT machine_id, 'linux-aws', state, open_since - interval '1 day',
+    INSERT INTO findings.findings (machine_id, source_package, state, since, packages, list_id)
+    SELECT machine_id, 'linux-aws', state, since - interval '1 day',
         '[{\"name\": \"linux-image-aws\", \"version\": \"6.9\", \"architecture\": \"amd64\"}]', list.id
     FROM findings.findings, list WHERE source_package = 'linux'";
 /// More changes than a page has, all at one moment.
@@ -120,9 +120,9 @@ async fn container_one_cve_has_its_description_its_machines_and_its_history() ->
         (&before["fix"], &both[0]["fix"]),
         (&json!("not_in_sources"), &json!("not_released"))
     );
-    assert!(text(&both[0]["open_since"]) < text(&before["open_since"]));
+    assert!(text(&both[0]["since"]) < text(&before["since"]));
 
-    // An update ends the Finding, and the Machine leaves the table. Somebody removes another one.
+    // An update fixes the first one, and somebody removes another one. The one that still has it is first.
     site.report(&mut web, &of_web(FIXED)).await?;
     site.wait_for_jobs(JOBS_LIMIT).await?;
     let (own, path) = (
@@ -134,17 +134,24 @@ async fn container_one_cve_has_its_description_its_machines_and_its_history() ->
         204
     );
     let (_, answer) = site.one(ID, "machines").await?;
-    let ids: Vec<_> = answer["machines"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|one| &one["id"])
+    let rows = answer["machines"].as_array().ok_or("no Machines")?.iter();
+    let rows: Vec<_> = rows
+        .map(|one| (text(&one["state"]), &one["id"], &one["is_removed"]))
         .collect();
-    assert_eq!(ids, [&json!(planted[0])]);
+    let expected = [
+        ("open", &json!(planted[0]), &json!(false)),
+        ("fixed", &json!(web.machine()), &json!(false)),
+        ("closed", &json!(planted[1]), &json!(true)),
+    ];
+    assert_eq!(rows, expected);
     let mut changes = site.changes_of(ID).await?;
     assert_eq!(
         changes.remove(0),
-        "web-01 openssl: open to nothing, outside_infra"
+        "planted (removed) openssl: open to closed, machine_removed"
+    );
+    assert_eq!(
+        changes.remove(0),
+        "web-01 openssl: open to fixed, outside_infra"
     );
     changes.sort();
     let came = |name: &str| format!("{name} openssl: nothing to open, outside_infra");
@@ -177,8 +184,9 @@ impl Site {
             |name: &str| json!({"name": name, "version": VULNERABLE, "architecture": "amd64"});
         let mut expected = json!({"id": web, "name": "web-01", "system": "ubuntu", "release": "24.04", "state": "open",
             "fix": "available", "offered_versions": [FIXED], "installed": [named("libssl3t64"), named("openssl")],
-            "restart": null, "old_versions": []});
-        expected["open_since"] = machines[2]["open_since"].clone();
+            "restart": null, "old_versions": [], "is_removed": false, "came_back": false, "confirmation": null,
+            "removed_packages": []});
+        expected["since"] = machines[2]["since"].clone();
         assert_eq!(machines[2], expected);
         let of = |place: usize, field: &str| machines[place][field].clone();
         assert_eq!(
@@ -266,7 +274,7 @@ impl Site {
         assert_eq!(second["next_cursor"], json!(null));
         let pages = [&first, &second].map(|page| page["changes"].as_array().cloned());
         let pages = pages.map(Option::unwrap_or_default);
-        assert_eq!(pages.each_ref().map(Vec::len), [25, 7]);
+        assert_eq!(pages.each_ref().map(Vec::len), [25, 8]);
         let all: Vec<_> = pages.concat();
         let order = all
             .iter()

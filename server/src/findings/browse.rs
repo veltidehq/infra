@@ -104,9 +104,9 @@ impl Row<'_> {
 /// Whether the state permits it. The filter of the Findings is done already.
 pub fn has_state(one: &Vulnerability, state: ListState) -> bool {
     match state {
-        // The choice of the Findings is done.
-        ListState::MainList | ListState::RestartNeeded => true,
         ListState::NeedsAttention => one.needs_attention(),
+        // The choice of the Findings is done.
+        _ => true,
     }
 }
 
@@ -189,7 +189,9 @@ fn many<'a>(source: u32, all: &[&Vulnerability]) -> Row<'a> {
     let mut fixes = Fixes::default();
     for one in all {
         machines.add(&one.machines);
-        fixes.add(one.fixes.most_frequent(), 1);
+        if !one.has_ended {
+            fixes.add(one.fixes.most_frequent(), 1);
+        }
     }
     let severity = all.iter().map(|one| one.severity).max();
     Row::Many {

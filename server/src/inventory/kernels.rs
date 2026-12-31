@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use infra_protocol::{Facts, Package};
+use infra_protocol::{Facts, Package, System};
 
 use super::restart::Restart;
 
@@ -82,7 +82,7 @@ enum Part {
 
 pub fn kernels(facts: &Facts) -> Kernels {
     let packages = facts.packages.known().map_or(&[][..], Vec::as_slice);
-    let is_deb = ["ubuntu", "debian"].contains(&facts.system.id.as_str());
+    let is_deb = has_debs(&facts.system);
     let name_of = |kernel: &str| {
         let name = if is_deb { None } else { kernel.split_once('+') };
         name.map_or(kernel, |(name, _)| name).to_owned()
@@ -90,11 +90,11 @@ pub fn kernels(facts: &Facts) -> Kernels {
     let running = name_of(&facts.running_kernel);
     let next = facts.next_kernel.known();
     let is_other_next = next.is_some_and(|next| *next != facts.running_kernel);
-    let part_of = |package| {
+    let part_of = |package: &Package| {
         if is_deb {
-            part_of_deb(package)
+            part_of_deb(&package.name, &package.source)
         } else {
-            part_of_rpm(package)
+            part_of_rpm(&package.name, &package.version, &package.architecture)
         }
     };
     let parts: Vec<_> = packages.iter().map(part_of).collect();
@@ -185,13 +185,27 @@ pub fn kernels(facts: &Facts) -> Kernels {
     }
 }
 
+fn has_debs(system: &System) -> bool {
+    ["ubuntu", "debian"].contains(&system.id.as_str())
+}
+
+/// Whether a package that is not installed any more was a part of a kernel. `source` is the one in the data of the vendor.
+pub fn was_kernel(system: &System, package: &str, source: &str) -> bool {
+    let part = if has_debs(system) {
+        part_of_deb(package, source)
+    } else {
+        part_of_rpm(package, "", "")
+    };
+    part.is_some()
+}
+
 fn starts_with_digit(text: &str) -> bool {
     text.starts_with(|sign: char| sign.is_ascii_digit())
 }
 
-fn part_of_deb(package: &Package) -> Option<Part> {
-    let is_image = package.name.strip_prefix(DEB_IMAGE);
-    if package.source.starts_with("linux-meta") {
+fn part_of_deb(package: &str, source: &str) -> Option<Part> {
+    let is_image = package.strip_prefix(DEB_IMAGE);
+    if source.starts_with("linux-meta") {
         return Some(Part::Metapackage);
     }
     if let Some(name) = is_image {
@@ -205,14 +219,13 @@ fn part_of_deb(package: &Package) -> Option<Part> {
             false => Part::Metapackage,
         });
     }
-    let is_part =
-        package.source.starts_with("linux") && package.name.split('-').any(starts_with_digit);
+    let is_part = source.starts_with("linux") && package.split('-').any(starts_with_digit);
     is_part.then_some(Part::Other)
 }
 
 /// Also `kernel6.12` of Amazon Linux.
-fn part_of_rpm(package: &Package) -> Option<Part> {
-    let rest = package.name.strip_prefix("kernel")?;
+fn part_of_rpm(package: &str, version: &str, architecture: &str) -> Option<Part> {
+    let rest = package.strip_prefix("kernel")?;
     let rest = rest.trim_start_matches(|sign: char| sign.is_ascii_digit() || sign == '.');
     let mut words = rest.split('-');
     if words.next() != Some("") {
@@ -220,8 +233,8 @@ fn part_of_rpm(package: &Package) -> Option<Part> {
     }
     let words: Vec<_> = words.collect();
     if words.iter().all(|word| RPM_IMAGE_WORDS.contains(word)) {
-        let version = without_epoch(&package.version);
-        return Some(Part::Image(format!("{version}.{}", package.architecture)));
+        let version = without_epoch(version);
+        return Some(Part::Image(format!("{version}.{architecture}")));
     }
     let is_part = words.iter().all(|word| RPM_WORDS.contains(word));
     is_part.then_some(Part::Other)

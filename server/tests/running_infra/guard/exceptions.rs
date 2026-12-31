@@ -28,14 +28,20 @@ pub const EXCEPTIONS: [Exception; 32] = [
     Exception {
         table: "inventory.inventories",
         change: "UPDATE",
-        columns: &["reported_at", "agent_version", "facts"],
+        columns: &[
+            "reported_at",
+            "agent_version",
+            "facts",
+            "session_id",
+            "request_number",
+        ],
         reason: "each further report of an Agent",
     },
     Exception {
         table: "machines.machines",
         change: "UPDATE",
-        columns: &["last_reported_at"],
-        reason: "the time of a report of an Agent",
+        columns: &["last_reported_at", "reporting_since"],
+        reason: "the time of a report of an Agent, and of the first one after a gap",
     },
     Exception {
         table: "machines.agent_sessions",

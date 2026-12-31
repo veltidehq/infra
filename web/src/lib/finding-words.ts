@@ -15,6 +15,8 @@ import {
 } from './report-words.js';
 import { needRestart, restartWords } from './restart-words.js';
 
+type Fix = NonNullable<Finding['fix']>;
+
 const ofFindings = (count: number) =>
 	count === 1 ? '1 Finding' : `${countInWords(count)} Findings`;
 const ofVulnerabilities = (count: number) =>
@@ -64,9 +66,18 @@ export const findingWords = {
 		not_in_sources: "Not in the Machine's package sources",
 		not_released: 'Not released yet',
 		refused: 'The vendor will not fix this'
-	} satisfies Record<Finding['fix'], string>,
-	openSince: (day: string) => `Open since ${day}`,
+	} satisfies Record<Fix, string>,
 	installed: 'Installed:',
+	/** After the end of a Finding. */
+	vulnerable: 'Vulnerable before:',
+	removedPackages: 'Removed:',
+	/** Which Findings of a Machine the page shows. */
+	choice: {
+		title: 'State of the Findings',
+		now: 'Now',
+		fixed: (count: string) => `Fixed ${count}`.trim(),
+		confirmed: (count: string) => `Confirmed ${count}`.trim()
+	},
 
 	findings: {
 		order:
@@ -76,6 +87,17 @@ export const findingWords = {
 			'Infra does not know the offered updates of this Machine, so an update can be available for more of these Findings. The tab Updates has the reason.',
 		none: 'No Findings in the packages that Infra assesses.',
 		notAssessed: 'Without an answer, there is no list here.',
+		noneWith: {
+			fixed: 'No Finding of this Machine waits for its confirmation.',
+			confirmed: 'No Finding of this Machine is confirmed.'
+		},
+		/** Above the ended ones. */
+		about: {
+			fixed:
+				'A report showed that no vulnerable version is installed or in use. After 24 hours of reports, a Finding is Confirmed.',
+			confirmed:
+				'No vulnerable version came back in 24 hours of reports. After that, each report still looks for it.'
+		},
 		earlier: 'These Findings are from an earlier match. They stay until Infra has a new answer.',
 		waiting: 'The Findings come after the first match.',
 		failed: 'Infra cannot show the Findings.'
@@ -117,8 +139,12 @@ export function notAssessedSentence(gaps: { reason: AnyReason; count: number }[]
 export const browseWords = {
 	title: 'Findings',
 	summary: 'What to fix first, and where.',
-	numbers: (counts: { vulnerabilities: number; machines: number; need_attention: number }) => {
+	numbers: (
+		counts: { vulnerabilities: number; machines: number; need_attention: number },
+		haveEnded = false
+	) => {
 		const all = `${ofVulnerabilities(counts.vulnerabilities)} on ${ofMachines(counts.machines)}.`;
+		if (haveEnded) return all;
 		if (!counts.need_attention) return `${all} None needs attention.`;
 		return `${all} ${browseWords.needAttention(counts.need_attention)}.`;
 	},
@@ -131,6 +157,8 @@ export const browseWords = {
 	by: { label: 'Order the Findings', cve: 'By CVE', machine: 'By Machine' },
 	order: {
 		cve: 'Actively exploited first, then the severity, then the number of Machines.',
+		/** Without a step that is left, the numbers decide. */
+		ended: 'The Machine with the most of these Findings is first.',
 		machine:
 			'The Machine with the most critical or actively exploited Findings is first. Then the number of all its Findings decides.'
 	},
@@ -139,7 +167,10 @@ export const browseWords = {
 		states: {
 			'main-list': 'Main List',
 			'needs-attention': 'Needs attention',
-			'restart-needed': restartWords.state
+			'restart-needed': restartWords.state,
+			fixed: 'Fixed',
+			confirmed: 'Confirmed',
+			closed: 'Closed'
 		},
 		severity: 'Severity',
 		exploited: 'Actively exploited',
@@ -218,7 +249,7 @@ export const systemInWords = (system: string, release: string): string =>
 	`${systems[system] ?? system} ${release}`;
 
 const exception = (words: string) => (count: number) => `${countInWords(count)} ${words}`;
-const exceptions: Record<Finding['fix'], (count: number) => string> = {
+const exceptions: Record<Fix, (count: number) => string> = {
 	installed: needRestart,
 	available: exception('with an update'),
 	held: exception('blocked by a hold'),
@@ -228,7 +259,7 @@ const exceptions: Record<Finding['fix'], (count: number) => string> = {
 };
 /** The next step for most Machines, and then each exception with its number: "Update available · 3 blocked by a hold". */
 export function stepsInWords(fixes: Fixes): string {
-	const words = Object.keys(exceptions) as Finding['fix'][];
+	const words = Object.keys(exceptions) as Fix[];
 	// The order of the words decides a tie, because the sort keeps it.
 	const found = words.filter((fix) => fixes[fix]).sort((one, other) => fixes[other] - fixes[one]);
 	const steps = found.map((fix, place) =>

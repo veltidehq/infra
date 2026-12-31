@@ -7,7 +7,7 @@ import { letTimePass } from './machines';
 
 const detail = (page: Page) => page.locator('main');
 const table = (page: Page) =>
-	detail(page).getByRole('table', { name: 'Machines that have CVE-1', exact: true });
+	detail(page).getByRole('table', { name: 'Machines that have or had CVE-1', exact: true });
 const names = (page: Page) => table(page).getByRole('rowheader').getByRole('link');
 const row = (page: Page, name: string) =>
 	table(page)
@@ -73,7 +73,7 @@ test('each Machine is one row with its state, its versions and its fix', async (
 	// Two source packages: both versions with their packages, the worst word and the earliest date.
 	await expect(cells('web-10')).toHaveText([
 		'Open since 2 Dec',
-		/^6\.8\.0-31\.31\s+linux-image-6\.8\.0-31-generic\s*6\.9\s+linux-image-aws\s*$/,
+		/^\s*6\.8\.0-31\.31\s+linux-image-6\.8\.0-31-generic\s*6\.9\s+linux-image-aws\s*$/,
 		'3.0.13-0ubuntu3.7',
 		'Not released yet'
 	]);
@@ -92,8 +92,12 @@ test('a header sorts, again the other way, and a row without a value is last', a
 	plant(server);
 	await page.goto(PATH);
 	await expect(names(page)).toHaveText(['db-01', 'web-9', 'web-10']);
-	await expect(header(page, 'Machine')).toHaveAttribute('aria-sort', 'ascending');
+	// The first order has the open ones first, and no header has it.
+	await expect(table(page).locator('[aria-sort]')).toHaveCount(0);
 	const button = (name: string) => header(page, name).getByRole('button');
+	await button('Machine').click();
+	await expect(header(page, 'Machine')).toHaveAttribute('aria-sort', 'ascending');
+	await expect(names(page)).toHaveText(['db-01', 'web-9', 'web-10']);
 	await button('Machine').click();
 	await expect(names(page)).toHaveText(['web-10', 'web-9', 'db-01']);
 	await expect(header(page, 'Machine')).toHaveAttribute('aria-sort', 'descending');
@@ -183,6 +187,6 @@ test('long names and versions wrap, and only the box of the table scrolls', asyn
 		expect(cut, `${width}`).toBe(0);
 		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 	}
-	const box = detail(page).getByRole('region', { name: 'Machines that have CVE-1' });
+	const box = detail(page).getByRole('region', { name: 'Machines that have or had CVE-1' });
 	expect(await box.evaluate((one) => one.scrollWidth > one.clientWidth)).toBe(true);
 });

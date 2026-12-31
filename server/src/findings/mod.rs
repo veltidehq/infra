@@ -8,8 +8,12 @@ mod browse;
 mod browse_answer;
 mod browse_forms;
 mod changed;
+mod closing;
+mod confirmation;
+mod ended;
 mod evaluate;
 mod filter;
+mod finding;
 mod fix;
 mod forms;
 mod groups;
@@ -25,8 +29,10 @@ mod rows;
 mod saved;
 mod short_lists;
 mod silent;
+mod state;
 mod turns;
 mod vulnerability;
+mod written;
 
 use std::fmt;
 use std::time::Duration;
@@ -46,6 +52,7 @@ use crate::vulndata;
 use short_lists::ShortLists;
 
 pub use assessments::{MachineAssessment, assessments};
+pub use closing::close;
 pub use jobs::workers;
 
 // The web interface waits 5 s for an answer. The check of the session and the one of the Machine need time before this.
@@ -178,7 +185,10 @@ pub fn api_routes() -> Router<PgPool> {
         )
         .route("/findings/by-machine", get(browse_answer::by_machine))
         .route("/vulnerabilities/{id}", get(vulnerability::vulnerability))
-        .route("/vulnerabilities/{id}/machines", get(affected::machines))
+        .route(
+            "/vulnerabilities/{id}/machines",
+            get(affected::machines_of_one),
+        )
         .route("/vulnerabilities/{id}/changes", get(recorded::changes))
         .layer(Extension(ShortLists::default()))
 }

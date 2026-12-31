@@ -57,6 +57,8 @@ export type Fixes = components['schemas']['Fixes'];
 export type FindingQuestion = NonNullable<
 	paths['/api/v1/findings/by-vulnerability']['get']['parameters']['query']
 >;
+/** The states of the ended Findings that a Machine can have. */
+export type EndedOnMachine = 'fixed' | 'confirmed';
 export type VulnerabilityData = components['schemas']['VulnerabilityData'];
 export type JoinProof = components['schemas']['JoinProof'];
 export type JoinProofList = components['schemas']['JoinProofList'];
@@ -319,8 +321,12 @@ export function getInventory(id: string): Promise<Answer<Inventory>> {
 	);
 }
 
-export function getMachineFindings(id: string): Promise<Answer<MachineFindings>> {
-	const params = { path: { id } };
+/** Without a state, the ones that the Machine has now. */
+export function getMachineFindings(
+	id: string,
+	state?: EndedOnMachine
+): Promise<Answer<MachineFindings>> {
+	const params = { path: { id }, query: state && { state } };
 	return ask(
 		(signal) => client.GET('/api/v1/machines/{id}/findings', { params, signal }),
 		isMachineFindings
@@ -342,9 +348,11 @@ export function getFindingPage(
 	id: string,
 	source_package: string,
 	group: FindingGroup,
-	cursor: string | null
+	cursor: string | null,
+	state?: EndedOnMachine
 ): Promise<Answer<FindingPage>> {
-	const params = { path: { id }, query: { source_package, group, ...withCursor(cursor) } };
+	const query = { source_package, group, ...(state && { state }), ...withCursor(cursor) };
+	const params = { path: { id }, query };
 	return ask(
 		(signal) => client.GET('/api/v1/machines/{id}/findings/page', { params, signal }),
 		isFindingPage

@@ -10,6 +10,7 @@ export const text = {
 	navigation: 'Main',
 	backTo: (page: string) => `Back to ${page}`,
 	cancel: 'Cancel',
+	removed: 'removed',
 	/** The second button of each confirmation in place. */
 	confirmation: { confirm: 'Confirm', tryAgain: 'Try again' },
 

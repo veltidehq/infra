@@ -15,7 +15,7 @@
 	import { Button } from '#lib/ui/button/index.js';
 	import { vulnerabilityWords } from '#lib/vulnerability-words.js';
 	import { tabOf } from './[id]/tabs';
-	import { type Filter, hasOnlyFixed, isWhole, queryOf, readFilter } from './filter';
+	import { type Filter, endedOf, hasOnlyFixed, isWhole, queryOf, readFilter } from './filter';
 	import Filters from './Filters.svelte';
 	import { FindingsList, type Shown } from './findings-list.svelte.js';
 	import MachineList from './MachineList.svelte';
@@ -57,7 +57,10 @@
 	const unfit = $derived(
 		shown?.answer.row_count === 0 && !isWhole(shown.filter) ? shown.filter : undefined
 	);
-	const summary = $derived(isKnown && newest ? words.numbers(newest.counts) : words.summary);
+	const haveEnded = $derived(shown !== undefined && endedOf(shown.filter) !== undefined);
+	const summary = $derived(
+		isKnown && newest ? words.numbers(newest.counts, haveEnded) : words.summary
+	);
 
 	/** Opens the list of the filter, and says its number when a person asked for it. */
 	async function open(isSaid: boolean) {
@@ -188,7 +191,9 @@
 		</div>
 		<div aria-busy={findings.isOpening} class="pb-9">
 			{#if shown?.answer.row_count}
-				<p class="px-list-gutter pb-6 text-text-2">{words.order[shown.by]}</p>
+				<p class="px-list-gutter pb-6 text-text-2">
+					{words.order[haveEnded && shown.by === 'machine' ? 'ended' : shown.by]}
+				</p>
 				<div>
 					{#if shown.by === 'cve'}
 						<VulnerabilityList
@@ -201,6 +206,7 @@
 					{:else}
 						<MachineList
 							rows={shown.answer.rows}
+							filter={shown.filter}
 							newest={findings.latest?.by === 'machine' ? findings.latest.answer.rows : []}
 						/>
 					{/if}

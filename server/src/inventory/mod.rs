@@ -26,7 +26,7 @@ use crate::history::Reason;
 use crate::machines;
 
 pub use assessed::Gap;
-pub use kernels::Kernel;
+pub use kernels::{Kernel, was_kernel};
 pub use old_versions::OldInUse;
 pub use package_lists::{PackageLists, package_lists};
 pub use reports::{ReportSaved, is_report_due, move_report, save};

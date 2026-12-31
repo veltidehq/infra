@@ -1,5 +1,5 @@
 //! The Machines: the identity of the Server that each Agent trusts, the proofs to join, the join, the Agents, their
-//! sessions, their end, the record that a new installation continues, the list, and when the Server ran.
+//! sessions, their end, the record that a new installation continues, the list, since when each one reports, and when the Server ran.
 
 mod agents;
 mod certificates;
@@ -11,6 +11,7 @@ mod list;
 mod presence;
 mod proofs;
 mod replacement;
+mod reporting;
 mod sessions;
 
 use std::fmt;
@@ -34,9 +35,10 @@ pub use client_certificate::{AgentName, ClientCertificate};
 pub use ended::{read_id, remove};
 pub use identity::ensure_identity;
 pub use join::join;
-pub use list::{Machine, NameOfAny, is_known, list, names, names_of_any, record_report};
+pub use list::{Machine, NameOfAny, is_known, list, names, names_of_any};
 pub use presence::{keep as keep_presence, record as record_presence};
 pub use replacement::{Question, continue_record, question_of};
+pub use reporting::{Proof, Wait, hold, proof_of, record_report, waits};
 pub use sessions::{Numbered, admit, open_session};
 
 /// For the tests of the Agent port, which need a join too.

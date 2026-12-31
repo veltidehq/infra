@@ -1,6 +1,6 @@
 //! The Findings of a package that has no answer now: they stay, because only an answer ends them.
 
-use super::evaluate::{Finding, Named, OfSource, Place};
+use super::finding::{Finding, Named, OfSource, Place};
 use super::fix::{Fix, Known};
 use crate::inventory::Gap;
 
@@ -25,9 +25,8 @@ impl OfSource {
             return place;
         };
         let changed = Place {
-            installed: now.clone(),
-            in_use: None,
             changed_from: Some(before.to_owned()),
+            ..Place::of(now.clone())
         };
         let known = self.packages.iter().position(|one| *one == changed);
         known.unwrap_or_else(|| {

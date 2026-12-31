@@ -1,5 +1,5 @@
-//! The rows of an evaluation: the Findings of a Machine, one change for each group that came or went, and what the lists of
-//! the pages need. An evaluation without news writes nothing.
+//! An evaluation of a Machine in one transaction: its Findings, one change for each group that came or went, and what the lists of the
+//! pages need. An evaluation without news writes nothing.
 
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
@@ -8,33 +8,18 @@ use uuid::Uuid;
 
 use super::Error;
 use super::changed::changes;
-use super::evaluate::{Evaluation, Findings, State, evaluate};
+use super::ended::fixed_dates;
+use super::evaluate::{Evaluation, State, evaluate};
+use super::finding::Findings;
 use super::fix::Update;
-use super::lists::{Digest, Entry, Lists};
-use super::restarts::FindingState;
-use super::rows::{Key, Rows, load, rows_of};
+use super::lists::{Digest, Entry, Lists, id_in};
+use super::rows::{load, rows_of};
+use super::written::{Because, Cause, moment, save_changes, save_rows};
 use crate::inventory::{Software, SystemRelease, release_of};
 use crate::machines;
 use crate::vulndata::{Assessment, Severity, source_in_data};
 
 const BEFORE: &str = "SELECT data_version_id, is_release_ended FROM findings.evaluations WHERE machine_id = $1 FOR UPDATE";
-const NOW: &str = "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')";
-const SAVE_FINDINGS: &str = "INSERT INTO findings.findings
-        (machine_id, source_package, state, open_since, packages, list_id)
-    SELECT $1, source_package, state, open_since::timestamptz, packages, list_id
-    FROM unnest($2::text[], $3::text[], $4::text[], $5::jsonb[], $6::bigint[])
-        AS new (source_package, state, open_since, packages, list_id)
-    ON CONFLICT (machine_id, source_package, state, open_since)
-        DO UPDATE SET packages = excluded.packages, list_id = excluded.list_id";
-const END_FINDINGS: &str = "DELETE FROM findings.findings AS finding
-    USING unnest($2::text[], $3::text[], $4::text[]) AS gone (source_package, state, open_since)
-    WHERE finding.machine_id = $1 AND finding.source_package = gone.source_package AND finding.state = gone.state
-        AND finding.open_since = gone.open_since::timestamptz";
-const SAVE_CHANGES: &str = "INSERT INTO findings.changes
-        (id, machine_id, source_package, old_state, new_state, cause, data_version_id, list_id)
-    SELECT id, $1, source_package, old_state, new_state, $2, $3, list_id
-    FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[], $8::bigint[])
-        AS new (id, source_package, old_state, new_state, list_id)";
 const SAVE_EVALUATION: &str = "INSERT INTO findings.evaluations AS last (machine_id, data_version_id, state,
         is_release_ended, finding_count, no_data_count, match_failed_count, updates, update_count, system, release, restart)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
@@ -61,31 +46,37 @@ pub struct SavedUpdate {
     pub list_id: Option<i64>,
 }
 
-/// Evaluates a Machine and saves the result in one transaction. NOTE: only in the turn of the Machine.
+/// Evaluates a Machine and saves the result in one transaction. `reported_at` is the time of the report with this software.
+/// NOTE: only in the turn of the Machine.
 pub async fn save_evaluation(
     pool: &PgPool,
     machine: Uuid,
     software: &Software,
+    reported_at: &str,
     assessment: &Assessment,
 ) -> Result<(), Error> {
     let mut transaction = pool.begin().await?;
-    let before = sqlx::query_as(BEFORE).bind(machine);
-    let before: Option<(Option<Uuid>, bool)> = before.fetch_optional(&mut *transaction).await?;
-    if !machines::is_known(&mut *transaction, machine).await? {
+    // First the Machine, as in the transaction of its end. Then nobody can remove it before the commit.
+    if !machines::hold(&mut transaction, machine).await? {
         return Ok(());
     }
-    let now: String = sqlx::query_scalar(NOW).fetch_one(&mut *transaction).await?;
+    let before = sqlx::query_as(BEFORE).bind(machine);
+    let before: Option<(Option<Uuid>, bool)> = before.fetch_optional(&mut *transaction).await?;
+    let now = moment(&mut transaction).await?;
     let (earlier, rows) = load(&mut *transaction, machine).await?;
+    let fixed: Vec<_> = fixed_dates(&earlier).into_iter().collect();
+    let proof = machines::proof_of(&mut transaction, machine, reported_at, &fixed).await?;
     let source_of = |package: &_| source_in_data(&software.system, package);
-    let evaluation = evaluate(&earlier, software, &assessment.answers, source_of, &now);
+    let answers = &assessment.answers;
+    let evaluation = evaluate(&earlier, software, answers, source_of, &proof, &now);
     let has_new_data = before.is_some_and(|(version, _)| version != assessment.data_version);
     // Without a package of the vendor, the last answer stays.
     let was_ended = before.is_some_and(|(_, is_ended)| is_ended);
     let is_ended = assessment.is_release_ended.unwrap_or(was_ended);
     let cause = if has_new_data {
-        "new_data"
+        Cause::NewData
     } else {
-        "outside_infra"
+        Cause::OutsideInfra
     };
 
     let mut lists = Lists::default();
@@ -95,31 +86,14 @@ pub async fn save_evaluation(
     let updates = updates.map(|updates| with_lists(updates, &evaluation.findings, &mut lists));
     let updates = updates.transpose()?;
     let ids = lists.save(&mut transaction).await?;
-    let id_of = |digest: &Digest| {
-        let id = ids.get(digest).copied();
-        id.ok_or_else(|| Error::Database("a list has no ID".to_owned()))
-    };
+    let id_of = |digest: &Digest| id_in(&ids, digest);
 
     save_rows(&mut transaction, machine, &rows, &new_rows, id_of).await?;
-    if !changes.is_empty() {
-        let new_ids: Vec<_> = changes.iter().map(|_| Uuid::now_v7()).collect();
-        let sources: Vec<_> = changes.iter().map(|one| one.source).collect();
-        let word = |state: Option<FindingState>| state.map(FindingState::word);
-        let old_states: Vec<_> = changes.iter().map(|one| word(one.old_state)).collect();
-        let new_states: Vec<_> = changes.iter().map(|one| word(one.new_state)).collect();
-        let list_ids = changes.iter().map(|one| id_of(&one.list));
-        sqlx::query(SAVE_CHANGES)
-            .bind(machine)
-            .bind(cause)
-            .bind(assessment.data_version)
-            .bind(new_ids)
-            .bind(sources)
-            .bind(old_states)
-            .bind(new_states)
-            .bind(list_ids.collect::<Result<Vec<_>, _>>()?)
-            .execute(&mut *transaction)
-            .await?;
-    }
+    let because = Because {
+        cause,
+        data_version: assessment.data_version,
+    };
+    save_changes(&mut transaction, machine, &changes, because, id_of).await?;
     let updates = updates.map(|updates| {
         let with_id = |(mut update, list): (SavedUpdate, Option<Digest>)| {
             update.list_id = list.as_ref().map(id_of).transpose()?;
@@ -138,53 +112,6 @@ pub async fn save_evaluation(
     };
     save_state(&mut transaction, machine, &evaluation, state).await?;
     Ok(transaction.commit().await?)
-}
-
-async fn save_rows(
-    connection: &mut PgConnection,
-    machine: Uuid,
-    before: &Rows,
-    now: &Rows,
-    id_of: impl Fn(&Digest) -> Result<i64, Error>,
-) -> Result<(), Error> {
-    let changed: Vec<_> = now
-        .iter()
-        .filter(|(key, row)| before.get(*key) != Some(row))
-        .collect();
-    if !changed.is_empty() {
-        let (sources, states, dates) = columns(changed.iter().map(|(key, _)| *key));
-        let packages: Vec<_> = changed
-            .iter()
-            .map(|(_, (packages, _))| Json(packages))
-            .collect();
-        let list_ids = changed.iter().map(|(_, (_, list))| id_of(list));
-        sqlx::query(SAVE_FINDINGS)
-            .bind(machine)
-            .bind(sources)
-            .bind(states)
-            .bind(dates)
-            .bind(packages)
-            .bind(list_ids.collect::<Result<Vec<_>, _>>()?)
-            .execute(&mut *connection)
-            .await?;
-    }
-    let gone = before.keys().filter(|key| !now.contains_key(*key));
-    let (sources, states, dates) = columns(gone);
-    if !sources.is_empty() {
-        let end = sqlx::query(END_FINDINGS)
-            .bind(machine)
-            .bind(sources)
-            .bind(states)
-            .bind(dates);
-        end.execute(connection).await?;
-    }
-    Ok(())
-}
-
-/// The source packages, the states and the dates of these rows.
-fn columns<'a>(keys: impl Iterator<Item = &'a Key>) -> (Vec<&'a str>, Vec<&'a str>, Vec<&'a str>) {
-    keys.map(|(source, state, since)| (source.as_str(), state.as_str(), since.as_str()))
-        .collect()
 }
 
 fn with_lists(
@@ -247,7 +174,11 @@ async fn save_state(
         State::NoData => "no_data",
         State::NoPackages => "no_packages",
     };
-    let findings = evaluation.findings.values().map(|one| one.findings.len());
+    let findings = evaluation.findings.values();
+    let findings = findings.map(|one| {
+        let now = one.findings.values().filter(|one| !one.state.has_ended());
+        now.count()
+    });
     let updates = saved.updates.as_ref();
     let (system, release) = saved.release.map(|one| (one.system, one.release)).unzip();
     let count = |number: usize| i32::try_from(number).unwrap_or(i32::MAX);

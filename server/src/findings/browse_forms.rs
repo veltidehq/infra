@@ -86,6 +86,8 @@ pub struct MachineRow<'a> {
     pub name: &'a str,
     pub system: Option<&'a str>,
     pub release: Option<&'a str>,
+    /// Only for a closed Finding. Such a Machine has no page.
+    pub is_removed: bool,
     pub finding_count: usize,
     pub attention_count: usize,
 }
@@ -98,6 +100,7 @@ impl<'a> From<(&'a Machine, Numbers)> for MachineRow<'a> {
             name: &machine.name,
             system: release.map(|one| &*one.system),
             release: release.map(|one| &*one.release),
+            is_removed: machine.is_removed,
             finding_count: numbers.findings,
             attention_count: numbers.attention,
         }

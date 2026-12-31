@@ -433,7 +433,7 @@ paths:
       operationId: getMachineFindings
       summary: The Findings of a Machine in groups
       description: >-
-        They are the ones of the last evaluation. The list of the Machines says in `assessment` what this means: a Machine without an
+        They are the ones of the last evaluation, and without `state` the ones that the Machine has now. The list of the Machines says in `assessment` what this means: a Machine without an
         assessed package can have none, and its vulnerabilities are unknown, not absent.
       x-access:
         permission: view
@@ -447,6 +447,7 @@ paths:
           schema:
             type: string
             format: uuid
+        - $ref: "#/components/parameters/StateOnMachine"
       responses:
         "200":
           description: Each group that has a Finding. It is empty for a Machine whose first match still runs.
@@ -457,6 +458,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MachineFindings"
+        "400":
+          $ref: "#/components/responses/InvalidFilter"
         "401":
           $ref: "#/components/responses/SignedOut"
         "403":
@@ -497,6 +500,7 @@ paths:
           description: The `group` of the row.
           schema:
             $ref: "#/components/schemas/FindingGroup"
+        - $ref: "#/components/parameters/StateOnMachine"
         - name: cursor
           in: query
           required: false
@@ -636,7 +640,7 @@ paths:
       operationId: listFindingsByVulnerability
       summary: The vulnerabilities of all Machines in groups
       description: >-
-        `severity`, `is_exploited`, `system`, `search` and the state `restart_needed` select Findings. Then the Findings of one
+        `severity`, `is_exploited`, `system`, `search` and the state of a Finding select Findings. Then the Findings of one
         vulnerability are one row, and the state `needs_attention` and `group` select rows. So each number counts only the Machines whose
         Finding fits. Each vulnerability is only in its first group and below one source package. The rows are in the order of their group,
         then the higher severity, more Machines, the source package and the ID.
@@ -1010,11 +1014,19 @@ components:
       required: false
       description: >-
         `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the
-        vulnerabilities that are critical or actively exploited. `restart_needed`: only the Findings in this state. Each new state of a
-        Finding gets its own value.
+        vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has
+        Machines that somebody removed. A Finding that ended never needs attention.
       schema:
         type: string
-        enum: [main_list, needs_attention, restart_needed]
+        enum: [main_list, needs_attention, restart_needed, fixed, confirmed, closed]
+    StateOnMachine:
+      name: state
+      in: query
+      required: false
+      description: "`main_list`, also without this parameter: each Finding that is open or needs a restart. Else only the Findings in this state."
+      schema:
+        type: string
+        enum: [main_list, fixed, confirmed]
     FindingSeverity:
       name: severity
       in: query
@@ -1304,7 +1316,7 @@ components:
           type: [integer, "null"]
           minimum: 0
           description: >-
-            How many Findings the Machine has. `null` when nobody knows it. Without an answer, the Findings of an earlier evaluation
+            How many Findings the Machine has now, without the ended ones. `null` when nobody knows it. Without an answer, the Findings of an earlier evaluation
             stay, and then this is their number.
         update_count:
           type: [integer, "null"]
@@ -1338,8 +1350,15 @@ components:
             must.
     MachineFindings:
       type: object
-      required: [groups]
+      required: [fixed_count, confirmed_count, groups]
       properties:
+        fixed_count:
+          type: integer
+          minimum: 0
+          description: The Findings in the state `fixed`, also when the groups have other ones.
+        confirmed_count:
+          type: integer
+          minimum: 0
         groups:
           type: array
           description: In the order of the enum of `FindingGroup`.
@@ -1376,7 +1395,7 @@ components:
           $ref: "#/components/schemas/Fixes"
         packages:
           type: array
-          description: The installed packages that have one of these Findings.
+          description: The installed packages that have one of these Findings, and for ended ones the last packages that had it.
           items:
             $ref: "#/components/schemas/InstalledPackage"
         findings:
@@ -1392,7 +1411,8 @@ components:
       type: object
       description: >-
         How many have each word of `FindingFix`. For a row of one Machine and for `many`, they are Findings and vulnerabilities, each one of
-        `many` with its most frequent word. For one vulnerability, they are Machines, each one with its worst word.
+        `many` with its most frequent word. For one vulnerability, they are Machines, each one with its worst word. A Finding that ended has
+        no word, so all numbers are 0 for it.
       required: [installed, available, held, not_in_sources, not_released, refused]
       properties:
         installed:
@@ -1586,7 +1606,7 @@ components:
           type: array
           items:
             type: object
-            required: [id, name, system, release, finding_count, attention_count]
+            required: [id, name, system, release, is_removed, finding_count, attention_count]
             properties:
               id:
                 type: string
@@ -1599,6 +1619,9 @@ components:
                 description: "`null` until the next evaluation of the Machine."
               release:
                 type: [string, "null"]
+              is_removed:
+                type: boolean
+                description: Only for the state `closed`. Such a Machine has no page any more.
               finding_count:
                 type: integer
                 minimum: 1
@@ -1606,10 +1629,10 @@ components:
               attention_count:
                 type: integer
                 minimum: 0
-                description: The ones of them that are critical or actively exploited.
+                description: The ones of them that are critical or actively exploited. 0 for ended ones.
     VulnerabilityDetail:
       type: object
-      required: [id, severity, score, is_exploited, source_packages, machine_count, fixes, vendors]
+      required: [id, severity, score, is_exploited, source_packages, machine_count, fixes, states, vendors]
       properties:
         id:
           type: string
@@ -1628,9 +1651,30 @@ components:
             type: string
         machine_count:
           type: integer
-          minimum: 1
+          minimum: 0
+          description: The Machines that have it now. With 0, the other parts are from the last Findings.
         fixes:
           $ref: "#/components/schemas/Fixes"
+        states:
+          type: object
+          description: The Machines in each state, also the removed ones. Each Machine counts one time, with its first state in this order.
+          required: [open, restart_needed, fixed, confirmed, closed]
+          properties:
+            open:
+              type: integer
+              minimum: 0
+            restart_needed:
+              type: integer
+              minimum: 0
+            fixed:
+              type: integer
+              minimum: 0
+            confirmed:
+              type: integer
+              minimum: 0
+            closed:
+              type: integer
+              minimum: 0
         vendors:
           type: array
           description: The most serious word is first. A Machine whose system Infra does not know yet has no vendor here.
@@ -1648,7 +1692,8 @@ components:
                 type: [number, "null"]
               machine_count:
                 type: integer
-                minimum: 1
+                minimum: 0
+                description: Its Machines that have it now.
     VulnerabilityDescription:
       type: object
       required: [description]
@@ -1673,12 +1718,30 @@ components:
       properties:
         machines:
           type: array
+          description: In the order of the states, and then of the names.
           items:
             $ref: "#/components/schemas/AffectedMachine"
     AffectedMachine:
       type: object
-      description: One Machine with all its Findings of the vulnerability, also when it has it in several source packages.
-      required: [id, name, system, release, state, open_since, fix, installed, offered_versions, restart, old_versions]
+      description: >-
+        One Machine with all its Findings of the vulnerability, also when it has it in several source packages. The first state in the order
+        of `FindingState` counts.
+      required:
+        - id
+        - name
+        - system
+        - release
+        - is_removed
+        - state
+        - since
+        - came_back
+        - confirmation
+        - fix
+        - installed
+        - removed_packages
+        - offered_versions
+        - restart
+        - old_versions
       properties:
         id:
           type: string
@@ -1691,26 +1754,37 @@ components:
           description: "`null` until the next evaluation of the Machine."
         release:
           type: [string, "null"]
+        is_removed:
+          type: boolean
+          description: Somebody removed the Machine, so it has no page any more.
         state:
           $ref: "#/components/schemas/FindingState"
-        open_since:
+        since:
           type: string
           format: date-time
-          description: The earliest date of its Findings, in UTC with microseconds.
+          description: >-
+            The earliest date of the Findings that it has now. After their end, the date of the last one that ended. In UTC with microseconds.
+        came_back:
+          $ref: "#/components/schemas/CameBack"
+        confirmation:
+          $ref: "#/components/schemas/FindingConfirmation"
         fix:
           $ref: "#/components/schemas/FindingFix"
         installed:
           type: array
           description: >-
-            The installed packages that have the vulnerability. For `restart_needed`, the ones whose old version has it.
+            The installed packages that have the vulnerability. For `restart_needed`, the ones whose old version has it. For each state
+            after the end, the last packages that had it.
           items:
             $ref: "#/components/schemas/InstalledPackage"
+        removed_packages:
+          $ref: "#/components/schemas/RemovedPackages"
         offered_versions:
           type: [array, "null"]
           description: >-
             Each version of an offered update that closes a Finding of the vulnerability. Empty when no update closes one. `null` when nobody
             knows it: the Agent does not know the updates, or the fix is `available` without an update, for example because a newer kernel is
-            installed. Empty for `restart_needed`, because the fix is installed.
+            installed. Empty for each state after `open`, which needs none.
           items:
             type: string
         restart:
@@ -1749,20 +1823,19 @@ components:
           type: string
         old_state:
           type: [string, "null"]
-          enum: [open, restart_needed, null]
+          enum: [open, restart_needed, fixed, confirmed, closed, null]
           description: "`null` for a Finding that is new."
         new_state:
           type: [string, "null"]
-          enum: [open, restart_needed, null]
+          enum: [open, restart_needed, fixed, confirmed, closed, null]
           description: >-
-            `null` when a match did not find it any more, or when no process uses the old version any more. This does not say that it is
-            fixed.
+            `null` when a match did not find it any more, and the same version is still there. This does not say that it is fixed.
         cause:
           type: string
-          enum: [outside_infra, new_data]
+          enum: [outside_infra, new_data, machine_removed]
           description: >-
-            `outside_infra`: Infra did not start the change: the Machine joined, or somebody changed its packages or restarted a service. `new_data`: new
-            Vulnerability Data.
+            `outside_infra`: Infra did not start the change: the Machine joined, or somebody changed its packages or restarted a service.
+            `new_data`: new Vulnerability Data. `machine_removed`: somebody removed the Machine, or another record continues it.
         data_published_at:
           type: [string, "null"]
           format: date-time
@@ -1783,7 +1856,20 @@ components:
           type: string
     Finding:
       type: object
-      required: [id, severity, score, is_exploited, fix, state, open_since, packages, restart, old_versions]
+      required:
+        - id
+        - severity
+        - score
+        - is_exploited
+        - fix
+        - state
+        - since
+        - came_back
+        - confirmation
+        - packages
+        - removed_packages
+        - restart
+        - old_versions
       properties:
         id:
           type: string
@@ -1799,26 +1885,61 @@ components:
           $ref: "#/components/schemas/FindingFix"
         state:
           $ref: "#/components/schemas/FindingState"
-        open_since:
+        since:
           type: string
           format: date-time
-          description: When Infra found it first, in UTC with microseconds, by the clock of the database.
+          description: >-
+            For `open` and `restart_needed`, when Infra found it, or found it again. For each other state, when this state began. In UTC with
+            microseconds, by the clock of the database.
+        came_back:
+          $ref: "#/components/schemas/CameBack"
+        confirmation:
+          $ref: "#/components/schemas/FindingConfirmation"
         packages:
           type: array
           description: >-
-            The installed packages that have the vulnerability. For `restart_needed`, the ones whose old version has it.
+            The installed packages that have the vulnerability. For `restart_needed`, the ones whose old version has it. For each state
+            after the end, the last packages that had it.
           items:
             $ref: "#/components/schemas/InstalledPackage"
+        removed_packages:
+          $ref: "#/components/schemas/RemovedPackages"
         restart:
           $ref: "#/components/schemas/FindingRestart"
         old_versions:
           $ref: "#/components/schemas/OldVersionsInUse"
     FindingState:
       type: string
-      enum: [open, restart_needed]
+      enum: [open, restart_needed, fixed, confirmed, closed]
       description: >-
         `open`: an installed package has the vulnerability. `restart_needed`: only an old version has it, which a process still uses after
-        an update, or the kernel that runs until the next reboot, or nobody knows if a process uses it.
+        an update or a removal, or the kernel that runs until the next reboot, or nobody knows if a process uses it. `fixed`: a report showed
+        that no version with it is installed or in use. `confirmed`: it stayed fixed for 24 hours of reports. `closed`: somebody removed the
+        Machine, which proves no fix.
+    CameBack:
+      type: boolean
+      description: The Finding ended before `since`, and then it opened again. `false` after an end.
+    FindingConfirmation:
+      type: [object, "null"]
+      description: What a `fixed` Finding waits for. `null` for each other state.
+      required: [waits_since, stopped_by]
+      properties:
+        waits_since:
+          type: string
+          format: date-time
+          description: >-
+            When the 24 hours began. It is later than `since` when they began again, after a gap in the reports or with a new installation.
+        stopped_by:
+          type: [string, "null"]
+          enum: [not_reporting, agent_revoked, identity_conflict, null]
+          description: Why nothing confirms it now. `null` while the Machine reports.
+    RemovedPackages:
+      type: array
+      description: >-
+        Only for `restart_needed`: packages with the vulnerability that somebody removed, while a process still uses them or nobody knows if
+        one does. Each one with the version that had it.
+      items:
+        $ref: "#/components/schemas/InstalledPackage"
     FindingRestart:
       type: [object, "null"]
       description: What must restart so that the Finding ends. `null` when it is open. The names come from the Machine, so show them only as text.
@@ -1876,11 +1997,12 @@ components:
         `reboot`: only a reboot ends each use, for example of the C library. `unknown`: the Agent does not know which processes use an old
         version.
     FindingFix:
-      type: string
-      enum: [installed, available, held, not_in_sources, not_released, refused]
+      type: [string, "null"]
+      enum: [installed, available, held, not_in_sources, not_released, refused, null]
       description: >-
-        `installed`: only a process or the running kernel still has the old version, so the state is `restart_needed`. `available`: an offered version of each package does not have the vulnerability. For a kernel, one version is sufficient, also
-        an installed one. `held`: so it is, but somebody held a package. `not_in_sources`: the vendor has a fix, and the package
+        `null` for a Finding that ended. `installed`: only a process or the running kernel still has the old version, so the state is
+        `restart_needed`. `available`: an offered version of each package does not have the vulnerability. For a kernel, one version is
+        sufficient, also an installed one. `held`: so it is, but somebody held a package. `not_in_sources`: the vendor has a fix, and the package
         sources of the Machine do not offer it. `not_released`: the vendor has no fix. `refused`: the vendor will not fix it.
     FindingPage:
       type: object
@@ -2040,7 +2162,7 @@ components:
                 $ref: "#/components/schemas/Snap"
             old_versions:
               type: [array, "null"]
-              description: Each old version of an installed package that a process still used at the time of the report.
+              description: Each old version that a process still used at the time of the report, also of a package that somebody removed.
               items:
                 $ref: "#/components/schemas/OldVersion"
             gaps:

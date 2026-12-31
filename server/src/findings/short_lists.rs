@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use sqlx::PgConnection;
 
@@ -14,6 +15,8 @@ use crate::vulndata::Severity;
 const LISTS: &str = "SELECT id, findings::text FROM findings.lists WHERE id = ANY ($1)";
 /// So many together. Each part stays, so a first request that is too late helps the next one.
 const PART: usize = 200;
+/// The badge asks each minute, and a filter needs other lists. Without this, each one would remove the lists of the other one.
+const KEPT_FOR: Duration = Duration::from_secs(60 * 60);
 
 /// One Finding of a list, with a number in place of its ID.
 #[derive(Clone, Copy, Debug)]
@@ -52,7 +55,8 @@ struct Kept {
     /// By their numbers. ponytail: an ID stays until the next start, about 100 bytes for each one that the data ever had.
     ids: Vec<Arc<str>>,
     numbers: HashMap<Arc<str>, u32>,
-    lists: HashMap<i64, List>,
+    /// Each one with its last use.
+    lists: HashMap<i64, (List, Instant)>,
 }
 
 impl Kept {
@@ -79,8 +83,20 @@ impl Kept {
             })
         });
         let entries: List = entries.collect::<Result<_, _>>()?;
-        self.lists.insert(list, Arc::clone(&entries));
+        self.lists
+            .insert(list, (Arc::clone(&entries), Instant::now()));
         Ok(entries)
+    }
+
+    fn list(&mut self, id: i64, now: Instant) -> Option<List> {
+        let (list, last_use) = self.lists.get_mut(&id)?;
+        *last_use = now;
+        Some(Arc::clone(list))
+    }
+
+    fn forget_unused(&mut self, now: Instant) {
+        let is_used = |last_use: Instant| now.saturating_duration_since(last_use) < KEPT_FOR;
+        self.lists.retain(|_, (_, last_use)| is_used(*last_use));
     }
 }
 
@@ -98,18 +114,19 @@ impl ShortLists {
         part.into_iter().map(read).collect()
     }
 
-    /// The lists that are `used`, which are all that a Machine has now, and the ID for each number. Every other list goes.
+    /// The lists that are `used` by this question, and the ID for each number. A list that no question used for an hour goes.
     pub async fn load(
         &self,
         connection: &mut PgConnection,
         used: &BTreeSet<i64>,
     ) -> Result<(BTreeMap<i64, List>, Vec<Arc<str>>), Error> {
         let mut lists: BTreeMap<_, _> = {
-            let kept = self.lock();
-            let known = used
-                .iter()
-                .filter_map(|id| Some((*id, Arc::clone(kept.lists.get(id)?))));
-            known.collect()
+            let mut kept = self.lock();
+            let now = Instant::now();
+            let known = used.iter();
+            known
+                .filter_map(|id| Some((*id, kept.list(*id, now)?)))
+                .collect()
         };
         let missing = used.iter().filter(|id| !lists.contains_key(*id)).copied();
         let missing: Vec<_> = missing.collect();
@@ -121,7 +138,7 @@ impl ShortLists {
             lists.extend(part.map_err(|_| Error::Database("a list failed".to_owned()))??);
         }
         let mut kept = self.lock();
-        kept.lists.retain(|id, _| used.contains(id));
+        kept.forget_unused(Instant::now());
         Ok((lists, kept.ids.clone()))
     }
 }
@@ -157,6 +174,21 @@ mod tests {
         assert_eq!(size_of::<Short>(), 12);
         let wrong = lists.keep(vec![(9, "{}".to_owned())]);
         assert!(matches!(wrong, Err(Error::Database(_))));
+    }
+
+    #[test]
+    fn a_list_stays_for_an_hour_after_its_last_use() {
+        let lists = ShortLists::default();
+        let both = vec![(7, LIST.to_owned()), (8, LIST.to_owned())];
+        lists.keep(both).unwrap();
+        let mut kept = lists.lock();
+        let later = |minutes: u64| Instant::now() + Duration::from_secs(minutes * 60);
+        assert!(kept.list(7, later(30)).is_some());
+        kept.forget_unused(later(59));
+        assert_eq!(kept.lists.len(), 2);
+        kept.forget_unused(later(61));
+        assert_eq!(kept.lists.keys().collect::<Vec<_>>(), [&7]);
+        assert!(kept.list(8, later(61)).is_none());
     }
 
     #[test]

@@ -12,7 +12,7 @@ use crate::vulnerability_data::matching::JOBS_LIMIT;
 use crate::vulnerability_data::reported::{facts, with};
 
 const UBUNTU: [&str; 2] = ["ubuntu", "24.04"];
-const OLD_DATE: &str = "UPDATE findings.findings SET open_since = '2026-01-02T03:04:05.123456Z'";
+const OLD_DATE: &str = "UPDATE findings.findings SET since = '2026-01-02T03:04:05.123456Z'";
 /// What a change of the rows gives another value, also when the new row has the same content.
 const ROWS: &str = "SELECT string_agg(one.xmin::text, ' ' ORDER BY one.xmin::text) FROM (
     SELECT xmin FROM findings.findings UNION ALL SELECT xmin FROM findings.evaluations) AS one";
@@ -31,7 +31,10 @@ async fn container_each_group_of_findings_has_its_date_and_one_change() -> TestR
     let mut reporter = site.join("web-01").await?;
     let machine = reporter.machine();
     assert_eq!(site.short_assessment(machine).await?, "waiting null");
-    assert_eq!(site.read(machine, "findings").await?, json!({"groups": []}));
+    assert_eq!(
+        site.read(machine, "findings").await?,
+        json!({"fixed_count": 0, "confirmed_count": 0, "groups": []})
+    );
 
     let bash = deb("bash", "5.2.21-2ubuntu4", "bash");
     let of = |version: &str| {
@@ -54,8 +57,8 @@ async fn container_each_group_of_findings_has_its_date_and_one_change() -> TestR
     let named = |name: &str| json!({"name": name, "version": VULNERABLE, "architecture": "amd64"});
     let mut expected = json!({"id": "CVE-2025-15467", "severity": "medium", "score": 9.8, "is_exploited": false,
         "fix": "not_in_sources", "state": "open", "packages": [named("libssl3t64"), named("openssl")],
-        "restart": null, "old_versions": []});
-    expected["open_since"] = finding["open_since"].clone();
+        "restart": null, "old_versions": [], "came_back": false, "confirmation": null, "removed_packages": []});
+    expected["since"] = finding["since"].clone();
     assert_eq!(*finding, expected);
     let first = "openssl: nothing to open, outside_infra, CVE-2025-15467";
     assert_eq!(site.changes(machine).await?, first);
@@ -70,8 +73,7 @@ async fn container_each_group_of_findings_has_its_date_and_one_change() -> TestR
     }
     site.report(&mut reporter, &again).await?;
     site.wait_for_jobs(JOBS_LIMIT).await?;
-    let since =
-        |found: &Value| found["groups"][0]["packages"][0]["findings"][0]["open_since"].clone();
+    let since = |found: &Value| found["groups"][0]["packages"][0]["findings"][0]["since"].clone();
     let old = json!("2026-01-02T03:04:05.123456Z");
     assert_eq!(since(&site.read(machine, "findings").await?), old);
     assert_eq!(
@@ -102,7 +104,7 @@ async fn container_each_group_of_findings_has_its_date_and_one_change() -> TestR
     site.wait_for_jobs(JOBS_LIMIT).await?;
     assert_eq!(site.short_assessment(machine).await?, "assessed 0");
     assert!(site.shown_findings(machine).await?.is_empty());
-    let both = format!("{first}; openssl: open to nothing, outside_infra, CVE-2025-15467");
+    let both = format!("{first}; openssl: open to fixed, outside_infra, CVE-2025-15467");
     assert_eq!(site.changes(machine).await?, both);
 
     // Nobody can change what Infra saved, also not with the rights of a superuser.
@@ -150,7 +152,7 @@ async fn container_new_data_is_the_cause_of_its_changes() -> TestResult {
     let mut dates = Vec::new();
     for id in &ids {
         let first = site.read(*id, FIRST_PAGE).await?;
-        dates.push(first["findings"][0]["open_since"].clone());
+        dates.push(first["findings"][0]["since"].clone());
     }
 
     site.infra.database.change(WITHOUT_A_NAME).await?;
@@ -167,10 +169,10 @@ async fn container_new_data_is_the_cause_of_its_changes() -> TestResult {
         let last = format!("{FIRST_PAGE}&cursor=3.CVE-2024-27021");
         let last = site.read(*id, &last).await?;
         assert_eq!(last["findings"][0]["id"], "CVE-2099-27394");
-        assert_ne!(last["findings"][0]["open_since"], date);
+        assert_ne!(last["findings"][0]["since"], date);
         // The other ones keep their date.
         let first = site.read(*id, FIRST_PAGE).await?;
-        assert_eq!(first["findings"][0]["open_since"], date);
+        assert_eq!(first["findings"][0]["since"], date);
     }
     // The page of the CVE names the data that ended it, also when no Machine has it any more.
     let published = newer.published_at.strftime("%Y-%m-%dT%H:%M:%S.000000Z");
@@ -211,7 +213,7 @@ async fn container_without_the_files_of_the_data_the_last_evaluation_stays() -> 
     assert_eq!(site.next_check().await?, "activated");
     site.wait_for_jobs(JOBS_LIMIT).await?;
     assert!(site.shown_findings(machine).await?.is_empty());
-    let both = format!("{first}; openssl: open to nothing, outside_infra, CVE-2025-15467");
+    let both = format!("{first}; openssl: open to fixed, outside_infra, CVE-2025-15467");
     assert_eq!(site.changes(machine).await?, both);
     site.stop().await
 }

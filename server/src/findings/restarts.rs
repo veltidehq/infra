@@ -2,29 +2,14 @@
 
 use std::collections::BTreeMap;
 
-use super::evaluate::{Finding, InUse, Named, OfSource, Place};
+use super::finding::{Finding, InUse, Named, OfSource, Place};
 use super::fix::{Fix, Known, fix};
+use super::state::FindingState;
 use crate::inventory::{Kernel, Needs, Restart};
 use crate::vulndata::Vulnerability;
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum FindingState {
-    Open,
-    RestartNeeded,
-}
-
-impl FindingState {
-    /// As the database and the contract have it.
-    pub const fn word(self) -> &'static str {
-        match self {
-            Self::Open => "open",
-            Self::RestartNeeded => "restart_needed",
-        }
-    }
-}
-
 impl Fix {
-    /// NOTE: "the fix is installed" is true for each Finding that needs a restart, and for no other one.
+    /// The state of a Finding that did not end. NOTE: "the fix is installed" is true for each one that needs a restart, and for no other one.
     pub const fn state(self) -> FindingState {
         match self {
             Self::Installed => FindingState::RestartNeeded,
@@ -81,7 +66,7 @@ impl Use<'_> {
         &self,
         one: &Known,
         known: &[&Known],
-        earlier: Option<&OfSource>,
+        earlier: &OfSource,
         now: &str,
     ) -> Vec<(String, Finding)> {
         let is_kernel = one.installed.kernel.is_some();
@@ -93,14 +78,11 @@ impl Use<'_> {
                     one.is_fixed_by_reboot(known, id)
                 }
         };
-        let since = |id: &str| earlier.and_then(|earlier| earlier.findings.get(id));
         let Some(list) = self.vulnerabilities else {
-            let all = earlier.into_iter().flat_map(|earlier| {
-                // A new kernel often has another name, so each Finding of the source can be one of the kernel that runs.
-                let stays =
-                    |old: &Finding| is_kernel || is_closed_by_change(earlier, old, &self.installed);
-                earlier.findings.iter().filter(move |(_, old)| stays(old))
-            });
+            // A new kernel often has another name, so each Finding of the source can be one of the kernel that runs.
+            let stays =
+                |old: &Finding| is_kernel || is_closed_by_change(earlier, old, &self.installed);
+            let all = earlier.findings.iter().filter(|(_, old)| stays(old));
             let finding = |(id, old): (&String, &Finding)| {
                 let finding = Finding {
                     fix: if is_fixed(id) {
@@ -116,16 +98,19 @@ impl Use<'_> {
             return all.map(finding).collect();
         };
         let finding = |one: &Vulnerability| {
+            let fix = if is_fixed(&one.id) {
+                Fix::Installed
+            } else {
+                fix(known, &[], &one.id, one.fix)
+            };
             let finding = Finding {
                 severity: one.severity,
                 score: one.score,
                 is_exploited: one.is_exploited,
-                fix: if is_fixed(&one.id) {
-                    Fix::Installed
-                } else {
-                    fix(known, &[], &one.id, one.fix)
-                },
-                open_since: since(&one.id).map_or(now, |one| &one.open_since).to_owned(),
+                fix,
+                state: fix.state(),
+                since: earlier.since(&one.id, now).to_owned(),
+                came_back: false,
                 places: Vec::new(),
             };
             (one.id.clone(), finding)
@@ -141,13 +126,14 @@ impl Use<'_> {
             installed: self.installed.clone(),
             in_use: is_waiting.then(|| self.in_use.clone()),
             changed_from: version.filter(|_| self.is_gone && !is_waiting),
+            is_removed: false,
         }
     }
 }
 
 impl OfSource {
     /// Adds each vulnerability that no installed package has, but an old version in use. `known` are all packages of the source.
-    pub fn add_restarts(&mut self, earlier: Option<&Self>, known: &[&Known], now: &str) {
+    pub fn add_restarts(&mut self, earlier: &Self, known: &[&Known], now: &str) {
         let mut found: BTreeMap<(String, FindingState), Finding> = BTreeMap::new();
         for one in known {
             for old in uses_of(one) {

@@ -1,7 +1,7 @@
 //! The words of a fix, one version for a kernel, and what each update closes.
 
-use super::super::evaluate::Findings;
 use super::super::evaluate::tests::planted::{LIBSSL, Machine, OPENSSL, assessed, package};
+use super::super::finding::Findings;
 use super::*;
 use crate::inventory::Offer;
 use crate::vulndata::PackageAnswer;

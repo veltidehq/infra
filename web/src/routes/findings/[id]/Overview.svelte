@@ -5,6 +5,7 @@
 	import { browseWords, findingWords, stepsInWords } from '#lib/finding-words.js';
 	import ExploitedPill from '#lib/shell/ExploitedPill.svelte';
 	import Severity from '#lib/shell/Severity.svelte';
+	import { hasEnded, statesInWords } from '#lib/state-words.js';
 	import { vulnerabilityWords as words } from '#lib/vulnerability-words.js';
 	import Description from './Description.svelte';
 	import Failure from './Failure.svelte';
@@ -18,7 +19,14 @@
 	const one = $derived(detail.latest);
 	const machines = $derived(affected.latest?.machines);
 	/** The times have one form, so the order of the texts is the one of the times. */
-	const first = $derived(machines?.map(({ open_since }) => open_since).sort()[0]);
+	const now = $derived(machines?.filter(({ state }) => !hasEnded(state)));
+	const first = $derived(now?.map(({ since }) => since).sort()[0]);
+	/** Only when the Machines differ, or when none has it any more. Else the fix says the same. */
+	const states = $derived.by(() => {
+		if (!one) return '';
+		const differ = Object.values(one.states).filter(Boolean).length > 1;
+		return differ || !one.machine_count ? statesInWords(one.states) : '';
+	});
 </script>
 
 {#snippet fact(name: string, value: string)}
@@ -43,10 +51,11 @@
 				<dl class="mt-5">
 					{@render fact(words.packages, one.source_packages.join(', '))}
 					{#if one.score !== null}{@render fact(words.score, one.score.toFixed(1))}{/if}
-					{@render fact(words.fix, stepsInWords(one.fixes))}
+					{#if states}{@render fact(words.states, states)}{/if}
+					{#if one.machine_count}{@render fact(words.fix, stepsInWords(one.fixes))}{/if}
 					{@render fact(
 						words.foundOn,
-						words.foundOnMachines(machines?.length ?? one.machine_count, first)
+						words.foundOnMachines(now?.length ?? one.machine_count, first)
 					)}
 				</dl>
 				<h3 id="vendors" class="mt-7 text-cell-heading">{words.vendors}</h3>

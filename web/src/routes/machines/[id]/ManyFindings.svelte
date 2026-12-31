@@ -15,8 +15,10 @@
 		ask: (cursor: string | null) => Promise<Answer<FindingPage>>;
 		/** The source package for each row. */
 		source?: string;
+		/** The name of the Machine, together with `source`. */
+		machine?: string;
 	}
-	let { title, ask, source }: Props = $props();
+	let { title, ask, source, machine }: Props = $props();
 	const session = getSessionStatus();
 	const listId = $props.id();
 	let isOpen = $state(false);
@@ -76,7 +78,7 @@
 		{#if findings.length}
 			<ul role="list" bind:this={list} aria-label={title}>
 				{#each findings as finding (finding.id)}
-					<FindingRow {finding} {source} />
+					<FindingRow {finding} {source} {machine} />
 				{/each}
 			</ul>
 		{:else if isAsking}

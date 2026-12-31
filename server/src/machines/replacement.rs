@@ -42,7 +42,7 @@ const LOCK_IDENTITIES: &str =
 const MOVE_IDENTITIES: &str =
     "UPDATE machines.identities SET machine_id = $2 WHERE machine_id = $1";
 const TAKE_OVER: &str = "UPDATE machines.machines AS old
-    SET name = new.name, last_reported_at = new.last_reported_at
+    SET name = new.name, last_reported_at = new.last_reported_at, reporting_since = new.reporting_since
     FROM machines.machines AS new WHERE new.id = $1 AND old.id = $2";
 const END_THE_EXTRA_ONE: &str = "UPDATE machines.machines SET removed_at = now() WHERE id = $1";
 // A third Machine that asks about the extra one asks about the record that goes on, or it could never continue it.
@@ -94,7 +94,7 @@ pub async fn question_of(
     }
 }
 
-/// The record of `old` gets each identity, the name and the time of the last report of `new`, and `new` ends.
+/// The record of `old` gets each identity, the name and the times of the reports of `new`, and `new` ends.
 /// NOTE: only `Question::Open` changed something. Roll the transaction back after each other end, because the report moved before.
 pub async fn continue_record(
     transaction: &mut Transaction<'_, Postgres>,

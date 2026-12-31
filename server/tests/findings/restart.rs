@@ -16,16 +16,16 @@ const ID: &str = "CVE-2025-15467";
 const WAITING: &str = "medium openssl CVE-2025-15467 installed: libssl3t64";
 const OPENED: &str = "openssl: nothing to open, outside_infra, CVE-2025-15467";
 const CHANGED: &str = "openssl: open to restart_needed, outside_infra, CVE-2025-15467";
-const ENDED: &str = "openssl: restart_needed to nothing, outside_infra, CVE-2025-15467";
+const ENDED: &str = "openssl: restart_needed to fixed, outside_infra, CVE-2025-15467";
 
 /// A use by a service, or by a process without one.
-fn used(package: &str, version: Option<&str>, by: &str) -> Value {
+pub fn used(package: &str, version: Option<&str>, by: &str) -> Value {
     let service = by.ends_with(".service").then_some(by);
     json!({"package": package, "architecture": "amd64", "version": version, "process": by, "service": service,
         "runs_virtual_machines": false, "is_first_process": false})
 }
 
-fn with_uses(facts: Value, uses: &[Value]) -> Value {
+pub fn with_uses(facts: Value, uses: &[Value]) -> Value {
     with(
         facts,
         "old_versions",
@@ -34,7 +34,7 @@ fn with_uses(facts: Value, uses: &[Value]) -> Value {
 }
 
 impl Site {
-    async fn report_and_wait(&self, reporter: &mut Reporter, facts: &Value) -> TestResult {
+    pub async fn report_and_wait(&self, reporter: &mut Reporter, facts: &Value) -> TestResult {
         self.report(reporter, facts).await?;
         self.wait_for_jobs(JOBS_LIMIT).await
     }
@@ -75,9 +75,9 @@ async fn container_an_update_without_a_restart_needs_one() -> TestResult {
     site.report_and_wait(&mut web, &facts(UBUNTU, &openssl(VULNERABLE), &[]))
         .await?;
     assert_eq!(site.changes(machine).await?, OPENED);
-    let since = site.read(machine, "findings").await?["groups"][0]["packages"][0]["findings"][0]
-        ["open_since"]
-        .clone();
+    let since =
+        site.read(machine, "findings").await?["groups"][0]["packages"][0]["findings"][0]["since"]
+            .clone();
 
     let fixed = || facts(UBUNTU, &openssl(FIXED), &[]);
     let old = |by: &str| used("libssl3t64", Some(VULNERABLE), by);
@@ -94,7 +94,7 @@ async fn container_an_update_without_a_restart_needs_one() -> TestResult {
     assert_eq!(restart, expected);
     let found = site.read(machine, "findings").await?;
     let finding = &found["groups"][0]["packages"][0]["findings"][0];
-    assert_eq!(finding["open_since"], since);
+    assert_eq!(finding["since"], since);
     // The filter of the page Findings.
     for (state, count) in [
         ("restart_needed", 1),
@@ -120,7 +120,7 @@ async fn container_an_update_without_a_restart_needs_one() -> TestResult {
     assert_eq!(site.changes(machine).await?, format!("{both}; {ENDED}"));
     let newest = &site.changes_of(ID).await?[..2];
     let expected = [
-        "web-01 openssl: restart_needed to nothing, outside_infra",
+        "web-01 openssl: restart_needed to fixed, outside_infra",
         "web-01 openssl: open to restart_needed, outside_infra",
     ];
     assert_eq!(newest, expected);

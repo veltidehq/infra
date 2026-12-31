@@ -55,12 +55,25 @@ export const finding = (id: string, change: Partial<Finding> = {}): Finding => (
 	is_exploited: false,
 	fix: 'available',
 	state: 'open',
-	open_since: '2025-12-23T08:14:00.123456Z',
+	since: '2025-12-23T08:14:00.123456Z',
+	came_back: false,
+	confirmation: null,
 	packages: [{ name: 'openssl', version: '3.0.13-0ubuntu3', architecture: 'amd64' }],
+	removed_packages: [],
 	restart: null,
 	old_versions: [],
 	...change
 });
+
+/** A Finding that somebody fixed on 24 December, and that waits for its confirmation. */
+export const fixed = (id: string, change: Partial<Finding> = {}): Finding => {
+	const since = '2025-12-24T08:14:00.123456Z';
+	const confirmation = { waits_since: since, stopped_by: null };
+	return finding(id, { fix: null, state: 'fixed', since, confirmation, ...change });
+};
+
+export const confirmed = (id: string, change: Partial<Finding> = {}): Finding =>
+	fixed(id, { state: 'confirmed', confirmation: null, ...change });
 
 /** A Finding whose fix is installed, while these services and processes still use the old version. */
 export const waitingForRestart = (
@@ -107,7 +120,7 @@ function ofPackage(source_package: string, all: Finding[]): PackageFindings {
 		not_released: 0,
 		refused: 0
 	};
-	for (const { fix } of all) fixes[fix] += 1;
+	for (const { fix } of all) if (fix) fixes[fix] += 1;
 	return {
 		source_package,
 		count: all.length,
@@ -142,7 +155,9 @@ export class PretendFindings {
 		if (!isKnown) return refuse(refusals.noMachine)(route);
 		const good = (status: number, json: unknown) =>
 			route.fulfill({ status, json, headers: { 'cache-control': 'no-store' } });
-		const of = this.findings.get(id) ?? {};
+		const all = this.findings.get(id) ?? {};
+		const state = searchParams.get('state') ?? 'main_list';
+		const of = inState(all, state);
 		switch (kind) {
 			case 'findings': {
 				const groups = Object.entries(of).map(([group, packages]) => ({
@@ -150,7 +165,11 @@ export class PretendFindings {
 					count: Object.values(packages).flat().length,
 					packages: Object.entries(packages).map(([source, all]) => ofPackage(source, all))
 				}));
-				const json = { groups } satisfies Schemas['MachineFindings'];
+				const counts = {
+					fixed_count: countOf(inState(all, 'fixed')),
+					confirmed_count: countOf(inState(all, 'confirmed'))
+				};
+				const json = { ...counts, groups } satisfies Schemas['MachineFindings'];
 				return good(done['GET /api/v1/machines/{id}/findings'], json);
 			}
 			case 'findings/page': {
@@ -176,6 +195,24 @@ export class PretendFindings {
 			}
 		}
 	}
+}
+
+const countOf = (of: OfMachine) =>
+	Object.values(of).flatMap((packages) => Object.values(packages).flat()).length;
+
+/** The groups and the packages that have a Finding for this value of the parameter `state`. */
+function inState(of: OfMachine, state: string): OfMachine {
+	const isIn = (one: Finding) =>
+		state === 'main_list' ? ['open', 'restart_needed'].includes(one.state) : one.state === state;
+	const some = <T>(all: Record<string, T>, isThere: (one: T) => boolean) =>
+		Object.fromEntries(Object.entries(all).filter(([, one]) => isThere(one)));
+	const groups = Object.entries(of).map(([group, packages]) => {
+		const own = Object.entries(packages).map(
+			([source, all]) => [source, all.filter(isIn)] as const
+		);
+		return [group, some(Object.fromEntries(own), (all) => all.length > 0)] as const;
+	});
+	return some(Object.fromEntries(groups), (packages) => Object.keys(packages).length > 0);
 }
 
 function page(all: Finding[], cursor: string | null): Schemas['FindingPage'] {

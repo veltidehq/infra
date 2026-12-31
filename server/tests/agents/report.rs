@@ -268,7 +268,7 @@ async fn container_a_refused_report_keeps_the_last_inventory() -> TestResult {
     site.stop().await
 }
 
-/// The clock of a Machine can be wrong, so only the order in which the requests came counts.
+/// Each clock can be wrong, so only the number of the request in its session counts.
 #[tokio::test]
 async fn container_an_older_report_never_replaces_a_newer_one() -> TestResult {
     let mut site = Site::start("older_report").await?;
@@ -296,6 +296,18 @@ async fn container_an_older_report_never_replaces_a_newer_one() -> TestResult {
     let answer = Answer::read(&said(late).await?)?;
     assert_eq!(answer.status, 200, "{answer:?}");
     assert_eq!(site.last_report(&agent).await?, newer);
+    // The same when the whole request with the lower number comes last.
+    let (older, newer) = (report("the older one")?, report("the newest one")?);
+    for (sent, why) in [(&newer, "the newer one"), (&older, "the older one")] {
+        let answer = site.send_report(&shown, sent).await?;
+        assert_eq!(answer.status, 200, "{why}: {answer:?}");
+        let last = site.last_report(&agent).await?;
+        assert_eq!(last["running_kernel"], "the newest one", "{why}");
+    }
+    let times =
+        "SELECT count(*) FROM machines.machines JOIN inventory.inventories ON machine_id = id
+        WHERE last_reported_at = reported_at";
+    assert_eq!(site.infra.database.number(times).await?, 1);
     // The control: the same report as a request of its own.
     let older = report("the older one")?;
     let answer = site.send_report(&shown, &older).await?;

@@ -1,8 +1,9 @@
-//! One test for each system: install, join, report, an old version in use, another kernel, holds, the next kernel, a reboot, a crash, an upgrade and a removal.
+//! One test for each system: install, join, report, an old version in use, a removed package in use, another kernel, holds, the next kernel, a reboot, a crash, an upgrade and a removal.
 
 mod kernel;
 mod old_version;
 mod packages;
+mod removed_package;
 mod selinux;
 
 use std::path::Path;
@@ -187,6 +188,7 @@ pub async fn works_on(id: &str, family: Family, image: &Path) -> TestResult {
     packages::assert_repository_version(&site.machine, id, &report)?;
 
     old_version::is_reported(&mut site).await?;
+    removed_package::is_reported(&mut site).await?;
     let kernel = kernel::needs_a_reboot(&mut site).await?;
     let boot = site.machine.say("cat /proc/sys/kernel/random/boot_id")?;
     let held = packages::hold(&site.machine, family)?;

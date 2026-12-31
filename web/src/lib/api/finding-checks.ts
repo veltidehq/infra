@@ -34,14 +34,26 @@ const severities: Record<Finding['severity'], true> = {
 	unknown: true
 };
 const groups: Record<Schemas['FindingGroup'], true> = { exploited: true, ...severities };
-const states: Record<Finding['state'], true> = { open: true, restart_needed: true };
+const states: Record<Finding['state'], true> = {
+	open: true,
+	restart_needed: true,
+	fixed: true,
+	confirmed: true,
+	closed: true
+};
+type Confirmation = NonNullable<Finding['confirmation']>;
+const stops: Record<NonNullable<Confirmation['stopped_by']>, true> = {
+	not_reporting: true,
+	agent_revoked: true,
+	identity_conflict: true
+};
 const needs: Record<Schemas['RestartNeeds'], true> = {
 	service_restart: true,
 	no_safe_restart: true,
 	reboot: true,
 	unknown: true
 };
-const fixes: Record<Finding['fix'], true> = {
+const fixes: Record<NonNullable<Finding['fix']>, true> = {
 	installed: true,
 	available: true,
 	held: true,
@@ -62,7 +74,8 @@ const sources: Record<
 > = { nvd: true, ...vendors };
 const causes: Record<Schemas['VulnerabilityChange']['cause'], true> = {
 	outside_infra: true,
-	new_data: true
+	new_data: true,
+	machine_removed: true
 };
 const missing: Record<NonNullable<Schemas['MachineUpdates']['missing']>, true> = {
 	failed: true,
@@ -104,11 +117,23 @@ const isInstalled = (data: unknown) => hasTexts(data, 'name', 'version', 'archit
 
 const isScoreOrNull = (data: unknown) => data === null || typeof data === 'number';
 
-/** A state, and what must restart only for the one that needs it. */
+const isConfirmation = (data: unknown) =>
+	isObject(data) &&
+	isTime(data.waits_since) &&
+	(data.stopped_by === null || isWordOf(stops, data.stopped_by));
+
+/** A state with what belongs to it: a restart, a wait or no fix any more, each one only for the states that have it. */
 const hasState = (data: Record<string, unknown>) =>
 	isWordOf(states, data.state) &&
-	(data.state === 'open' ? data.restart === null : isRestart(data.restart)) &&
+	isTime(data.since) &&
+	typeof data.came_back === 'boolean' &&
+	(data.state === 'restart_needed' ? isRestart(data.restart) : data.restart === null) &&
+	(data.state === 'fixed' ? isConfirmation(data.confirmation) : data.confirmation === null) &&
+	(data.state === 'open' || data.state === 'restart_needed'
+		? isWordOf(fixes, data.fix)
+		: data.fix === null) &&
 	(data.fix === 'installed') === (data.state === 'restart_needed') &&
+	isListOf(isInstalled, data.removed_packages) &&
 	isListOf(isText, data.old_versions);
 
 const isFinding = (data: unknown) =>
@@ -116,9 +141,7 @@ const isFinding = (data: unknown) =>
 	isWordOf(severities, data.severity) &&
 	isScoreOrNull(data.score) &&
 	typeof data.is_exploited === 'boolean' &&
-	isWordOf(fixes, data.fix) &&
 	hasState(data) &&
-	isTime(data.open_since) &&
 	isListOf(isInstalled, data.packages);
 
 const isFixes = (data: unknown) =>
@@ -132,7 +155,7 @@ const isOfPackage = (data: unknown) =>
 	isListOrNull(isFinding, data.findings);
 
 export const isMachineFindings = (data: unknown): data is Schemas['MachineFindings'] =>
-	isObject(data) &&
+	hasCounts(data, 'fixed_count', 'confirmed_count') &&
 	isListOf(
 		(one) =>
 			isObject(one) &&
@@ -207,12 +230,14 @@ export const isFindingsByMachine = (data: unknown): data is Schemas['FindingsByM
 			hasTexts(one, 'id', 'name') &&
 			isTextOrNull(one.system) &&
 			isTextOrNull(one.release) &&
+			typeof one.is_removed === 'boolean' &&
 			hasCounts(one, 'finding_count', 'attention_count'),
 		data.rows
 	);
 
 export const isVulnerabilityDetail = (data: unknown): data is Schemas['VulnerabilityDetail'] =>
 	isVulnerability(data) &&
+	hasCounts(data.states, ...Object.keys(states)) &&
 	isListOf(
 		(one) =>
 			isObject(one) &&
@@ -239,9 +264,8 @@ export const isVulnerabilityMachines = (data: unknown): data is Schemas['Vulnera
 			hasTexts(one, 'id', 'name') &&
 			isTextOrNull(one.system) &&
 			isTextOrNull(one.release) &&
+			typeof one.is_removed === 'boolean' &&
 			hasState(one) &&
-			isTime(one.open_since) &&
-			isWordOf(fixes, one.fix) &&
 			isListOf(isInstalled, one.installed) &&
 			isListOrNull(isText, one.offered_versions),
 		data.machines

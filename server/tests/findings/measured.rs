@@ -23,12 +23,12 @@ const LARGEST: &str = "SELECT machine_id, finding_count FROM findings.evaluation
 const OTHER_FORMS: &str = "CREATE SCHEMA measured;
     CREATE TABLE measured.one_row_each AS SELECT machine_id, source_package, one ->> 'id' AS id, one ->> 'severity' AS severity,
             (one ->> 'score')::real AS score, coalesce((one ->> 'is_exploited')::boolean, false) AS is_exploited,
-            one ->> 'fix' AS fix, state, open_since, one -> 'places' AS places
+            one ->> 'fix' AS fix, state, since, one -> 'places' AS places
         FROM findings.findings JOIN findings.lists AS list ON list.id = list_id, jsonb_array_elements(list.findings) AS one;
     ALTER TABLE measured.one_row_each ADD PRIMARY KEY (machine_id, source_package, id);
-    CREATE TABLE measured.own_lists AS SELECT machine_id, source_package, state, open_since, packages, list.findings || '[]' AS findings
+    CREATE TABLE measured.own_lists AS SELECT machine_id, source_package, state, since, packages, list.findings || '[]' AS findings
         FROM findings.findings JOIN findings.lists AS list ON list.id = list_id;
-    ALTER TABLE measured.own_lists ADD PRIMARY KEY (machine_id, source_package, state, open_since);";
+    ALTER TABLE measured.own_lists ADD PRIMARY KEY (machine_id, source_package, state, since);";
 const THEIR_SIZES: &str = "SELECT format('one row for each Finding %s kB, own lists %s kB, rows and shared lists %s kB',
     pg_total_relation_size('measured.one_row_each') / 1024, pg_total_relation_size('measured.own_lists') / 1024,
     (pg_total_relation_size('findings.findings') + pg_total_relation_size('findings.lists')) / 1024)";

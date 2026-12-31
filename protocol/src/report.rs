@@ -170,7 +170,7 @@ pub struct Snap {
     pub version: String,
 }
 
-/// An old version of an installed package that a process still uses after an update.
+/// An old version of a package that a process still uses after an update, or after somebody removed the package.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct OldVersion {
     pub package: String,

@@ -22,9 +22,16 @@ pub fn pair(source: u32, machines: &[usize], list: &[Short]) -> Pair {
         source,
         list_id: 0,
         list: list.into(),
+        state: list
+            .first()
+            .map_or(FindingState::Open, |one| one.fix.state()),
         is_found: true,
         machines: machines.iter().copied().collect(),
     }
+}
+
+pub fn in_state(state: FindingState, pair: Pair) -> Pair {
+    Pair { state, ..pair }
 }
 
 fn fixes(numbers: &[(Fix, usize)]) -> Fixes {
@@ -193,4 +200,33 @@ fn the_highest_score_counts() {
     ];
     let all = overview(&pairs, &Choice::default()).vulnerabilities;
     assert_eq!(all[0].score.map(f64::from), Some(9.8));
+}
+
+#[test]
+fn an_ended_finding_needs_no_attention_and_has_no_fix() {
+    let critical = [entry(7, Severity::Critical, Fix::Installed)];
+    let fixed =
+        |machines: &[usize]| in_state(FindingState::Fixed, pair(LINUX, machines, &critical));
+    let pairs = [fixed(&[0, 1]), pair(KERNEL, &[1], &critical)];
+    let of = |states: &'static [FindingState]| {
+        let choice = Choice {
+            states: Some(states),
+            ..Choice::default()
+        };
+        overview(&pairs, &choice)
+    };
+    let ended = of(&[FindingState::Fixed]);
+    let one = &ended.vulnerabilities[0];
+    assert_eq!((one.machine_count, one.has_ended), (2, true));
+    assert!(!one.needs_attention());
+    assert_eq!(one.fixes, Fixes::default());
+    let numbers = ended.of_machines(2, |_| true);
+    assert!(
+        numbers
+            .iter()
+            .all(|one| (one.attention, one.findings) == (0, 1))
+    );
+    let now = of(crate::findings::state::NOW);
+    let one = &now.vulnerabilities[0];
+    assert_eq!((one.machine_count, one.needs_attention()), (1, true));
 }

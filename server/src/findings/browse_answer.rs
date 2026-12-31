@@ -16,7 +16,7 @@ use super::browse_forms::{
 };
 use super::filter::{Asked, Filter};
 use super::forms::word_of;
-use super::moment::{Moment, filter_id};
+use super::moment::{About, Moment, filter_id};
 use super::overview::{Choice, Numbers, Overview, Vulnerability, overview};
 use super::short_lists::ShortLists;
 use super::{Error, in_time};
@@ -26,7 +26,8 @@ use crate::inventory::SystemRelease;
 impl Moment {
     fn systems(&self) -> Vec<ShownSystem<'_>> {
         let mut systems: BTreeMap<_, (&SystemRelease, usize)> = BTreeMap::new();
-        for one in self.machines.iter().filter_map(|one| one.release.as_ref()) {
+        let known = self.machines.iter().filter(|one| !one.is_removed);
+        for one in known.filter_map(|one| one.release.as_ref()) {
             // The length first, so that 9 is before 10.
             let key = (&one.system, one.release.len(), &one.release);
             systems.entry(key).or_insert((one, 0)).1 += 1;
@@ -44,7 +45,7 @@ impl Moment {
 
     fn machine_counts(&self) -> MachineCounts {
         MachineCounts {
-            all: self.machines.len(),
+            all: self.machines.iter().filter(|one| !one.is_removed).count(),
             not_assessed: self.not_assessed,
             waiting: self.waiting,
         }
@@ -71,7 +72,7 @@ impl Moment {
         let choice = Choice {
             severity: filter.severity,
             is_exploited: filter.is_exploited,
-            state: filter.state.of_findings(),
+            states: Some(filter.state.of_findings()),
             fits: search.map_or_else(Vec::new, |search| self.fitting_ids(search)),
             machines: filter.system.as_deref().map(|id| self.with_system(id)),
             only: None,
@@ -183,11 +184,11 @@ impl Moment {
 pub async fn calculate(
     pool: &PgPool,
     lists: &ShortLists,
-    search: Option<&str>,
+    about: About<'_>,
     answer: impl FnOnce(&Moment) -> Answer + Send + 'static,
 ) -> Answer {
     let read = async {
-        let moment = Moment::read(pool, lists, search).await?;
+        let moment = Moment::read(pool, lists, about).await?;
         let answer = tokio::task::spawn_blocking(move || answer(&moment)).await;
         answer.map_err(|_| Error::Database("a calculation failed".to_owned()))?
     };
@@ -202,9 +203,10 @@ pub async fn by_vulnerability(
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Answer {
     let filter = Filter::read(asked)?;
-    let search = filter.search.clone();
+    let (filter_state, search) = (filter.state, filter.search.clone());
     let answer = move |moment: &Moment| moment.by_vulnerability(&filter);
-    calculate(&pool, &lists, search.as_deref(), answer).await
+    let about = About::States(filter_state.to_read(), search.as_deref());
+    calculate(&pool, &lists, about, answer).await
 }
 
 /// NOTE: without the scope from the access check, axum does not run this. Now the only scope is all Machines.
@@ -215,9 +217,10 @@ pub async fn by_machine(
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Answer {
     let filter = Filter::read_without_group(asked)?;
-    let search = filter.search.clone();
+    let (filter_state, search) = (filter.state, filter.search.clone());
     let answer = move |moment: &Moment| moment.by_machine(&filter);
-    calculate(&pool, &lists, search.as_deref(), answer).await
+    let about = About::States(filter_state.to_read(), search.as_deref());
+    calculate(&pool, &lists, about, answer).await
 }
 
 #[cfg(test)]

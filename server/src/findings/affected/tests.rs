@@ -1,10 +1,13 @@
 //! One row for each Machine: its versions, the worst fix, the earliest date, and what is known about the new version.
 
+mod ended;
+
 use serde_json::{Value, json};
 
 use super::*;
 use crate::inventory::{Needs, SystemRelease};
 use crate::vulndata::Severity;
+use ended::all_ended;
 
 const EARLY: &str = "2026-12-02T00:00:00.000000Z";
 const LATE: &str = "2026-12-23T00:00:00.000000Z";
@@ -23,6 +26,7 @@ fn machine(id: u128, name: &str) -> Machine {
             system: "ubuntu".to_owned(),
             release: "24.04".to_owned(),
         }),
+        is_removed: false,
     }
 }
 
@@ -44,9 +48,15 @@ fn found(machine: u128, since: &str, packages: &[[&str; 2]], list: i64) -> Found
             },
         }),
         changed_from: None,
+        is_removed: false,
     };
     Found {
         machine: Uuid::from_u128(machine),
+        state: if list == INSTALLED {
+            FindingState::RestartNeeded
+        } else {
+            FindingState::Open
+        },
         since: since.to_owned(),
         packages: packages.iter().map(named).collect(),
         list,
@@ -61,6 +71,7 @@ fn known(findings: Vec<Found>, offered: &[(u128, &[&str])]) -> Known {
         score: None,
         is_exploited: false,
         fix,
+        came_back: false,
         places,
     };
     let offered = offered.iter().map(|(id, versions)| {
@@ -76,6 +87,7 @@ fn known(findings: Vec<Found>, offered: &[(u128, &[&str])]) -> Known {
             (INSTALLED, entry(Fix::Installed, Vec::new())),
         ]),
         offered: offered.collect(),
+        waits: HashMap::new(),
     }
 }
 
@@ -98,8 +110,11 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
         found(2, LATE, &OPENSSL, INSTALLED),
         found(9, LATE, &OPENSSL, NO_FIX),
     ];
-    let known = known(findings, &[(1, &["3.0-7"])]);
-    vec![("VulnerabilityMachines", shown(&machines, &known))]
+    let before = known(findings, &[(1, &["3.0-7"])]);
+    vec![
+        ("VulnerabilityMachines", shown(&machines, &before)),
+        ("VulnerabilityMachines", shown(&machines, &all_ended())),
+    ]
 }
 
 #[test]
@@ -113,7 +128,7 @@ fn a_machine_with_two_source_packages_is_one_row() {
     let named = |name: &str, version: &str| json!({"name": name, "version": version, "architecture": "amd64"});
     let expected = json!({"machines": [{
         "id": Uuid::from_u128(1), "name": "web-01", "system": "ubuntu", "release": "24.04", "state": "open",
-        "open_since": EARLY, "fix": "not_released", "offered_versions": ["6.9-2"],
+        "is_removed": false, "since": EARLY, "came_back": false, "confirmation": null, "removed_packages": [], "fix": "not_released", "offered_versions": ["6.9-2"],
         "installed": [named("linux-image-1", "6.8-1"), named("linux-image-aws", "6.9-1")],
         "restart": null, "old_versions": [],
     }]});
@@ -218,5 +233,5 @@ fn a_machine_that_only_needs_a_restart_has_no_other_step() {
         (&json!(null), &json!([]))
     );
     assert_eq!(row["installed"].as_array().unwrap().len(), 1);
-    assert_eq!(row["open_since"], EARLY);
+    assert_eq!(row["since"], EARLY);
 }

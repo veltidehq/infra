@@ -4,6 +4,7 @@ import {
 	type Filter,
 	NO_FILTER,
 	changed,
+	endedOf,
 	hasOnlyFixed,
 	isWhole,
 	queryOf,
@@ -31,13 +32,19 @@ test('an address and its filter say the same', () => {
 	});
 	expect(questionOf(none)).toEqual({});
 	expect(questionOf(read('state=restart-needed'))).toEqual({ state: 'restart_needed' });
+	for (const state of ['fixed', 'confirmed', 'closed'] as const) {
+		const filter = read(`state=${state}`);
+		expect(questionOf(filter)).toEqual({ state });
+		expect(endedOf(filter)).toBe(state);
+	}
+	expect(endedOf(read('state=restart-needed'))).toBeUndefined();
 	expect(questionOf(read('exploited=no'))).toEqual({ is_exploited: false });
 });
 
 test('a wrong value of an address is no filter', () => {
 	for (const query of [
 		'by=tag',
-		'state=fixed',
+		'state=ended',
 		'severity=red',
 		'exploited=true',
 		'system=fedora-43',

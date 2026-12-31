@@ -1,24 +1,25 @@
 //! The answers for a planted Machine: rows, collapsed rows, pages, and each form for the comparison with the contract.
 
+mod ended;
+
 use serde_json::{Value, json};
 
 use super::super::evaluate::tests::planted;
-use super::super::evaluate::{Finding as Evaluated, OfSource, Place};
+use super::super::finding::{Finding as Evaluated, OfSource, Place};
 use super::super::fix::Fix;
 use super::*;
+use ended::{ended, silent};
 
 const SINCE: &str = "2026-12-23T00:00:00.000000Z";
 
 /// `number` Findings of one source with two packages, of which each second Finding has only the first.
 fn of_source(number: usize, severity: Severity) -> OfSource {
-    let named = |name: &str| Place {
-        installed: Named {
+    let named = |name: &str| {
+        Place::of(Named {
             name: name.to_owned(),
             version: "1-1".to_owned(),
             architecture: "amd64".to_owned(),
-        },
-        in_use: None,
-        changed_from: None,
+        })
     };
     let fixes = [
         Fix::Available,
@@ -33,7 +34,9 @@ fn of_source(number: usize, severity: Severity) -> OfSource {
             score: place.is_multiple_of(2).then_some(7.8),
             is_exploited: false,
             fix: fixes[place % 5],
-            open_since: SINCE.to_owned(),
+            state: FindingState::Open,
+            since: SINCE.to_owned(),
+            came_back: false,
             places: if place.is_multiple_of(2) {
                 vec![1, 0]
             } else {
@@ -106,7 +109,7 @@ fn saved() -> Vec<SavedUpdate> {
 
 pub fn answer_examples() -> Vec<(&'static str, Value)> {
     let findings = machine();
-    let shown = || findings["linux"].shown();
+    let shown = || findings["linux"].shown(NOW);
     let known = || PackageLists {
         missing: None,
         lists_from: Some(SINCE.to_owned()),
@@ -127,11 +130,30 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
     };
     let large = of_source(30, Severity::Low);
     vec![
-        ("MachineFindings", json!(groups_answer(&findings))),
-        ("MachineFindings", json!(groups_answer(&Findings::new()))),
-        ("MachineFindings", json!(groups_answer(&waiting()))),
-        ("FindingPage", json!(page_answer(shown(), None))),
-        ("FindingPage", json!(page_answer(large.shown(), None))),
+        (
+            "MachineFindings",
+            json!(groups_answer(&findings, NOW, &Wait::default())),
+        ),
+        (
+            "MachineFindings",
+            json!(groups_answer(&Findings::new(), NOW, &Wait::default())),
+        ),
+        (
+            "MachineFindings",
+            json!(groups_answer(&waiting(), NOW, &Wait::default())),
+        ),
+        (
+            "MachineFindings",
+            json!(groups_answer(&ended(), &[FindingState::Fixed], &silent())),
+        ),
+        (
+            "FindingPage",
+            json!(page_answer(shown(), None, &Wait::default())),
+        ),
+        (
+            "FindingPage",
+            json!(page_answer(large.shown(NOW), None, &Wait::default())),
+        ),
         ("MachineUpdates", updates(known())),
         ("MachineUpdates", updates(PackageLists::default())),
         (
@@ -149,7 +171,7 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
 #[test]
 fn more_than_10_findings_of_a_package_are_one_row_and_each_one_counts() {
     let findings = machine();
-    let answer = json!(groups_answer(&findings));
+    let answer = json!(groups_answer(&findings, NOW, &Wait::default()));
     let groups: Vec<_> = answer["groups"].as_array().unwrap().iter().collect();
     let shown: Vec<_> = groups
         .iter()
@@ -190,7 +212,7 @@ fn more_than_10_findings_of_a_package_are_one_row_and_each_one_counts() {
     assert_eq!(openssl["findings"].as_array().unwrap().len(), 10);
     let second = &openssl["findings"][1];
     let expected = json!({"id": "CVE-2024-0001", "severity": "high", "score": null, "is_exploited": false, "fix": "held",
-        "state": "open", "open_since": SINCE, "packages": [{"name": "a", "version": "1-1", "architecture": "amd64"}],
+        "state": "open", "since": SINCE, "came_back": false, "confirmation": null, "removed_packages": [], "packages": [{"name": "a", "version": "1-1", "architecture": "amd64"}],
         "restart": null, "old_versions": []});
     assert_eq!(*second, expected);
 }
@@ -227,7 +249,7 @@ fn an_update_shows_the_findings_that_it_closes() {
 
 #[test]
 fn a_finding_that_needs_a_restart_says_what_to_restart() {
-    let answer = json!(groups_answer(&waiting()));
+    let answer = json!(groups_answer(&waiting(), NOW, &Wait::default()));
     let package = &answer["groups"][0]["packages"][0];
     assert_eq!(package["fixes"]["installed"], 2);
     let first = &package["findings"][0];

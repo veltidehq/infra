@@ -7,8 +7,8 @@ use super::fix::Fix;
 use super::forms::Fixes;
 use super::groups::Group;
 use super::machine_set::MachineSet;
-use super::restarts::FindingState;
 use super::short_lists::{List, Score};
+use super::state::FindingState;
 use crate::vulndata::Severity;
 
 /// A list below a source package, with the Machines that have it.
@@ -16,10 +16,18 @@ pub struct Pair {
     /// The number of the source package.
     pub source: u32,
     pub list_id: i64,
+    pub state: FindingState,
     pub list: List,
     /// The search fits the source package or an installed one, so it fits each Finding here.
     pub is_found: bool,
     pub machines: MachineSet,
+}
+
+impl Pair {
+    pub fn has(&self, vulnerability: u32) -> bool {
+        let mut entries = self.list.iter();
+        entries.any(|one| one.vulnerability == vulnerability)
+    }
 }
 
 /// Which Findings count.
@@ -27,8 +35,8 @@ pub struct Pair {
 pub struct Choice {
     pub severity: Option<Severity>,
     pub is_exploited: Option<bool>,
-    /// `None` for both states.
-    pub state: Option<FindingState>,
+    /// Only these states. `None` for all of them.
+    pub states: Option<&'static [FindingState]>,
     /// Whether the ID with each number fits the search. It has a use only without `is_found`.
     pub fits: Vec<bool>,
     pub machines: Option<MachineSet>,
@@ -42,6 +50,7 @@ struct Same {
     source: u32,
     /// The place of its Machines.
     pair: usize,
+    state: FindingState,
     severity: Severity,
     fix: Fix,
     is_exploited: bool,
@@ -61,8 +70,10 @@ pub struct Vulnerability {
     pub machines: MachineSet,
     pub machine_count: usize,
     pub finding_count: usize,
-    /// Each Machine counts one time, with its worst word.
+    /// Each Machine counts one time, with its worst word. A Finding that ended has none.
     pub fixes: Fixes,
+    /// No Machine has it any more, among the Findings that count.
+    pub has_ended: bool,
 }
 
 /// The Findings of one Machine that count.
@@ -87,7 +98,7 @@ impl Vulnerability {
     }
 
     pub fn needs_attention(&self) -> bool {
-        self.group() <= Group::Critical
+        !self.has_ended && self.group() <= Group::Critical
     }
 }
 
@@ -95,7 +106,9 @@ pub fn overview(pairs: &[Pair], choice: &Choice) -> Overview {
     let mut machines = Vec::with_capacity(pairs.len());
     let mut findings = Vec::new();
     for (place, pair) in pairs.iter().enumerate() {
+        let is_asked = choice.states.is_none_or(|all| all.contains(&pair.state));
         let own = match &choice.machines {
+            _ if !is_asked => MachineSet::default(),
             Some(some) => pair.machines.both(some),
             None => pair.machines.clone(),
         };
@@ -104,7 +117,6 @@ pub fn overview(pairs: &[Pair], choice: &Choice) -> Overview {
                 let is_found = || choice.fits.get(one.vulnerability as usize) == Some(&true);
                 choice.only.is_none_or(|only| only == one.vulnerability)
                     && choice.severity.is_none_or(|asked| asked == one.severity)
-                    && choice.state.is_none_or(|asked| asked == one.fix.state())
                     && choice
                         .is_exploited
                         .is_none_or(|asked| asked == one.is_exploited)
@@ -114,6 +126,7 @@ pub fn overview(pairs: &[Pair], choice: &Choice) -> Overview {
                 vulnerability: one.vulnerability,
                 source: pair.source,
                 pair: place,
+                state: pair.state,
                 severity: one.severity,
                 fix: one.fix,
                 is_exploited: one.is_exploited,
@@ -140,7 +153,10 @@ fn fold(findings: &[Same], of_pairs: &[MachineSet]) -> Option<Vulnerability> {
     let mut sources: Vec<(u32, usize)> = Vec::new();
     for one in findings {
         let own = &of_pairs[one.pair];
-        fixes.add(one.fix, machines.add(own));
+        let new = machines.add(own);
+        if !one.state.has_ended() {
+            fixes.add(one.fix, new);
+        }
         // A Machine has a vulnerability one time below each source package, so the numbers add up.
         let number = own.len();
         match sources.iter_mut().find(|(source, _)| *source == one.source) {
@@ -154,6 +170,7 @@ fn fold(findings: &[Same], of_pairs: &[MachineSet]) -> Option<Vulnerability> {
         severity: findings.iter().map(|one| one.severity).max()?,
         score: findings.iter().filter_map(|one| one.score).max(),
         is_exploited: findings.iter().any(|one| one.is_exploited),
+        has_ended: findings.iter().all(|one| one.state.has_ended()),
         finding_count: sources.iter().map(|(_, number)| number).sum(),
         sources: sources.into_iter().map(|(source, _)| source).collect(),
         machine_count: machines.len(),
@@ -177,8 +194,8 @@ impl Overview {
             .zip(self.findings.chunk_by(same));
         for (_, findings) in parts.filter(|(vulnerability, _)| is_chosen(vulnerability)) {
             for one in findings {
-                let needs_attention =
-                    Group::with(one.severity, one.is_exploited) <= Group::Critical;
+                let needs_attention = !one.state.has_ended()
+                    && Group::with(one.severity, one.is_exploited) <= Group::Critical;
                 for place in self.machines[one.pair].places() {
                     all[place].findings += 1;
                     all[place].attention += usize::from(needs_attention);

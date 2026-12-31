@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::evaluate::Findings;
+use super::finding::Findings;
 use crate::inventory::{Installed, OldInUse};
 use crate::vulndata::{FixState, SourceInData, Vulnerability};
 

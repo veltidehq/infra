@@ -137,7 +137,9 @@ async fn container_an_old_kernel_needs_a_reboot() -> TestResult {
     site.report_kernels(&mut web, &machine(&all, NEW, Some(NEW)))
         .await?;
     assert_eq!(site.short_assessment(id).await?, "assessed 1");
-    assert_eq!(site.one(CLOSED, "machines").await?.0, 404);
+    // The old one is still on the disk, and it does not count.
+    let fixed = ("fixed null".to_owned(), Value::Null, names_of(OLD));
+    assert_eq!(site.row_of(CLOSED).await?, fixed);
     let (words, _, names) = site.row_of(LAST).await?;
     assert_eq!(
         (words, names),
@@ -145,7 +147,7 @@ async fn container_an_old_kernel_needs_a_reboot() -> TestResult {
     );
     let others = json!([name(OLDEST), name(OLD)]);
     assert_eq!(site.restart_and_others(id).await?, (Value::Null, others));
-    let ended = "linux: restart_needed to nothing, outside_infra, 27";
+    let ended = "linux: restart_needed to fixed, outside_infra, 27";
     assert_eq!(site.changes(id).await?, format!("{changes}; {ended}"));
 
     // Without a vulnerability, the Machine still needs its reboot.

@@ -14,7 +14,8 @@ use super::old_versions::{OldInUse, in_use, package_of};
 use super::restart::Restart;
 use super::{Error, SAVE_LIMIT, in_time};
 
-const FACTS: &str = "SELECT facts FROM inventory.inventories WHERE machine_id = $1";
+const REPORT: &str =
+    "SELECT facts, reported_at::text FROM inventory.inventories WHERE machine_id = $1";
 const REPORTED: &str = "SELECT machine_id FROM inventory.inventories ORDER BY machine_id";
 
 pub struct Software {
@@ -22,6 +23,9 @@ pub struct Software {
     /// `None` when the Agent could not read them. The Inventory has the reason.
     pub installed: Option<Vec<Installed>>,
     pub are_updates_known: bool,
+    /// The uses of the packages that are not installed any more, by the name and the architecture. `None` when the Agent does not
+    /// know them.
+    pub removed_in_use: Option<BTreeMap<(String, String), Vec<OldInUse>>>,
     /// What must start again so that no old kernel and no known old version is in use. `None` when nothing must.
     pub restart: Option<Restart>,
 }
@@ -89,11 +93,11 @@ impl Software {
     }
 }
 
-/// `None` for a Machine without a report.
-pub async fn software(pool: &PgPool, machine: Uuid) -> Result<Option<Software>, Error> {
-    let facts = sqlx::query_scalar(FACTS).bind(machine).fetch_optional(pool);
-    let facts: Option<Json<Facts>> = in_time(SAVE_LIMIT, facts).await?;
-    Ok(facts.map(|Json(facts)| Software::from(facts)))
+/// The software with the time of its report, as PostgreSQL writes it. `None` for a Machine without a report.
+pub async fn software(pool: &PgPool, machine: Uuid) -> Result<Option<(Software, String)>, Error> {
+    let report = sqlx::query_as(REPORT).bind(machine).fetch_optional(pool);
+    let report: Option<(Json<Facts>, String)> = in_time(SAVE_LIMIT, report).await?;
+    Ok(report.map(|(Json(facts), reported_at)| (Software::from(facts), reported_at)))
 }
 
 /// Each Machine that has a report.
@@ -121,7 +125,7 @@ impl From<Facts> for Software {
         let mut old_versions = in_use(&facts.old_versions, packages, &of_packages);
         let known = old_versions.iter().flat_map(BTreeMap::values).flatten();
         let restart = Restart::union(known.map(|one| &one.restart).chain(&of_kernel));
-        let installed = facts.packages.known().map(|packages| {
+        let installed: Option<Vec<_>> = facts.packages.known().map(|packages| {
             let gaps = gaps(&system, packages);
             let mut seen = BTreeSet::new();
             let all = packages.iter().zip(gaps).zip(of_packages).enumerate();
@@ -150,9 +154,18 @@ impl From<Facts> for Software {
             })
             .collect()
         });
+        // The loop above took the ones of the installed packages.
+        let removed_in_use = old_versions.map(|rest| {
+            let rest = rest.into_iter();
+            rest.map(|((name, architecture), uses)| {
+                ((name.to_owned(), architecture.to_owned()), uses)
+            })
+            .collect()
+        });
         Self {
             installed,
             are_updates_known,
+            removed_in_use,
             system,
             restart,
         }

@@ -1,4 +1,4 @@
-//! The new version of a Machine for one CVE: only an update that closes the Finding has it, and a CVE that left has no Machine.
+//! The new version of a Machine for one CVE: only an update that closes the Finding has it, and a fixed Machine needs none.
 
 use serde_json::{Value, json};
 
@@ -46,14 +46,16 @@ async fn container_an_update_that_does_not_close_a_cve_is_no_new_version() -> Te
         );
     }
 
-    // The Server still knows the ID, and no Machine has it.
+    // The installed version has the fix now, and the row stays with its state.
     site.report(&mut web, &kernel(OFFERED)).await?;
     site.wait_for_jobs(JOBS_LIMIT).await?;
-    let not_found = (404, json!("not_found"));
-    assert_eq!(site.one(CLOSED, "machines").await?, not_found);
+    let (_, answer) = site.one(CLOSED, "machines").await?;
+    let row = &answer["machines"][0];
+    let words = [&row["state"], &row["fix"], &row["offered_versions"]];
+    assert_eq!(words, [&json!("fixed"), &json!(null), &json!([])]);
     assert_eq!(site.one(LATER, "machines").await?.0, 200);
     let expected = [
-        "web-01 linux: open to nothing, outside_infra",
+        "web-01 linux: open to fixed, outside_infra",
         "web-01 linux: nothing to open, outside_infra",
     ];
     assert_eq!(site.changes_of(CLOSED).await?, expected);

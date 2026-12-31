@@ -36,7 +36,7 @@ const SET_CONFLICT: &str =
 #[derive(Clone, Copy)]
 pub struct Numbered {
     pub session: Uuid,
-    number: i64,
+    pub number: i64,
     arrived: Instant,
 }
 

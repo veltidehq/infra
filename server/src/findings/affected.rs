@@ -1,5 +1,5 @@
-//! The Machines that have one vulnerability now: one row for each, with its installed versions, the versions that close it, its fix, and
-//! what must start again.
+//! The Machines that have or had one vulnerability: one row for each, with its state, its installed versions, the versions that close
+//! it, its fix, and what must start again.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -11,22 +11,24 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::answer::{Answer, ONE_MOMENT, json};
-use super::evaluate::{InUse, Named, Place};
+use super::confirmation::Confirmation;
+use super::finding::{InUse, Named, Place};
 use super::fix::Fix;
 use super::lists::Entry;
-use super::moment::{Machine, Moment};
-use super::restarts::FindingState;
+use super::moment::{About, Machine, Moment};
 use super::short_lists::ShortLists;
+use super::state::FindingState;
 use super::vulnerability::read_id;
 use super::{Error, in_time};
 use crate::history::Scope;
 use crate::inventory::Restart;
+use crate::machines::{self, Wait};
 
 const ENTRIES: &str =
     "SELECT list.id, one FROM findings.lists AS list, jsonb_array_elements(list.findings) AS one
     WHERE list.id = ANY ($1) AND one ->> 'id' = $2";
-const FINDINGS: &str = "SELECT machine_id,
-        to_char(open_since AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), packages, list_id
+const FINDINGS: &str = "SELECT machine_id, state,
+        to_char(since AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), packages, list_id
     FROM findings.findings WHERE list_id = ANY ($1) AND machine_id = ANY ($2)";
 /// A Machine without such an update has one empty row, and one whose updates nobody knows has none.
 const UPDATES: &str =
@@ -39,6 +41,7 @@ const CLOSING: &str = "SELECT id FROM findings.lists WHERE id = ANY ($1) AND fin
 /// The Findings of the vulnerability in one row of the database.
 struct Found {
     machine: Uuid,
+    state: FindingState,
     since: String,
     /// All packages of the row.
     packages: Vec<Place>,
@@ -52,6 +55,8 @@ struct Known {
     entries: HashMap<i64, Entry>,
     /// The versions that close it, for each Machine whose updates somebody knows.
     offered: HashMap<Uuid, BTreeSet<String>>,
+    /// Of each Machine with a fixed Finding.
+    waits: HashMap<Uuid, Wait>,
 }
 
 #[derive(Debug, Serialize)]
@@ -61,11 +66,18 @@ struct Affected<'a> {
     name: &'a str,
     system: Option<&'a str>,
     release: Option<&'a str>,
+    is_removed: bool,
     state: &'static str,
-    open_since: &'a str,
-    fix: Fix,
+    since: &'a str,
+    came_back: bool,
+    /// `None` for each Machine that is not Fixed.
+    confirmation: Option<Confirmation>,
+    /// `None` when the Machine does not have it any more.
+    fix: Option<Fix>,
+    /// After the end, the last packages that had it.
     installed: BTreeSet<&'a Named>,
-    /// `None` when nobody knows it. Empty for a Machine that needs a restart, because the fix is installed.
+    removed_packages: BTreeSet<&'a Named>,
+    /// `None` when nobody knows it. Empty for a Machine that is not open, because it needs none.
     offered_versions: Option<BTreeSet<&'a str>>,
     /// `None` for a Machine whose installed version has the vulnerability.
     restart: Option<Restart>,
@@ -86,7 +98,8 @@ fn packages_of<'a>(found: &'a Found, entry: &Entry) -> Vec<&'a Place> {
     own.map(|(_, package)| package).collect()
 }
 
-/// By the name and then by the ID. A Machine without a row in `known` is not there.
+/// By the state, so that no fixed Machine hides an open one, and then by the name and the ID. A Machine without a row in `known` is
+/// not there.
 fn rows<'a>(machines: &'a [Machine], known: &'a Known) -> Vec<Affected<'a>> {
     let mut of_machines: BTreeMap<Uuid, Vec<(&Found, &Entry)>> = BTreeMap::new();
     for found in &known.findings {
@@ -97,39 +110,68 @@ fn rows<'a>(machines: &'a [Machine], known: &'a Known) -> Vec<Affected<'a>> {
     }
     let row = |one: &'a Machine| {
         let own = of_machines.get(&one.id)?;
-        let release = one.release.as_ref();
-        // Each other word is worse than "installed", so one open Finding makes the Machine open.
-        let fix = own.iter().map(|(_, entry)| entry.fix).max()?;
-        let state = fix.state();
-        let deciding = own.iter().filter(|(_, entry)| entry.fix.state() == state);
-        let packages = deciding.flat_map(|(found, entry)| packages_of(found, entry));
-        let packages: Vec<&Place> = packages.collect();
-        let in_use = || packages.iter().filter_map(|one| one.in_use.as_ref());
-        let offered = known.offered.get(&one.id);
-        let is_fixed_somewhere = own.iter().any(|(_, entry)| entry.fix == Fix::Available);
-        Some(Affected {
-            id: one.id,
-            name: &one.name,
-            system: release.map(|one| &*one.system),
-            release: release.map(|one| &*one.release),
-            state: state.word(),
-            open_since: own.iter().map(|(found, _)| &*found.since).min()?,
-            fix,
-            installed: packages.iter().map(|one| &one.installed).collect(),
-            // NOTE: a newer kernel can be installed already. Then there is a fix without an update, and "none" would be wrong.
-            offered_versions: match state {
-                FindingState::RestartNeeded => Some(BTreeSet::new()),
-                FindingState::Open => offered
-                    .filter(|all| !is_fixed_somewhere || !all.is_empty())
-                    .map(|all| all.iter().map(String::as_str).collect()),
-            },
-            restart: Restart::union(in_use().map(|one| &one.restart)),
-            old_versions: in_use().filter_map(InUse::known_version).collect(),
-        })
+        let state = own.iter().map(|(found, _)| found.state).min()?;
+        Some((state, affected(one, own, state, known)?))
     };
     let mut rows: Vec<_> = machines.iter().filter_map(row).collect();
-    rows.sort_by_key(|one| (one.name, one.id));
-    rows
+    rows.sort_by_key(|(state, one)| (*state, one.name, one.id));
+    rows.into_iter().map(|(_, one)| one).collect()
+}
+
+/// `own` are all Findings of the Machine, one for each source package. The ones with the first state decide.
+fn affected<'a>(
+    one: &'a Machine,
+    own: &[(&'a Found, &'a Entry)],
+    state: FindingState,
+    known: &'a Known,
+) -> Option<Affected<'a>> {
+    let deciding = || own.iter().filter(|(found, _)| found.state == state);
+    let packages = deciding().flat_map(|(found, entry)| packages_of(found, entry));
+    let packages: Vec<&Place> = packages.collect();
+    let (removed, installed): (Vec<&Place>, Vec<&Place>) =
+        packages.iter().partition(|one| one.is_removed);
+    let in_use = || packages.iter().filter_map(|one| one.in_use.as_ref());
+    // The oldest one that it has now. After the end, the last one that ended.
+    let mut now = own.iter().filter(|(found, _)| !found.state.has_ended());
+    let since = if state.has_ended() {
+        deciding().max_by_key(|(found, _)| &found.since)
+    } else {
+        now.clone().min_by_key(|(found, _)| &found.since)
+    };
+    let (since, entry) = since?;
+    let release = one.release.as_ref();
+    let is_fixed = state == FindingState::Fixed;
+    let wait = known.waits.get(&one.id).filter(|_| is_fixed);
+    let is_fixed_somewhere = now.any(|(_, entry)| entry.fix == Fix::Available);
+    let offered = known.offered.get(&one.id);
+    Some(Affected {
+        id: one.id,
+        name: &one.name,
+        system: release.map(|one| &*one.system),
+        release: release.map(|one| &*one.release),
+        is_removed: one.is_removed,
+        state: state.word(),
+        since: &since.since,
+        came_back: entry.came_back,
+        confirmation: wait.map(|wait| Confirmation::new(&since.since, wait)),
+        // Each other word is worse than "installed", so the worst one is the one of an open Finding.
+        fix: deciding()
+            .map(|(_, entry)| entry.fix)
+            .max()
+            .filter(|_| !state.has_ended()),
+        installed: installed.into_iter().map(|one| &one.installed).collect(),
+        removed_packages: removed.into_iter().map(|one| &one.installed).collect(),
+        // NOTE: a newer kernel can be installed already. Then there is a fix without an update, and "none" would be wrong.
+        offered_versions: if state == FindingState::Open {
+            offered
+                .filter(|all| !is_fixed_somewhere || !all.is_empty())
+                .map(|all| all.iter().map(String::as_str).collect())
+        } else {
+            Some(BTreeSet::new())
+        },
+        restart: Restart::union(in_use().map(|one| &one.restart)),
+        old_versions: in_use().filter_map(InUse::known_version).collect(),
+    })
 }
 
 async fn read_offered(
@@ -160,10 +202,10 @@ async fn read_offered(
 // ponytail: an open page asks for all Machines of the CVE each minute, 0.2 s with 1,000 of them. More need pages.
 async fn read(pool: &PgPool, lists: &ShortLists, id: &str) -> Answer {
     let mut connection = pool.begin_with(ONE_MOMENT).await?;
-    let moment = Moment::read_in(&mut connection, lists, None).await?;
+    let moment = Moment::read_in(&mut connection, lists, About::Vulnerability(id)).await?;
     let number = moment.number_of(id).ok_or(Error::NoVulnerability)?;
     let pairs = moment.pairs.iter();
-    let own = pairs.filter(|pair| pair.list.iter().any(|one| one.vulnerability == number));
+    let own = pairs.filter(|pair| pair.has(number));
     let own: Vec<_> = own.collect();
     if own.is_empty() {
         return Err(Error::NoVulnerability);
@@ -183,19 +225,31 @@ async fn read(pool: &PgPool, lists: &ShortLists, id: &str) -> Answer {
     let entries = entries
         .into_iter()
         .map(|(list, Stored(entry))| (list, entry));
-    type Row = (Uuid, String, Stored<Vec<Place>>, i64);
+    type Row = (Uuid, String, String, Stored<Vec<Place>>, i64);
     let findings = sqlx::query_as(FINDINGS).bind(&list_ids).bind(&machines);
     let findings: Vec<Row> = findings.fetch_all(&mut *connection).await?;
-    let findings = findings
-        .into_iter()
-        .map(|(machine, since, Stored(packages), list)| Found {
+    let found = |(machine, state, since, Stored(packages), list): Row| {
+        let state = FindingState::read(&state)
+            .ok_or_else(|| Error::Database("a saved row is not readable".to_owned()))?;
+        Ok(Found {
             machine,
+            state,
             since,
             packages,
             list,
-        });
+        })
+    };
+    let findings: Vec<Found> = findings
+        .into_iter()
+        .map(found)
+        .collect::<Result<_, Error>>()?;
+    let fixed = findings
+        .iter()
+        .filter(|one| one.state == FindingState::Fixed);
+    let fixed: Vec<_> = fixed.map(|one| one.machine).collect();
     let known = Known {
-        findings: findings.collect(),
+        waits: machines::waits(&mut *connection, &fixed).await?,
+        findings,
         entries: entries.collect(),
         offered: read_offered(&mut connection, id, &machines, &sources).await?,
     };
@@ -205,7 +259,7 @@ async fn read(pool: &PgPool, lists: &ShortLists, id: &str) -> Answer {
 }
 
 /// NOTE: without the scope from the access check, axum does not run this. Now the only scope is all Machines.
-pub async fn machines(
+pub async fn machines_of_one(
     State(pool): State<PgPool>,
     Extension(_scope): Extension<Scope>,
     Extension(lists): Extension<ShortLists>,

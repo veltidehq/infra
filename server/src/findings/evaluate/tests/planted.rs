@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use infra_protocol::{OldVersion, Package, System};
 
+use super::super::super::finding::Findings;
 use super::super::*;
 use crate::inventory::{Gap, Installed, Kernel, Offer, OldInUse, Restart};
-use crate::vulndata::FixState;
+use crate::vulndata::{FixState, Severity};
 
 pub const BEFORE: &str = "2026-12-01T00:00:00.000000Z";
 pub const NOW: &str = "2026-12-30T00:00:00.000000Z";
@@ -19,6 +20,10 @@ pub const LIBSSL: [&str; 3] = ["libssl3t64", "3.0-1", "openssl"];
 pub struct Machine {
     pub installed: Vec<Installed>,
     answers: Vec<PackageAnswer>,
+    /// The uses of packages that somebody removed.
+    removed: BTreeMap<(String, String), Vec<OldInUse>>,
+    are_uses_unknown: bool,
+    proof: Proof,
 }
 
 pub fn package(name: &str, version: &str, source: &str) -> Package {
@@ -135,7 +140,35 @@ impl Machine {
 
     /// The Agent does not know what is in use.
     pub fn with_unknown_uses(self) -> Self {
-        self.with_use(None, Restart::unknown())
+        let mut machine = if self.installed.is_empty() {
+            self
+        } else {
+            self.with_use(None, Restart::unknown())
+        };
+        machine.are_uses_unknown = true;
+        machine
+    }
+
+    /// Somebody removed this package, and these services and processes still use it.
+    pub fn removed_in_use(mut self, name: &str, version: &str, by: &[&str]) -> Self {
+        let key = (name.to_owned(), "amd64".to_owned());
+        self.removed.entry(key).or_default().push(OldInUse {
+            version: Some(version.to_owned()),
+            restart: restart(by),
+            package: None,
+        });
+        self
+    }
+
+    pub fn in_conflict(mut self) -> Self {
+        self.proof.is_in_conflict = true;
+        self
+    }
+
+    /// The Machine reported for 24 hours after a fix on this date.
+    pub fn confirms(mut self, date: &str) -> Self {
+        self.proof.confirmed.insert(date.to_owned());
+        self
     }
 
     fn with_use(mut self, version: Option<&str>, restart: Restart) -> Self {
@@ -176,6 +209,7 @@ impl Machine {
                 is_image_based: false,
             },
             are_updates_known: installed.is_some(),
+            removed_in_use: Some(BTreeMap::new()),
             installed,
             restart: None,
         }
@@ -186,9 +220,11 @@ impl Machine {
     }
 
     pub fn evaluate_at(self, earlier: &Findings, now: &str) -> Evaluation {
-        let software = Self::software(Some(self.installed));
+        let mut software = Self::software(Some(self.installed));
+        software.removed_in_use = (!self.are_uses_unknown).then_some(self.removed);
         assert_eq!(software.of_vendor().count(), self.answers.len());
-        evaluate(earlier, &software, &self.answers, source_of, now)
+        let answers = &self.answers;
+        evaluate(earlier, &software, answers, source_of, &self.proof, now)
     }
 
     /// As it was when Infra found its Findings first.

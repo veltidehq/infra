@@ -41,7 +41,10 @@ test('each filter changes the rows, their numbers, the summary and the address',
 	await expect(field(page, 'State').getByRole('option')).toHaveText([
 		'Main List',
 		'Needs attention',
-		'Restart needed'
+		'Restart needed',
+		'Fixed',
+		'Confirmed',
+		'Closed'
 	]);
 	await expect(field(page, 'System').getByRole('option')).toHaveText([
 		'All',
@@ -142,7 +145,7 @@ test('an address opens its list, and a wrong value is no filter', async ({ page,
 	await expect(rows(page)).toHaveCount(1);
 	await expect(field(page, 'Severity')).toHaveValue('medium');
 	await expect(search(page)).toHaveValue('cve');
-	await page.goto('/findings?severity=red&state=fixed&system=plan9-4&page=x');
+	await page.goto('/findings?severity=red&state=ended&system=plan9-4&page=x');
 	await expect(rows(page)).toHaveCount(3);
 	expect(server.allFindings.asked.at(-1)).toBe('by-vulnerability?');
 	// A system that no Machine has is still in the field.

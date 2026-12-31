@@ -1,9 +1,11 @@
 //! The Findings of an old version that a process still uses: with an answer for it, without one, and when nobody knows the uses.
 
 use super::*;
-use crate::findings::restarts::FindingState;
 
 const NEW: [&str; 3] = ["libssl3t64", "3.0-2", "openssl"];
+
+/// No version with it is installed or in use.
+const FIXED: [&str; 1] = ["openssl CVE-1 30 Fixed: libssl3t64 3.0-1"];
 
 /// `libssl3t64 3.0-1` had this Finding when Infra found it first.
 fn before(ids: &[&str]) -> Findings {
@@ -25,7 +27,7 @@ fn an_update_without_a_restart_leaves_the_finding() {
     };
     assert_eq!(short(&found), expected("01"));
     let finding = &found["openssl"].findings["CVE-1"];
-    assert_eq!(finding.fix.state(), FindingState::RestartNeeded);
+    assert_eq!(finding.state, FindingState::RestartNeeded);
     // The next report changes nothing.
     assert_eq!(machine().evaluate(&found).findings, found);
     // The first report after the join can say it too.
@@ -33,7 +35,7 @@ fn an_update_without_a_restart_leaves_the_finding() {
     assert_eq!(short(&new.findings), expected("30"));
     assert_eq!(new.state, State::Assessed);
     // After the restart, no process uses it.
-    assert!(updated().evaluate(&found).findings.is_empty());
+    assert_eq!(ended(&updated().evaluate(&found).findings), FIXED);
 }
 
 #[test]
@@ -85,7 +87,7 @@ fn without_the_old_version_the_change_of_the_package_decides() {
         // The version is the same as in the report before, and the process still uses the old one.
         let again = unknown(NEW).evaluate(&found).findings;
         assert_eq!(short(&again), expected("?"));
-        assert!(updated().evaluate(&again).findings.is_empty());
+        assert_eq!(ended(&updated().evaluate(&again).findings), FIXED);
     }
     // The installed version is the same, so only new data closed it.
     assert!(unknown(LIBSSL).evaluate(&before).findings.is_empty());
@@ -108,7 +110,9 @@ fn the_change_of_another_package_closes_nothing_here() {
     // This package never had it.
     let other = Machine::default().with(["libssl-dev", "3.0-2", "openssl"], assessed(&[]));
     let other = other.unknown_in_use(&["tool"]).evaluate(&before);
-    assert!(other.findings.is_empty());
+    assert!(short(&other.findings).is_empty());
+    let fixed = ["openssl CVE-1 30 Fixed: openssl 3.0-1, libssl3t64 3.0-1"];
+    assert_eq!(ended(&other.findings), fixed);
 }
 
 #[test]
@@ -138,7 +142,7 @@ fn a_change_without_an_answer_is_still_known_later() {
         let open = ["openssl CVE-1 01 NotInSources: libssl3t64 3.0-2"];
         assert_eq!(short(&found), open);
     }
-    assert!(updated().evaluate(&found).findings.is_empty());
+    assert_eq!(ended(&updated().evaluate(&found).findings), FIXED);
     let used = updated().unknown_in_use(&["nginx.service"]);
     let expected = ["openssl CVE-1 01 Installed: libssl3t64 3.0-2 (old ?: nginx)"];
     assert_eq!(short(&used.evaluate(&found).findings), expected);
@@ -152,7 +156,7 @@ fn a_waiting_finding_needs_no_answer_for_the_installed_version() {
     let failed = || Machine::default().with(NEW, PackageAnswer::MatchFailed);
     let still = failed().in_use("3.0-1", &["nginx.service"], PackageAnswer::MatchFailed);
     assert_eq!(still.evaluate(&waiting).findings, waiting);
-    assert!(failed().evaluate(&waiting).findings.is_empty());
+    assert_eq!(ended(&failed().evaluate(&waiting).findings), FIXED);
 }
 
 /// For example in a container, where nobody knows which kernel runs.
@@ -162,7 +166,11 @@ fn a_kernel_has_no_rule_for_unknown_uses() {
     let before = Machine::default().with(image("1"), assessed(&["CVE-1"]));
     let new = Machine::default().with(image("2"), assessed(&[]));
     let found = new.with_unknown_uses().evaluate(&before.before());
-    assert!(found.findings.is_empty());
+    let fixed = ["linux CVE-1 30 Fixed: linux-image-generic 1"];
+    assert_eq!(
+        (short(&found.findings), ended(&found.findings)),
+        (vec![], fixed.map(str::to_owned).to_vec())
+    );
     // A tool with the source of a kernel is a package as each other one.
     let tool = |version| ["linux-tools-common", version, "linux"];
     let image = || Machine::default().with(image("1"), assessed(&[]));

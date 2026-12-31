@@ -1,17 +1,30 @@
 //! The Findings of a Machine for each case: packages of one source, a kernel, an answer that is missing, and the
 //! dates.
 
+mod ended;
 mod kernel_names;
 mod kernels;
 pub mod planted;
 mod restarts;
 
+use super::super::fix::Fix;
+use super::super::state::FindingState;
 use super::*;
 use crate::inventory::Gap;
+use crate::vulndata::Severity;
 use planted::*;
 
-/// Each Finding as `source ID date fix: packages`.
+/// Each Finding that did not end as `source ID date fix: packages`.
 pub fn short(findings: &Findings) -> Vec<String> {
+    in_words(findings, |one| !one.state.has_ended())
+}
+
+/// Each one that ended, with its state in the place of the fix.
+pub fn ended(findings: &Findings) -> Vec<String> {
+    in_words(findings, |one| one.state.has_ended())
+}
+
+fn in_words(findings: &Findings, is_shown: impl Fn(&Finding) -> bool) -> Vec<String> {
     let of_source = |(source, one): (&String, &OfSource)| -> Vec<String> {
         let finding = |(id, finding): (&String, &Finding)| {
             let packages = finding.places.iter().map(|&place| {
@@ -29,15 +42,20 @@ pub fn short(findings: &Findings) -> Vec<String> {
                     old.unwrap_or_default()
                 )
             });
-            let day = &finding.open_since[8..10];
+            let day = &finding.since[8..10];
             let packages: Vec<_> = packages.collect();
             format!(
-                "{source} {id} {day} {:?}: {}",
-                finding.fix,
+                "{source} {id} {day} {}: {}",
+                if finding.state.has_ended() {
+                    format!("{:?}", finding.state)
+                } else {
+                    format!("{:?}", finding.fix)
+                },
                 packages.join(", ")
             )
         };
-        one.findings.iter().map(finding).collect()
+        let shown = one.findings.iter().filter(|(_, one)| is_shown(one));
+        shown.map(finding).collect()
     };
     findings.iter().flat_map(of_source).collect()
 }
@@ -110,7 +128,12 @@ fn an_answer_without_the_vulnerability_ends_the_finding() {
     assert!(openssl(&[]).evaluate(&before).findings.is_empty());
     // The package is not there any more.
     let removed = Machine::default().with(["bash", "5", "bash"], assessed(&[]));
-    assert!(removed.evaluate(&before).findings.is_empty());
+    let fixed = ["openssl CVE-1 30 Fixed: openssl 3.0-1, libssl3t64 3.0-1"];
+    let removed = removed.evaluate(&before).findings;
+    assert_eq!(
+        (short(&removed), ended(&removed)),
+        (vec![], fixed.map(str::to_owned).to_vec())
+    );
     // Only one of the two has the fix.
     let one = Machine::default()
         .with(OPENSSL, assessed(&[]))
@@ -122,7 +145,14 @@ fn an_answer_without_the_vulnerability_ends_the_finding() {
 #[test]
 fn without_an_answer_the_earlier_findings_stay() {
     let before = openssl(&["CVE-1"]).before();
-    let unknown = evaluate(&before, &Machine::software(None), &[], source_of, NOW);
+    let unknown = evaluate(
+        &before,
+        &Machine::software(None),
+        &[],
+        source_of,
+        &Proof::default(),
+        NOW,
+    );
     assert_eq!(
         (unknown.state, &unknown.findings),
         (State::NoPackages, &before)

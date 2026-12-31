@@ -23,7 +23,10 @@ export interface AssessedMachine {
 	name: string;
 	system: string;
 	release: string;
+	is_removed: boolean;
 }
+
+export type State = Schemas['FindingState'];
 
 /** One vulnerability below one source package, with the same answer on these Machines. */
 export interface Known {
@@ -42,6 +45,12 @@ export interface Known {
 	/** The versions that close it. `null` when nobody knows the updates. */
 	offered: string[] | null;
 	since: string;
+	/** Without one, the fix says it: open, or a restart is needed. */
+	state: State | undefined;
+	came_back: boolean;
+	/** When the 24 hours began again, and why nothing confirms it now. Only for a fixed one. */
+	waits_since: string | undefined;
+	stopped_by: NonNullable<Schemas['FindingConfirmation']>['stopped_by'];
 	/** What must restart, only with the fix `installed`. */
 	restart: Schemas['Restart'];
 	/** The old versions in use, only with the fix `installed`. */
@@ -60,6 +69,10 @@ export const known = (id: string, change: Partial<Known> = {}): Known => ({
 	version: '3.0.13-0ubuntu3',
 	offered: ['available', 'held'].includes(change.fix ?? 'available') ? ['3.0.13-0ubuntu3.7'] : [],
 	since: '2026-12-23T08:14:00.000000Z',
+	state: undefined,
+	came_back: false,
+	waits_since: undefined,
+	stopped_by: null,
 	restart: { needs: 'service_restart', services: ['nginx'], others: [], is_old_kernel: false },
 	old: ['3.0.13-0ubuntu3'],
 	...change
@@ -75,8 +88,14 @@ export const assessed = (name: string, system = 'ubuntu', release = '24.04'): As
 	id: crypto.randomUUID(),
 	name,
 	system,
-	release
+	release,
+	is_removed: false
 });
+
+export const STATES = ['open', 'restart_needed', 'fixed', 'confirmed', 'closed'] as const;
+export const stateOf = ({ state, fix }: Known): State =>
+	state ?? (fix === 'installed' ? 'restart_needed' : 'open');
+export const isNow = (one: Known) => ['open', 'restart_needed'].includes(stateOf(one));
 
 export const unique = <T>(all: T[]) => [...new Set(all)];
 export const highest = (all: Severity[]) =>
@@ -103,8 +122,8 @@ export function rowsOf(findings: Known[]): Vulnerability[] {
 		const machines = unique(own.flatMap(({ on }) => on));
 		const fixes = noFixes();
 		for (const name of machines) {
-			const words = own.filter(({ on }) => on.includes(name)).map(({ fix }) => fix);
-			fixes[FIXES.findLast((fix) => words.includes(fix)) ?? 'available'] += 1;
+			const words = own.filter((one) => isNow(one) && one.on.includes(name)).map(({ fix }) => fix);
+			if (words.length) fixes[FIXES.findLast((fix) => words.includes(fix)) ?? 'available'] += 1;
 		}
 		const countOf = (source: string) =>
 			own.filter((one) => one.source === source).flatMap(({ on }) => on).length;
@@ -137,7 +156,7 @@ export function collapsed(
 	all: Vulnerability[]
 ): Schemas['VulnerabilityRow'] {
 	const fixes = noFixes();
-	for (const { fixes: own } of all)
+	for (const { fixes: own } of all.filter((one) => FIXES.some((fix) => one.fixes[fix])))
 		fixes[FIXES.reduce((most, fix) => (own[fix] > own[most] ? fix : most))] += 1;
 	const machine_count = Math.max(...all.map((one) => one.machine_count));
 	return { source_package, vulnerability: null, many: { count: all.length, machine_count, fixes } };

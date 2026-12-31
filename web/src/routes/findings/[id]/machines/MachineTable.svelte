@@ -8,14 +8,15 @@
 	import Icon from '#lib/shell/Icon.svelte';
 	import StatusChip from '#lib/shell/StatusChip.svelte';
 	import { DETAIL_TITLE, focusTitle } from '#lib/shell/titles.js';
-	import { shortDayInWords } from '#lib/text.js';
+	import { chipInWords, hasEnded, noteInWords, stateIcons } from '#lib/state-words.js';
+	import { text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
 	import { offeredInWords, vulnerabilityWords } from '#lib/vulnerability-words.js';
-	import { COLUMNS, type Column, type Order, hasOthers, sorted, versionsOf } from './table';
+	import { COLUMNS, type Column, FIRST_ORDER, hasOthers, sorted, versionsOf } from './table';
 
 	let { id, latest }: { id: string; latest: AffectedMachine[] } = $props();
 	const words = vulnerabilityWords.machines;
-	let order = $state.raw<Order>({ column: 'name', isDescending: false });
+	let order = $state.raw(FIRST_ORDER);
 	let shown = $state.raw(untrack(() => sorted(latest, order)));
 	/** The new values in the old places. A Machine that left keeps its last ones until the update. */
 	$effect.pre(() => {
@@ -100,14 +101,20 @@
 		<tbody>
 			{#each shown as row (row.id)}
 				{const versions = $derived(versionsOf(row.installed))}
+				{const note = $derived(noteInWords(row, row.name))}
+				{const isEnded = $derived(hasEnded(row.state))}
 				<tr class="border-t border-rule align-top wrap-anywhere">
 					<th scope="row" class="px-3 py-table-cell-y font-medium">
-						<a
-							href={resolve(`machines/${row.id}/findings`)}
-							class="inline-flex min-h-6 items-center rounded-sm text-forest-ink underline underline-offset-3"
-						>
-							{row.name}
-						</a>
+						{#if row.is_removed}
+							{row.name} <span class="font-normal text-text-3">{text.removed}</span>
+						{:else}
+							<a
+								href={resolve(`machines/${row.id}/findings`)}
+								class="inline-flex min-h-6 items-center rounded-sm text-forest-ink underline underline-offset-3"
+							>
+								{row.name}
+							</a>
+						{/if}
 						{#if row.system !== null && row.release !== null}
 							<span class="mt-1 block text-meta font-normal text-text-2">
 								{systemInWords(row.system, row.release)}
@@ -115,17 +122,17 @@
 						{/if}
 					</th>
 					<td class="px-3 py-table-cell-y">
-						{#if row.restart}
-							<StatusChip icon="restart" words={restartWords.state} />
-							<span class="mt-1.5 block text-meta text-text-2">{restartInWords(row.restart)}</span>
-						{:else}
-							<StatusChip
-								icon="open"
-								words={findingWords.openSince(shortDayInWords(row.open_since))}
-							/>
-						{/if}
+						<StatusChip icon={stateIcons[row.state]} words={chipInWords(row)} />
+						{#each [row.restart && restartInWords(row.restart), note] as sentence, place (place)}
+							{#if sentence}
+								<span class="mt-1.5 block text-meta text-text-2">{sentence}</span>
+							{/if}
+						{/each}
 					</td>
 					<td class="px-3 py-table-cell-y">
+						{#if isEnded && versions.length}
+							<span class="block text-meta text-text-2">{words.before}</span>
+						{/if}
 						{#each versions as { version, packages } (version)}
 							<span class="block not-first:mt-2">
 								<span class="font-mono text-mono-small">{version}</span>
@@ -134,6 +141,12 @@
 								{/if}
 							</span>
 						{/each}
+						{#if row.removed_packages.length}
+							<span class="block text-meta text-text-2">
+								{findingWords.removedPackages}
+								{row.removed_packages.map(({ name }) => name).join(', ')}
+							</span>
+						{/if}
 						{#if row.old_versions.length}
 							<span class="mt-2 block text-meta text-text-2">
 								{restartWords.stillInUse}
@@ -149,7 +162,11 @@
 						{/each}
 					</td>
 					<td class="px-3 py-table-cell-y">
-						{row.restart ? words.installedFix : findingWords.fixes[row.fix]}
+						{#if row.fix}
+							{row.restart ? words.installedFix : findingWords.fixes[row.fix]}
+						{:else}
+							<span class="text-text-2">{words.notNeeded}</span>
+						{/if}
 					</td>
 				</tr>
 			{/each}

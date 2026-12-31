@@ -10,13 +10,17 @@ import {
 	MOST_ROWS,
 	PAGE_SIZE,
 	SEVERITIES,
+	STATES,
+	type State,
 	collapsed,
 	groupOf,
 	highest,
 	highestScore,
+	isNow,
 	needsAttention,
 	pageOf,
 	rowsOf,
+	stateOf,
 	unique
 } from './listed-findings';
 import { type Change, type Description, affectedOf, pageOfChanges } from './one-vulnerability';
@@ -43,7 +47,7 @@ const VENDORS: Record<string, Vendor['vendor']> = {
 };
 /** What each parameter can be. The real server refuses each other one. */
 const PERMITTED: Record<Parameters, RegExp> = {
-	state: /^(main_list|needs_attention|restart_needed)$/,
+	state: /^(main_list|needs_attention|restart_needed|fixed|confirmed|closed)$/,
 	severity: new RegExp(`^(${SEVERITIES.join('|')})$`),
 	is_exploited: /^(true|false)$/,
 	system: new RegExp(`^(${Object.keys(VENDORS).join('|')})-\\d+(\\.\\d+)*$`),
@@ -138,6 +142,9 @@ export class PretendAllFindings {
 		const search = query.get('search')?.trim().toLowerCase() ?? '';
 		const isExploited = query.get('is_exploited');
 		const own = this.machines.filter((one) => !system || systemOf(one) === system);
+		const state = query.get('state') ?? 'main_list';
+		const fitsState = (one: Known) =>
+			['main_list', 'needs_attention'].includes(state) ? isNow(one) : stateOf(one) === state;
 		const isWhole = this.findings.some(({ id }) => id.toLowerCase() === search);
 		const fitsId = (id: string) =>
 			isWhole ? id.toLowerCase() === search : id.toLowerCase().includes(search);
@@ -146,7 +153,7 @@ export class PretendAllFindings {
 			.filter(
 				(one) =>
 					one.on.length > 0 &&
-					(query.get('state') !== 'restart_needed' || one.fix === 'installed') &&
+					fitsState(one) &&
 					(!severity || one.severity === severity) &&
 					(!isExploited || `${one.is_exploited}` === isExploited) &&
 					(fitsId(one.id) ||
@@ -165,21 +172,23 @@ export class PretendAllFindings {
 				(!source || one.source_packages[0] === source)
 		);
 		const findings = fitting.filter(({ id }) => rows.some((row) => row.id === id));
-		const systems = unique(this.machines.map(systemOf)).sort(inOrder);
+		const machines = this.machines.filter((one) => !one.is_removed);
+		const systems = unique(machines.map(systemOf)).sort(inOrder);
+		const haveEnded = fitting.every((one) => !isNow(one));
 		const start = {
 			counts: {
 				vulnerabilities: rows.length,
 				findings: findings.flatMap(({ on }) => on).length,
 				machines: unique(findings.flatMap(({ on }) => on)).length,
-				need_attention: rows.filter(needsAttention).length
+				need_attention: haveEnded ? 0 : rows.filter(needsAttention).length
 			},
 			systems: systems.map((id) => {
 				const [system = '', release = ''] = id.split('-');
-				const own = this.machines.filter((one) => systemOf(one) === id);
+				const own = machines.filter((one) => systemOf(one) === id);
 				return { id, system, release, machine_count: own.length };
 			}),
 			machines: {
-				all: this.machines.length + this.notAssessed + this.waiting,
+				all: machines.length + this.notAssessed + this.waiting,
 				not_assessed: this.notAssessed,
 				waiting: this.waiting
 			}
@@ -219,7 +228,7 @@ export class PretendAllFindings {
 		const all = this.machines
 			.map((one) => {
 				const own = findings.filter(({ on }) => on.includes(one.name));
-				const attention_count = own.filter(needsAttention).length;
+				const attention_count = own.filter((one) => isNow(one) && needsAttention(one)).length;
 				return { ...one, finding_count: own.length, attention_count };
 			})
 			.filter(({ finding_count }) => finding_count)
@@ -234,9 +243,16 @@ export class PretendAllFindings {
 	}
 
 	#detail(id: string): Schemas['VulnerabilityDetail'] | undefined {
-		const own = this.findings.filter((one) => one.id === id);
+		const all = this.findings.filter((one) => one.id === id);
+		const now = all.filter(isNow);
+		// Without a Machine that has it, the last Findings say what it was.
+		const own = now.length ? now : all;
 		const [row] = rowsOf(own);
 		if (!row) return undefined;
+		const firstOf = (name: string) =>
+			STATES.find((state) => all.some((one) => stateOf(one) === state && one.on.includes(name)));
+		const names = unique(all.flatMap(({ on }) => on));
+		const countOf = (state: State) => names.filter((name) => firstOf(name) === state).length;
 		const vendorOf = (name: string) =>
 			VENDORS[this.machines.find((one) => one.name === name)?.system ?? ''];
 		const vendors = unique(own.flatMap(({ on }) => on.flatMap((name) => vendorOf(name) ?? [])));
@@ -247,10 +263,21 @@ export class PretendAllFindings {
 				vendor,
 				severity: highest(known.map(({ severity }) => severity)),
 				score: highestScore(known.map(({ score }) => score)),
-				machine_count: unique(names).length
+				machine_count: now.length ? unique(names).length : 0
 			};
 		});
 		const placeOf = ({ severity }: Vendor) => SEVERITIES.indexOf(severity);
-		return { ...row, vendors: shown.sort((one, other) => placeOf(one) - placeOf(other)) };
+		return {
+			...row,
+			machine_count: now.length ? row.machine_count : 0,
+			states: {
+				open: countOf('open'),
+				restart_needed: countOf('restart_needed'),
+				fixed: countOf('fixed'),
+				confirmed: countOf('confirmed'),
+				closed: countOf('closed')
+			},
+			vendors: shown.sort((one, other) => placeOf(one) - placeOf(other))
+		};
 	}
 }

@@ -3,22 +3,18 @@
 use std::collections::HashMap;
 
 use serde::Serialize;
-use sqlx::{FromRow, PgConnection, PgExecutor, PgPool};
+use sqlx::{FromRow, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use super::{Error, in_time};
 
 // A Machine misses three reports in 3 hours, because its Agent reports about every 56 minutes. The absences of the Server do
-// not count. The last one can be without a row yet: `presence.rs` records it some seconds after the database is back.
+// not count. NOTE: `reporting.rs` has the same conditions.
 // A revoked Agent cannot report, so its Machine does not wait for the 3 hours. A Machine without an open identity is revoked since
 // its last one ended.
 // The question about an older Machine is there only while an answer is possible, as in `replacement.rs`.
 // NOTE: a clock that somebody corrected can give times in the future, and none of them makes a negative time.
-const MACHINES: &str = "WITH absences AS (
-        SELECT began_at, ended_at FROM machines.server_absences
-        UNION ALL
-        SELECT seen_at, now() FROM machines.server_presence WHERE seen_at < now() - interval '90 seconds')
-    SELECT machine.id::text AS id, machine.name,
+const MACHINES: &str = "SELECT machine.id::text AS id, machine.name,
         to_char(machine.joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS joined_at,
         to_char(machine.last_reported_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS last_reported_at,
         CASE WHEN machine.last_reported_at IS NOT NULL
@@ -26,15 +22,11 @@ const MACHINES: &str = "WITH absences AS (
         END AS seconds_since_report,
         to_char(ended.revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS revoked_at,
         to_char(ended.conflict_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS conflict_since,
-        ended.revoked_at IS NULL AND now() - heard.since - coalesce((
-            SELECT sum(least(absence.ended_at, now()) - greatest(absence.began_at, heard.since))
-            FROM absences AS absence
-            WHERE absence.ended_at > heard.since AND greatest(absence.began_at, heard.since) < now()
-        ), interval '0') < interval '3 hours' AS is_reporting,
+        ended.revoked_at IS NULL
+            AND machines.time_with_server(coalesce(machine.last_reported_at, machine.joined_at), now()) < interval '3 hours' AS is_reporting,
         CASE WHEN ended.has_open_identity THEN older.id::text END AS possible_replacement_of
     FROM machines.machines AS machine
     LEFT JOIN machines.machines AS older ON older.id = machine.possible_replacement_of AND older.removed_at IS NULL
-    CROSS JOIN LATERAL (SELECT coalesce(machine.last_reported_at, machine.joined_at) AS since) AS heard
     CROSS JOIN LATERAL (SELECT CASE WHEN bool_and(identity.revoked_at IS NOT NULL) THEN max(identity.revoked_at) END AS revoked_at,
             min(identity.conflict_at) FILTER (WHERE identity.revoked_at IS NULL) AS conflict_at,
             coalesce(bool_or(identity.revoked_at IS NULL AND identity.conflict_at IS NULL), false) AS has_open_identity
@@ -49,9 +41,6 @@ const NAMES: &str = "SELECT id, name FROM machines.machines WHERE removed_at IS 
 
 const NAMES_OF_ANY: &str =
     "SELECT id, name, removed_at IS NOT NULL FROM machines.machines WHERE id = ANY ($1)";
-
-const RECORD_REPORT: &str =
-    "UPDATE machines.machines SET last_reported_at = $2::timestamptz WHERE id = $1";
 
 #[derive(FromRow, Serialize)]
 pub struct Machine {
@@ -108,17 +97,6 @@ pub async fn names_of_any(
         .into_iter()
         .map(|(id, name, is_removed)| (id, NameOfAny { name, is_removed }));
     Ok(names.collect())
-}
-
-/// `reported_at` is a time as PostgreSQL writes it. NOTE: only `inventory::save` calls this, in the transaction of the report.
-pub async fn record_report(
-    connection: &mut PgConnection,
-    machine: Uuid,
-    reported_at: &str,
-) -> Result<(), Error> {
-    let record = sqlx::query(RECORD_REPORT).bind(machine).bind(reported_at);
-    record.execute(connection).await?;
-    Ok(())
 }
 
 /// Each value of a Machine, for the test that compares the contract.

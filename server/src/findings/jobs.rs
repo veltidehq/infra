@@ -73,8 +73,9 @@ impl Jobs {
                 return Ok(());
             }
             // The report can have moved to another record since then.
-            if let Some(software) = inventory::software(&self.pool, machine).await? {
-                self.match_and_evaluate(machine, &software).await?;
+            if let Some((software, reported_at)) = inventory::software(&self.pool, machine).await? {
+                self.match_and_evaluate(machine, &software, &reported_at)
+                    .await?;
             } else {
                 saved::forget_evaluation(&self.pool, machine).await?;
             }
@@ -84,13 +85,18 @@ impl Jobs {
         }
     }
 
-    async fn match_and_evaluate(&self, machine: Uuid, software: &Software) -> Result<(), Error> {
+    async fn match_and_evaluate(
+        &self,
+        machine: Uuid,
+        software: &Software,
+        reported_at: &str,
+    ) -> Result<(), Error> {
         let packages: Vec<_> = software.of_vendor().cloned().collect();
         let system = &software.system;
         self.data.match_packages(system, &packages).await?;
         // Without each result, the last evaluation stays, and the activation of the data starts this again.
         if let Some(assessment) = self.data.assessment(system, &packages).await? {
-            saved::save_evaluation(&self.pool, machine, software, &assessment).await?;
+            saved::save_evaluation(&self.pool, machine, software, reported_at, &assessment).await?;
         }
         Ok(())
     }

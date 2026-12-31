@@ -145,7 +145,11 @@ fn without_an_answer_for_the_old_kernel_its_earlier_findings_stay() {
 
     // The old kernel that only lies on the disk keeps nothing.
     let after = machine(&[("1", Unused, failed()), ("2", Next, assessed(&[]))]);
-    assert!(after.evaluate(&found.findings).findings.is_empty());
+    let after = after.evaluate(&found.findings).findings;
+    let packages = "linux-image-1 6.8-1, linux-modules-1 6.8-1";
+    // Kernel 2 is still there with another answer, and that proves nothing about CVE-2.
+    let fixed = [format!("linux CVE-1 30 Fixed: {packages}")];
+    assert_eq!((short(&after), ended(&after)), (vec![], fixed.to_vec()));
 }
 
 #[test]
@@ -257,7 +261,7 @@ fn a_machine_has_the_restarts_of_its_facts_and_of_its_findings() {
     let old = machine(&[("1", Old, assessed(&["CVE-1"])), ("2", Next, assessed(&[]))]);
     let earlier = old.evaluate(&Findings::new()).findings;
     let restart = |software: &Software, earlier: &Findings| {
-        evaluate(earlier, software, &[], source_of, NOW).restart
+        evaluate(earlier, software, &[], source_of, &Proof::default(), NOW).restart
     };
     assert_eq!(restart(&software, &Findings::new()), None);
     let of_findings = restart(&software, &earlier).unwrap();

@@ -44,7 +44,7 @@ export const restartWords = {
 		title: 'Old versions in use',
 		columns: ['Package', 'Old version', 'What to do'],
 		unknownVersion: 'Not known',
-		none: 'No process uses an old version of an installed package.',
+		none: 'No process uses an old version of a package.',
 		systemd:
 			'The command systemctl daemon-reexec restarts systemd itself, and no service stops for it.'
 	}

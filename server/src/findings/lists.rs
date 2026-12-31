@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 
 use super::Error;
-use super::evaluate::Finding;
+use super::finding::Finding;
 use super::fix::Fix;
 use crate::vulndata::Severity;
 
@@ -35,6 +35,8 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_exploited: bool,
     pub fix: Fix,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub came_back: bool,
     /// The packages of the row that have it. Empty when each one has it, so that other names of packages change no list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub places: Vec<usize>,
@@ -48,6 +50,7 @@ impl Entry {
             score: finding.score,
             is_exploited: finding.is_exploited,
             fix: finding.fix,
+            came_back: finding.came_back,
             places: Vec::new(),
         }
     }
@@ -93,6 +96,12 @@ impl Lists {
         }
         Ok(ids)
     }
+}
+
+/// The ID that `Lists::save` gave.
+pub fn id_in(ids: &BTreeMap<Digest, i64>, digest: &Digest) -> Result<i64, Error> {
+    let id = ids.get(digest).copied();
+    id.ok_or_else(|| Error::Database("a list has no ID".to_owned()))
 }
 
 /// Removes each list that no Finding, no change and no update names.

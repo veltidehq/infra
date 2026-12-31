@@ -9,6 +9,9 @@ use crate::vulnerability_data::reported::package;
 
 mod browse;
 mod changes;
+mod closed;
+mod confirmed;
+mod fixed;
 mod kernel;
 mod kernel_rpm;
 mod measured;
@@ -18,6 +21,7 @@ mod offers;
 mod one;
 mod pages;
 mod restart;
+mod time;
 mod updates;
 
 const FOLLOWS: &str = "next_cursor";

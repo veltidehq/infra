@@ -1,7 +1,8 @@
 //! The order of the updates of a Machine.
 
-use super::super::evaluate::Finding;
+use super::super::finding::Finding;
 use super::super::fix::Fix;
+use super::super::state::FindingState;
 use super::*;
 
 #[test]
@@ -18,12 +19,14 @@ fn the_update_for_the_most_serious_finding_is_first() {
             score: None,
             is_exploited,
             fix: Fix::Available,
-            open_since: String::new(),
+            state: FindingState::Open,
+            since: String::new(),
+            came_back: false,
             places: Vec::new(),
         };
         (id.to_owned(), finding)
     });
-    let of_source = super::super::evaluate::OfSource {
+    let of_source = super::super::finding::OfSource {
         packages: Vec::new(),
         findings: findings.into(),
     };

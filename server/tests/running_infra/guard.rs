@@ -3,8 +3,10 @@
 mod exceptions;
 
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use sqlx::{PgExecutor, PgPool};
+use tokio::time::sleep;
 
 use super::TestResult;
 use crate::contract;
@@ -13,6 +15,16 @@ pub use exceptions::Exception;
 
 /// The `application_name` of each connection of a test. The guard ignores what such a connection changes.
 pub const TEST_CONNECTION: &str = "infra-tests";
+
+/// NOTE: the Server writes in several tables at the same time, so a wait for one lock with another one can stop both for good.
+const LOCK_ALL: &str = "DO $$ BEGIN
+    EXECUTE (SELECT format('LOCK TABLE %s IN SHARE ROW EXCLUSIVE MODE NOWAIT',
+            string_agg(format('%I.%I', schemaname, tablename), ', '))
+        FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema', 'test_guard', 'river'));
+    END $$;";
+const LOCK_LIMIT: Duration = Duration::from_secs(20);
+/// PostgreSQL says that another transaction has the lock.
+const LOCK_NOT_AVAILABLE: &str = "55P03";
 
 // An entry notes its transaction. At the commit, each changed row of each table asks for the note.
 // NOTE: not `xmin` of the entry, because an entry in a savepoint has another one.
@@ -89,7 +101,19 @@ const WITHOUT_GUARD: &str =
 pub async fn install(pool: &PgPool) -> TestResult {
     assert!(GUARD.contains(&format!("'{TEST_CONNECTION}'")));
     // One transaction, because the Server writes at once: a change between the two would look like one without its exception.
-    let mut transaction = pool.begin().await?;
+    let begin = Instant::now();
+    let mut transaction = loop {
+        let mut transaction = pool.begin().await?;
+        let Err(error) = sqlx::raw_sql(LOCK_ALL).execute(&mut *transaction).await else {
+            break transaction;
+        };
+        let code = error.as_database_error().and_then(|error| error.code());
+        if code.as_deref() != Some(LOCK_NOT_AVAILABLE) || begin.elapsed() > LOCK_LIMIT {
+            return Err(error.into());
+        }
+        transaction.rollback().await?;
+        sleep(Duration::from_millis(10)).await;
+    };
     sqlx::raw_sql(GUARD).execute(&mut *transaction).await?;
     for exception in &EXCEPTIONS {
         permit(&mut *transaction, exception).await?;

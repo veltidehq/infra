@@ -7,7 +7,8 @@
 	import { getSessionStatus } from '#lib/session.svelte.js';
 	import StatusChip from '#lib/shell/StatusChip.svelte';
 	import { DETAIL_TITLE, focusTitle } from '#lib/shell/titles.js';
-	import { dayAndTimeInWords } from '#lib/text.js';
+	import { cameBack, hasEnded, stateIcons } from '#lib/state-words.js';
+	import { dayAndTimeInWords, text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
 	import { vulnerabilityWords } from '#lib/vulnerability-words.js';
 	import { ignoreHeldEnter } from '../../../settings/joining/held-enter';
@@ -23,6 +24,9 @@
 	let failures = $state(0);
 	let box = $state<HTMLElement>();
 	let isAlive = true;
+
+	const isBack = ({ old_state, new_state }: VulnerabilityChange) =>
+		old_state !== null && hasEnded(old_state) && new_state !== null && !hasEnded(new_state);
 
 	type Row = VulnerabilityChange & { time: string };
 	// The changes are in the order of their times, so those of one day are together.
@@ -81,7 +85,7 @@
 							<p class="min-w-0 text-row-title text-text wrap-anywhere">
 								{#if row.is_machine_removed}
 									{row.machine_name}
-									<span class="font-normal text-text-3">{words.removed}</span>
+									<span class="font-normal text-text-3">{text.removed}</span>
 								{:else}
 									<a
 										href={resolve(`machines/${row.machine_id}/findings`)}
@@ -98,10 +102,8 @@
 							{#if row.new_state === null}
 								<StatusChip icon="minus" words={words.gone} />
 							{:else}
-								<StatusChip
-									icon={row.new_state === 'open' ? 'open' : 'restart'}
-									words={words.states[row.new_state]}
-								/>
+								<StatusChip icon={stateIcons[row.new_state]} words={words.states[row.new_state]} />
+								{#if isBack(row)}<span>{cameBack}</span>{/if}
 							{/if}
 							<span class="wrap-anywhere">{row.source_package}</span>
 							<span>{words.cause(row)}</span>

@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::Error;
-use super::evaluate::{Finding, Findings, OfSource};
+use super::finding::{Finding, Findings, OfSource};
+use super::state::FindingState;
 use crate::vulndata::{Severity, is_id};
 
 /// A package with more Findings than this in one group is one row, which opens pages of them.
@@ -62,9 +63,11 @@ impl Group {
 }
 
 impl OfSource {
-    /// The highest severity first, and then the IDs.
-    pub fn shown(&self) -> Vec<Shown<'_>> {
-        let shown = self.findings.iter().map(|(id, finding)| Shown {
+    /// The Findings with one of these states: the highest severity first, and then the IDs.
+    pub fn shown(&self, states: &[FindingState]) -> Vec<Shown<'_>> {
+        let own = self.findings.iter();
+        let own = own.filter(|(_, one)| states.contains(&one.state));
+        let shown = own.map(|(id, finding)| Shown {
             id,
             finding,
             of_source: self,
@@ -75,11 +78,11 @@ impl OfSource {
     }
 }
 
-/// Each group that has a Finding.
-pub fn groups(findings: &Findings) -> Vec<OfGroup<'_>> {
+/// Each group that has a Finding with one of these states.
+pub fn groups<'a>(findings: &'a Findings, states: &[FindingState]) -> Vec<OfGroup<'a>> {
     let mut groups: BTreeMap<Group, BTreeMap<&str, Vec<Shown>>> = BTreeMap::new();
     for (source, of_source) in findings {
-        for one in of_source.shown() {
+        for one in of_source.shown(states) {
             let packages = groups.entry(Group::of(one.finding)).or_default();
             packages.entry(source).or_default().push(one);
         }
@@ -137,6 +140,7 @@ pub fn page<'a>(
 #[cfg(test)]
 mod tests {
     use super::super::fix::Fix;
+    use super::super::state::NOW;
     use super::*;
 
     fn finding(severity: Severity, is_exploited: bool) -> Finding {
@@ -145,7 +149,9 @@ mod tests {
             score: None,
             is_exploited,
             fix: Fix::NotReleased,
-            open_since: "2026-12-23T00:00:00.000000Z".to_owned(),
+            state: FindingState::Open,
+            since: "2026-12-23T00:00:00.000000Z".to_owned(),
+            came_back: false,
             places: Vec::new(),
         }
     }
@@ -183,7 +189,7 @@ mod tests {
                 of_source(&[("CVE-6", Negligible, false)]),
             ),
         ]);
-        let shown: Vec<_> = groups(&findings)
+        let shown: Vec<_> = groups(&findings, NOW)
             .into_iter()
             .map(|one| {
                 let packages = one.packages.iter().map(|(source, shown)| {
@@ -227,7 +233,7 @@ mod tests {
         let mut seen = Vec::new();
         let mut cursor: Option<Cursor> = None;
         for size in [25, 25, 9] {
-            let (page, next) = page(of_source.shown(), cursor.as_ref());
+            let (page, next) = page(of_source.shown(NOW), cursor.as_ref());
             assert_eq!(page.len(), size);
             let ids: Vec<_> = page.iter().map(|one| one.id.to_owned()).collect();
             assert_eq!(next.is_some(), size == 25);

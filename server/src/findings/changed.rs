@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Error;
-use super::evaluate::{Finding, Findings};
+use super::finding::{Finding, Findings};
 use super::lists::{Digest, Entry, Lists};
-use super::restarts::FindingState;
+use super::state::FindingState;
 
 /// The Findings of one source package that changed their state in the same way together. `None` is no Finding.
 #[derive(Debug, PartialEq)]
@@ -29,7 +29,7 @@ pub fn changes<'a>(
     };
     for (source, id) in names(earlier).chain(names(now)).collect::<BTreeSet<_>>() {
         let (old, new) = (find(earlier, source, id), find(now, source, id));
-        let state = |one: Option<&Finding>| one.map(|one| one.fix.state());
+        let state = |one: Option<&Finding>| one.map(|one| one.state);
         if let Some(finding) = new.or(old).filter(|_| state(old) != state(new)) {
             let group = groups.entry((source, state(old), state(new))).or_default();
             group.push(Entry::of(id, finding));
@@ -49,18 +49,20 @@ pub fn changes<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::super::evaluate::OfSource;
+    use super::super::finding::OfSource;
     use super::super::fix::Fix;
     use super::*;
 
     #[test]
     fn each_pair_of_states_is_a_change_of_its_own() {
-        let finding = |fix| Finding {
+        let finding = |fix: Fix| Finding {
             severity: crate::vulndata::Severity::High,
             score: None,
             is_exploited: false,
             fix,
-            open_since: String::new(),
+            state: fix.state(),
+            since: String::new(),
+            came_back: false,
             places: Vec::new(),
         };
         let findings = |all: &[(&str, Fix)]| {

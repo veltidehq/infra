@@ -1,6 +1,7 @@
-//! The old versions of a Machine that a process still uses, by their package, with what each one needs.
+//! The old versions of a Machine that a process still uses, by their package, with what each one needs. Also of packages that
+//! somebody removed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use infra_protocol::{Fact, OldVersion, Package};
 
@@ -18,25 +19,30 @@ pub struct OldInUse {
     pub package: Option<Package>,
 }
 
-/// `None` when the Agent does not know them. NOTE: a version that is installed again, or still, is no old one.
-/// `kernels` has one for each installed package. The use of a kernel is known without a process, so those have none here.
+/// `None` when the Agent does not know them. NOTE: a version that is installed again, or still, is no old one. A package that is not in
+/// `installed` is one that somebody removed. `kernels` has one for each installed package. The use of a kernel is known without a
+/// process, so those have none here.
 pub fn in_use<'a>(
     known: &'a Fact<Vec<OldVersion>>,
     installed: &'a [Package],
     kernels: &[Option<Kernel>],
 ) -> Option<BTreeMap<Key<'a>, Vec<OldInUse>>> {
     let mut versions: BTreeMap<Key, Vec<&str>> = BTreeMap::new();
-    let others = installed.iter().zip(kernels);
-    for (one, _) in others.filter(|(_, kernel)| kernel.is_none()) {
-        let own = versions.entry((&one.name, &one.architecture)).or_default();
-        own.push(&one.version);
+    let mut of_kernels: BTreeSet<Key> = BTreeSet::new();
+    for (one, kernel) in installed.iter().zip(kernels) {
+        let key = (one.name.as_str(), one.architecture.as_str());
+        if kernel.is_some() {
+            of_kernels.insert(key);
+        } else {
+            versions.entry(key).or_default().push(&one.version);
+        }
     }
     let mut uses: BTreeMap<(Key, Option<&str>), Vec<&OldVersion>> = BTreeMap::new();
     for one in known.known()? {
         let key = (one.package.as_str(), one.architecture.as_str());
         let old = one.version.as_deref();
-        let is_old = |installed: &Vec<&str>| old.is_none_or(|old| !installed.contains(&old));
-        if versions.get(&key).is_some_and(is_old) {
+        let is_installed = |old: &str| versions.get(&key).is_some_and(|all| all.contains(&old));
+        if !of_kernels.contains(&key) && !old.is_some_and(is_installed) {
             uses.entry((key, old)).or_default().push(one);
         }
     }
@@ -114,7 +120,9 @@ mod tests {
         ]);
         let installed = [package("3", "3")];
         let found = in_use(&known, &installed, &[None]).unwrap();
-        assert_eq!(found.len(), 1, "nobody installed the one of i386");
+        let removed = &found[&("libssl3t64", "i386")];
+        assert_eq!((found.len(), removed.len()), (2, 1), "it is not installed");
+        assert!(removed[0].restart.others.contains("wine"));
         let found: Vec<_> = found[&("libssl3t64", "amd64")]
             .iter()
             .map(|one| {
@@ -132,8 +140,9 @@ mod tests {
         assert_eq!(found, expected);
         let unknown = Fact::Unknown(Reason::Other);
         assert!(in_use(&unknown, &installed, &[None]).is_none());
-        let of_kernel = in_use(&known, &installed, &[Some(Kernel::Next)]);
-        assert!(of_kernel.unwrap().is_empty());
+        let of_kernel = in_use(&known, &installed, &[Some(Kernel::Next)]).unwrap();
+        let keys: Vec<_> = of_kernel.into_keys().collect();
+        assert_eq!(keys, [("libssl3t64", "i386")]);
     }
 
     #[test]

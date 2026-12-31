@@ -1,5 +1,7 @@
 //! The answers for planted Machines: the numbers for each filter, the vendors, and each form for the comparison with the contract.
 
+mod ended;
+
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -10,9 +12,11 @@ use super::super::fix::Fix;
 use super::super::groups::Group;
 use super::super::moment::Machine;
 use super::super::overview::Pair;
-use super::super::overview::tests::{KERNEL, LINUX, entry, pair};
+use super::super::overview::tests::{KERNEL, LINUX, entry, in_state, pair};
+use super::super::state::FindingState;
 use super::*;
 use crate::vulndata::Severity;
+use ended::with_ended;
 
 /// `CVE-2024-0` is High on Ubuntu, Medium on Debian and Low on Rocky Linux, and the last Machine has no saved system.
 fn moment() -> Moment {
@@ -30,6 +34,7 @@ fn moment() -> Moment {
             system: system.to_owned(),
             release: release.to_owned(),
         }),
+        is_removed: false,
     };
     let mut on_ubuntu = entry(0, Severity::High, Fix::Available);
     on_ubuntu.score = Some(7.8.into());
@@ -67,6 +72,10 @@ fn first() -> Filter {
     }
 }
 
+fn with_state(state: ListState) -> Filter {
+    Filter { state, ..first() }
+}
+
 fn read(answer: Answer) -> Value {
     answer.unwrap().0
 }
@@ -96,6 +105,14 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
         (
             "VulnerabilityDetail",
             read(moment.vulnerability("CVE-2024-3")),
+        ),
+        (
+            "VulnerabilityDetail",
+            read(with_ended().vulnerability("CVE-2024-0")),
+        ),
+        (
+            "FindingsByMachine",
+            read(with_ended().by_machine(&with_state(ListState::Closed))),
         ),
     ]
 }

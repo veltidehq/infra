@@ -1,7 +1,14 @@
 // The filter of the page Findings: its address, and the question to the Server for it.
 import type { Finding, FindingGroup, FindingQuestion } from '#lib/api/client.js';
 
-export const LIST_STATES = ['main-list', 'needs-attention', 'restart-needed'] as const;
+export const LIST_STATES = [
+	'main-list',
+	'needs-attention',
+	'restart-needed',
+	'fixed',
+	'confirmed',
+	'closed'
+] as const;
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'negligible', 'unknown'] as const;
 export const EXPLOITED = ['all', 'yes', 'no'] as const;
 const GROUPS = ['exploited', ...SEVERITIES] as const;
@@ -28,7 +35,10 @@ export interface Filter {
 const STATES = {
 	'main-list': 'main_list',
 	'needs-attention': 'needs_attention',
-	'restart-needed': 'restart_needed'
+	'restart-needed': 'restart_needed',
+	fixed: 'fixed',
+	confirmed: 'confirmed',
+	closed: 'closed'
 } as const satisfies Record<Filter['state'], FindingQuestion['state']>;
 
 export const NO_FILTER: Omit<Filter, 'by'> = {
@@ -98,6 +108,11 @@ export function questionOf(filter: Filter): FindingQuestion {
 
 /** Whether the list has all Findings, on each page and in both orders. */
 export const isWhole = (filter: Filter): boolean => !queryOf({ ...filter, by: 'cve', page: 1 });
+
+/** The state of each Finding of the list, when all of them ended. */
+export function endedOf({ state }: Filter): 'fixed' | 'confirmed' | 'closed' | undefined {
+	return state === 'fixed' || state === 'confirmed' || state === 'closed' ? state : undefined;
+}
 
 /** A person who changes a filter starts again: the first page, and all groups. */
 export const changed = (filter: Filter, change: Partial<Filter>): Filter => ({

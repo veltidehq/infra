@@ -10,7 +10,7 @@ use crate::vulnerability_data::matching::JOBS_LIMIT;
 use crate::vulnerability_data::reported::facts;
 
 /// As a join with the same hardware ID makes it. The last Machine asks about the first one.
-const ASK: &str = "UPDATE machines.machines SET possible_replacement_of = $1 WHERE id = $2";
+pub const ASK: &str = "UPDATE machines.machines SET possible_replacement_of = $1 WHERE id = $2";
 
 #[tokio::test]
 async fn container_a_record_that_continues_is_evaluated_at_once() -> TestResult {
@@ -41,7 +41,7 @@ async fn container_a_record_that_continues_is_evaluated_at_once() -> TestResult 
         // Without a report, the record waits for the first one.
         assert_eq!(site.short_assessment(old).await?, expected);
     }
-    let changes = "openssl: nothing to open, outside_infra, CVE-2025-15467; openssl: open to nothing, outside_infra, CVE-2025-15467";
+    let changes = "openssl: nothing to open, outside_infra, CVE-2025-15467; openssl: open to fixed, outside_infra, CVE-2025-15467";
     assert_eq!(site.changes(old).await?, changes);
     site.stop().await
 }

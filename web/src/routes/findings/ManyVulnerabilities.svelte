@@ -20,11 +20,13 @@
 		many: NonNullable<Row['many']>;
 		group: FindingGroup;
 		filter: Filter;
+		/** The word for the state in a list of ended Findings. */
+		ended: string | undefined;
 		query: string;
 		/** The CVE whose detail is beside the list. */
 		openId: string | undefined;
 	}
-	let { source, many, group, filter, query, openId }: Props = $props();
+	let { source, many, group, filter, ended, query, openId }: Props = $props();
 	const session = getSessionStatus();
 	const listId = $props.id();
 	const title = $derived(`${source} · ${browseWords.collapsed(many.count, many.fixes)}`);
@@ -103,6 +105,7 @@
 						<VulnerabilityRow
 							{one}
 							hasSeverity={group === 'exploited'}
+							{ended}
 							{query}
 							isSelected={one.id === openId}
 						/>

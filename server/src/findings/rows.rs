@@ -7,15 +7,15 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use super::Error;
-use super::evaluate::{Finding, Findings, OfSource, Place};
+use super::finding::{Finding, Findings, OfSource, Place};
 use super::lists::{Digest, Entry, Lists};
-use super::restarts::FindingState;
+use super::state::FindingState;
 
 const FINDINGS: &str = "SELECT finding.source_package, finding.state,
-        to_char(finding.open_since AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
+        to_char(finding.since AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
         finding.packages, list.digest, list.findings
     FROM findings.findings AS finding JOIN findings.lists AS list ON list.id = finding.list_id
-    WHERE finding.machine_id = $1 ORDER BY finding.source_package, finding.open_since";
+    WHERE finding.machine_id = $1 ORDER BY finding.source_package, finding.since";
 
 /// The source package of a row, its state in the word of the database, and its date.
 pub type Key = (String, String, String);
@@ -40,10 +40,10 @@ pub async fn load(database: impl PgExecutor<'_>, machine: Uuid) -> Result<(Findi
         .await?;
     let (mut findings, mut rows) = (Findings::new(), Rows::new());
     for (source, state, since, Json(packages), digest, Json(entries)) in saved {
-        findings
-            .entry(source.clone())
-            .or_default()
-            .add(&since, &packages, entries);
+        let known = FindingState::read(&state)
+            .ok_or_else(|| Error::Database("a saved row is not readable".to_owned()))?;
+        let of_source = findings.entry(source.clone()).or_default();
+        of_source.add(known, &since, &packages, entries);
         rows.insert((source, state, since), (packages, digest));
     }
     Ok((findings, rows))
@@ -51,7 +51,7 @@ pub async fn load(database: impl PgExecutor<'_>, machine: Uuid) -> Result<(Findi
 
 impl OfSource {
     /// Adds the Findings of one row.
-    fn add(&mut self, since: &str, packages: &[Place], entries: Vec<Entry>) {
+    fn add(&mut self, state: FindingState, since: &str, packages: &[Place], entries: Vec<Entry>) {
         let start = self.packages.len();
         self.packages.extend_from_slice(packages);
         for entry in entries {
@@ -65,7 +65,9 @@ impl OfSource {
                 score: entry.score,
                 is_exploited: entry.is_exploited,
                 fix: entry.fix,
-                open_since: since.to_owned(),
+                state,
+                since: since.to_owned(),
+                came_back: entry.came_back,
                 places: places.into_iter().map(|place| start + place).collect(),
             };
             self.findings.insert(entry.id, finding);
@@ -77,7 +79,7 @@ impl OfSource {
         let mut of_dates: BTreeMap<_, Vec<(&String, &Finding)>> = BTreeMap::new();
         for (id, finding) in &self.findings {
             of_dates
-                .entry((finding.fix.state(), finding.open_since.as_str()))
+                .entry((finding.state, finding.since.as_str()))
                 .or_default()
                 .push((id, finding));
         }
@@ -141,9 +143,10 @@ mod tests {
         let states = [FindingState::Open, FindingState::RestartNeeded];
         assert_eq!(keys, states.map(|state| (state, BEFORE)));
         let mut again = OfSource::default();
-        for ((_, since), (packages, entries)) in &rows {
+        for ((state, since), (packages, entries)) in &rows {
             let packages = serde_json::to_string(packages).unwrap();
             again.add(
+                *state,
                 since,
                 &serde_json::from_str::<Vec<Place>>(&packages).unwrap(),
                 entries.clone(),
@@ -188,10 +191,15 @@ mod tests {
         let rows = findings["openssl"].rows();
         assert_eq!(rows.len(), 2);
         let mut again = OfSource::default();
-        for ((_, since), (packages, entries)) in &rows {
+        for ((state, since), (packages, entries)) in &rows {
             // As the database keeps it.
             let entries = serde_json::to_string(entries).unwrap();
-            again.add(since, packages, serde_json::from_str(&entries).unwrap());
+            again.add(
+                *state,
+                since,
+                packages,
+                serde_json::from_str(&entries).unwrap(),
+            );
         }
         assert_eq!(rows.keys().next(), Some(&(FindingState::Open, BEFORE)));
         let named = |of_source: &OfSource, id: &str| -> Vec<String> {
@@ -209,8 +217,8 @@ mod tests {
             ("CVE-4", &["openssl"]),
         ] {
             assert_eq!(named(&again, id), expected, "{id}");
-            let since = &findings["openssl"].findings[id].open_since;
-            assert_eq!(&again.findings[id].open_since, since, "{id}");
+            let since = &findings["openssl"].findings[id].since;
+            assert_eq!(&again.findings[id].since, since, "{id}");
         }
     }
 }

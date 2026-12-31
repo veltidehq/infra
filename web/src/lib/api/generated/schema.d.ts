@@ -209,7 +209,7 @@ export interface paths {
         };
         /**
          * The Findings of a Machine in groups
-         * @description They are the ones of the last evaluation. The list of the Machines says in `assessment` what this means: a Machine without an assessed package can have none, and its vulnerabilities are unknown, not absent.
+         * @description They are the ones of the last evaluation, and without `state` the ones that the Machine has now. The list of the Machines says in `assessment` what this means: a Machine without an assessed package can have none, and its vulnerabilities are unknown, not absent.
          */
         get: operations["getMachineFindings"];
         put?: never;
@@ -280,7 +280,7 @@ export interface paths {
         };
         /**
          * The vulnerabilities of all Machines in groups
-         * @description `severity`, `is_exploited`, `system`, `search` and the state `restart_needed` select Findings. Then the Findings of one vulnerability are one row, and the state `needs_attention` and `group` select rows. So each number counts only the Machines whose Finding fits. Each vulnerability is only in its first group and below one source package. The rows are in the order of their group, then the higher severity, more Machines, the source package and the ID.
+         * @description `severity`, `is_exploited`, `system`, `search` and the state of a Finding select Findings. Then the Findings of one vulnerability are one row, and the state `needs_attention` and `group` select rows. So each number counts only the Machines whose Finding fits. Each vulnerability is only in its first group and below one source package. The rows are in the order of their group, then the higher severity, more Machines, the source package and the ID.
          */
         get: operations["listFindingsByVulnerability"];
         put?: never;
@@ -563,7 +563,7 @@ export interface components {
             state: "waiting" | "assessed" | "no_data" | "no_packages";
             /** @description The vendor gives no more security updates to the release of this Machine. */
             is_release_ended: boolean;
-            /** @description How many Findings the Machine has. `null` when nobody knows it. Without an answer, the Findings of an earlier evaluation stay, and then this is their number. */
+            /** @description How many Findings the Machine has now, without the ended ones. `null` when nobody knows it. Without an answer, the Findings of an earlier evaluation stay, and then this is their number. */
             finding_count: number | null;
             /** @description How many packages have an offered update. `null` when nobody knows it. */
             update_count: number | null;
@@ -581,6 +581,9 @@ export interface components {
             restart: components["schemas"]["FindingRestart"];
         };
         MachineFindings: {
+            /** @description The Findings in the state `fixed`, also when the groups have other ones. */
+            fixed_count: number;
+            confirmed_count: number;
             /** @description In the order of the enum of `FindingGroup`. */
             groups: {
                 group: components["schemas"]["FindingGroup"];
@@ -600,7 +603,7 @@ export interface components {
             source_package: string;
             count: number;
             fixes: components["schemas"]["Fixes"];
-            /** @description The installed packages that have one of these Findings. */
+            /** @description The installed packages that have one of these Findings, and for ended ones the last packages that had it. */
             packages: components["schemas"]["InstalledPackage"][];
             /** @description The highest severity first, and then in the order of their IDs. `null` when there are more than 10, which are pages of their own. */
             findings: components["schemas"]["Finding"][] | null;
@@ -610,7 +613,7 @@ export interface components {
          * @enum {string}
          */
         Severity: "critical" | "high" | "medium" | "low" | "negligible" | "unknown";
-        /** @description How many have each word of `FindingFix`. For a row of one Machine and for `many`, they are Findings and vulnerabilities, each one of `many` with its most frequent word. For one vulnerability, they are Machines, each one with its worst word. */
+        /** @description How many have each word of `FindingFix`. For a row of one Machine and for `many`, they are Findings and vulnerabilities, each one of `many` with its most frequent word. For one vulnerability, they are Machines, each one with its worst word. A Finding that ended has no word, so all numbers are 0 for it. */
         Fixes: {
             installed: number;
             available: number;
@@ -706,9 +709,11 @@ export interface components {
                 /** @description `null` until the next evaluation of the Machine. */
                 system: string | null;
                 release: string | null;
+                /** @description Only for the state `closed`. Such a Machine has no page any more. */
+                is_removed: boolean;
                 /** @description Its Findings that fit the filter. */
                 finding_count: number;
-                /** @description The ones of them that are critical or actively exploited. */
+                /** @description The ones of them that are critical or actively exploited. 0 for ended ones. */
                 attention_count: number;
             }[];
         };
@@ -721,8 +726,17 @@ export interface components {
             is_exploited: boolean;
             /** @description The one on the most Machines is first, and then the names decide. */
             source_packages: string[];
+            /** @description The Machines that have it now. With 0, the other parts are from the last Findings. */
             machine_count: number;
             fixes: components["schemas"]["Fixes"];
+            /** @description The Machines in each state, also the removed ones. Each Machine counts one time, with its first state in this order. */
+            states: {
+                open: number;
+                restart_needed: number;
+                fixed: number;
+                confirmed: number;
+                closed: number;
+            };
             /** @description The most serious word is first. A Machine whose system Infra does not know yet has no vendor here. */
             vendors: {
                 /**
@@ -732,6 +746,7 @@ export interface components {
                 vendor: "ubuntu" | "debian" | "red_hat" | "oracle" | "amazon";
                 severity: components["schemas"]["Severity"];
                 score: number | null;
+                /** @description Its Machines that have it now. */
                 machine_count: number;
             }[];
         };
@@ -747,9 +762,10 @@ export interface components {
             } | null;
         };
         VulnerabilityMachines: {
+            /** @description In the order of the states, and then of the names. */
             machines: components["schemas"]["AffectedMachine"][];
         };
-        /** @description One Machine with all its Findings of the vulnerability, also when it has it in several source packages. */
+        /** @description One Machine with all its Findings of the vulnerability, also when it has it in several source packages. The first state in the order of `FindingState` counts. */
         AffectedMachine: {
             /** Format: uuid */
             id: string;
@@ -758,16 +774,21 @@ export interface components {
             /** @description `null` until the next evaluation of the Machine. */
             system: string | null;
             release: string | null;
+            /** @description Somebody removed the Machine, so it has no page any more. */
+            is_removed: boolean;
             state: components["schemas"]["FindingState"];
             /**
              * Format: date-time
-             * @description The earliest date of its Findings, in UTC with microseconds.
+             * @description The earliest date of the Findings that it has now. After their end, the date of the last one that ended. In UTC with microseconds.
              */
-            open_since: string;
+            since: string;
+            came_back: components["schemas"]["CameBack"];
+            confirmation: components["schemas"]["FindingConfirmation"];
             fix: components["schemas"]["FindingFix"];
-            /** @description The installed packages that have the vulnerability. For `restart_needed`, the ones whose old version has it. */
+            /** @description The installed packages that have the vulnerability. For `restart_needed`, the ones whose old version has it. For each state after the end, the last packages that had it. */
             installed: components["schemas"]["InstalledPackage"][];
-            /** @description Each version of an offered update that closes a Finding of the vulnerability. Empty when no update closes one. `null` when nobody knows it: the Agent does not know the updates, or the fix is `available` without an update, for example because a newer kernel is installed. Empty for `restart_needed`, because the fix is installed. */
+            removed_packages: components["schemas"]["RemovedPackages"];
+            /** @description Each version of an offered update that closes a Finding of the vulnerability. Empty when no update closes one. `null` when nobody knows it: the Agent does not know the updates, or the fix is `available` without an update, for example because a newer kernel is installed. Empty for each state after `open`, which needs none. */
             offered_versions: string[] | null;
             restart: components["schemas"]["FindingRestart"];
             old_versions: components["schemas"]["OldVersionsInUse"];
@@ -793,17 +814,17 @@ export interface components {
              * @description `null` for a Finding that is new.
              * @enum {string|null}
              */
-            old_state: "open" | "restart_needed" | null;
+            old_state: "open" | "restart_needed" | "fixed" | "confirmed" | "closed" | null;
             /**
-             * @description `null` when a match did not find it any more, or when no process uses the old version any more. This does not say that it is fixed.
+             * @description `null` when a match did not find it any more, and the same version is still there. This does not say that it is fixed.
              * @enum {string|null}
              */
-            new_state: "open" | "restart_needed" | null;
+            new_state: "open" | "restart_needed" | "fixed" | "confirmed" | "closed" | null;
             /**
-             * @description `outside_infra`: Infra did not start the change: the Machine joined, or somebody changed its packages or restarted a service. `new_data`: new Vulnerability Data.
+             * @description `outside_infra`: Infra did not start the change: the Machine joined, or somebody changed its packages or restarted a service. `new_data`: new Vulnerability Data. `machine_removed`: somebody removed the Machine, or another record continues it.
              * @enum {string}
              */
-            cause: "outside_infra" | "new_data";
+            cause: "outside_infra" | "new_data" | "machine_removed";
             /**
              * Format: date-time
              * @description When the source published the new data. `null` with each other cause.
@@ -831,19 +852,39 @@ export interface components {
             state: components["schemas"]["FindingState"];
             /**
              * Format: date-time
-             * @description When Infra found it first, in UTC with microseconds, by the clock of the database.
+             * @description For `open` and `restart_needed`, when Infra found it, or found it again. For each other state, when this state began. In UTC with microseconds, by the clock of the database.
              */
-            open_since: string;
-            /** @description The installed packages that have the vulnerability. For `restart_needed`, the ones whose old version has it. */
+            since: string;
+            came_back: components["schemas"]["CameBack"];
+            confirmation: components["schemas"]["FindingConfirmation"];
+            /** @description The installed packages that have the vulnerability. For `restart_needed`, the ones whose old version has it. For each state after the end, the last packages that had it. */
             packages: components["schemas"]["InstalledPackage"][];
+            removed_packages: components["schemas"]["RemovedPackages"];
             restart: components["schemas"]["FindingRestart"];
             old_versions: components["schemas"]["OldVersionsInUse"];
         };
         /**
-         * @description `open`: an installed package has the vulnerability. `restart_needed`: only an old version has it, which a process still uses after an update, or the kernel that runs until the next reboot, or nobody knows if a process uses it.
+         * @description `open`: an installed package has the vulnerability. `restart_needed`: only an old version has it, which a process still uses after an update or a removal, or the kernel that runs until the next reboot, or nobody knows if a process uses it. `fixed`: a report showed that no version with it is installed or in use. `confirmed`: it stayed fixed for 24 hours of reports. `closed`: somebody removed the Machine, which proves no fix.
          * @enum {string}
          */
-        FindingState: "open" | "restart_needed";
+        FindingState: "open" | "restart_needed" | "fixed" | "confirmed" | "closed";
+        /** @description The Finding ended before `since`, and then it opened again. `false` after an end. */
+        CameBack: boolean;
+        /** @description What a `fixed` Finding waits for. `null` for each other state. */
+        FindingConfirmation: {
+            /**
+             * Format: date-time
+             * @description When the 24 hours began. It is later than `since` when they began again, after a gap in the reports or with a new installation.
+             */
+            waits_since: string;
+            /**
+             * @description Why nothing confirms it now. `null` while the Machine reports.
+             * @enum {string|null}
+             */
+            stopped_by: "not_reporting" | "agent_revoked" | "identity_conflict" | null;
+        } | null;
+        /** @description Only for `restart_needed`: packages with the vulnerability that somebody removed, while a process still uses them or nobody knows if one does. Each one with the version that had it. */
+        RemovedPackages: components["schemas"]["InstalledPackage"][];
         /** @description What must restart so that the Finding ends. `null` when it is open. The names come from the Machine, so show them only as text. */
         FindingRestart: {
             needs: components["schemas"]["RestartNeeds"];
@@ -872,10 +913,10 @@ export interface components {
          */
         RestartNeeds: "service_restart" | "no_safe_restart" | "reboot" | "unknown";
         /**
-         * @description `installed`: only a process or the running kernel still has the old version, so the state is `restart_needed`. `available`: an offered version of each package does not have the vulnerability. For a kernel, one version is sufficient, also an installed one. `held`: so it is, but somebody held a package. `not_in_sources`: the vendor has a fix, and the package sources of the Machine do not offer it. `not_released`: the vendor has no fix. `refused`: the vendor will not fix it.
-         * @enum {string}
+         * @description `null` for a Finding that ended. `installed`: only a process or the running kernel still has the old version, so the state is `restart_needed`. `available`: an offered version of each package does not have the vulnerability. For a kernel, one version is sufficient, also an installed one. `held`: so it is, but somebody held a package. `not_in_sources`: the vendor has a fix, and the package sources of the Machine do not offer it. `not_released`: the vendor has no fix. `refused`: the vendor will not fix it.
+         * @enum {string|null}
          */
-        FindingFix: "installed" | "available" | "held" | "not_in_sources" | "not_released" | "refused";
+        FindingFix: "installed" | "available" | "held" | "not_in_sources" | "not_released" | "refused" | null;
         FindingPage: {
             findings: components["schemas"]["Finding"][];
             /** @description The `cursor` of the next page. `null` on the last page. */
@@ -964,7 +1005,7 @@ export interface components {
                 services: components["schemas"]["Service"][] | null;
                 packages: components["schemas"]["Package"][] | null;
                 snaps: components["schemas"]["Snap"][] | null;
-                /** @description Each old version of an installed package that a process still used at the time of the report. */
+                /** @description Each old version that a process still used at the time of the report, also of a package that somebody removed. */
                 old_versions: components["schemas"]["OldVersion"][] | null;
                 /** @description Each part that the Agent could not read. */
                 gaps: components["schemas"]["InventoryGap"][];
@@ -1156,8 +1197,10 @@ export interface components {
         };
     };
     parameters: {
-        /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities that are critical or actively exploited. `restart_needed`: only the Findings in this state. Each new state of a Finding gets its own value. */
-        FindingState: "main_list" | "needs_attention" | "restart_needed";
+        /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has Machines that somebody removed. A Finding that ended never needs attention. */
+        FindingState: "main_list" | "needs_attention" | "restart_needed" | "fixed" | "confirmed" | "closed";
+        /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. Else only the Findings in this state. */
+        StateOnMachine: "main_list" | "fixed" | "confirmed";
         /** @description Only Findings with this word of the vendor. */
         FindingSeverity: components["schemas"]["Severity"];
         FindingIsExploited: boolean;
@@ -1565,7 +1608,10 @@ export interface operations {
     };
     getMachineFindings: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. Else only the Findings in this state. */
+                state?: components["parameters"]["StateOnMachine"];
+            };
             header?: never;
             path: {
                 /** @description The `id` of the Machine. */
@@ -1585,6 +1631,7 @@ export interface operations {
                     "application/json": components["schemas"]["MachineFindings"];
                 };
             };
+            400: components["responses"]["InvalidFilter"];
             401: components["responses"]["SignedOut"];
             403: components["responses"]["Forbidden"];
             /** @description `not_found`: Infra has no Machine with this ID, somebody removed it, or the ID is no UUID. */
@@ -1606,6 +1653,8 @@ export interface operations {
                 source_package: string;
                 /** @description The `group` of the row. */
                 group: components["schemas"]["FindingGroup"];
+                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. Else only the Findings in this state. */
+                state?: components["parameters"]["StateOnMachine"];
                 /** @description The `next_cursor` of the page before. Without it, the page has the first Findings. */
                 cursor?: string;
             };
@@ -1742,7 +1791,7 @@ export interface operations {
     listFindingsByVulnerability: {
         parameters: {
             query?: {
-                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities that are critical or actively exploited. `restart_needed`: only the Findings in this state. Each new state of a Finding gets its own value. */
+                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has Machines that somebody removed. A Finding that ended never needs attention. */
                 state?: components["parameters"]["FindingState"];
                 /** @description Only Findings with this word of the vendor. */
                 severity?: components["parameters"]["FindingSeverity"];
@@ -1783,7 +1832,7 @@ export interface operations {
     listFindingsByMachine: {
         parameters: {
             query?: {
-                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities that are critical or actively exploited. `restart_needed`: only the Findings in this state. Each new state of a Finding gets its own value. */
+                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has Machines that somebody removed. A Finding that ended never needs attention. */
                 state?: components["parameters"]["FindingState"];
                 /** @description Only Findings with this word of the vendor. */
                 severity?: components["parameters"]["FindingSeverity"];

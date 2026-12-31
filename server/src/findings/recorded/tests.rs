@@ -38,7 +38,9 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
     (gone.old_state, gone.new_state) = (gone.new_state, None);
     let mut waiting = saved("outside_infra");
     waiting.old_state = waiting.new_state.replace("restart_needed".to_owned());
-    let few = page(vec![gone, waiting, saved("outside_infra")], true);
+    let mut closed = saved("machine_removed");
+    (closed.old_state, closed.new_state) = (Some("fixed".to_owned()), Some("closed".to_owned()));
+    let few = page(vec![closed, gone, waiting, saved("outside_infra")], true);
     let many = page(vec![saved(NEW_DATA); PAGE_SIZE + 1], false);
     [few, many, page(Vec::new(), false)]
         .map(|page| ("VulnerabilityChanges", json!(page)))
