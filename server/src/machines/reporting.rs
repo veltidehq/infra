@@ -17,8 +17,10 @@ const RECORD_REPORT: &str = "UPDATE machines.machines SET last_reported_at = $2:
 // NOTE: not `FOR KEY SHARE`, which does not wait for the end of the Machine.
 const HOLD: &str = "SELECT removed_at IS NULL FROM machines.machines WHERE id = $1 FOR SHARE";
 
+// A report from before the end of a conflict proves nothing either, also when somebody revoked the identity since then.
 const PROOF: &str = "SELECT
-        EXISTS (SELECT FROM machines.identities WHERE machine_id = machine.id AND revoked_at IS NULL AND conflict_at IS NOT NULL),
+        EXISTS (SELECT FROM machines.identities WHERE machine_id = machine.id AND conflict_at IS NOT NULL
+            AND (revoked_at IS NULL OR conflict_at >= $2::timestamptz)),
         ARRAY(SELECT began FROM unnest($3::text[]) AS began WHERE machines.time_with_server(
             greatest(began::timestamptz, machine.reporting_since), $2::timestamptz) >= interval '24 hours')
     FROM machines.machines AS machine WHERE machine.id = $1";

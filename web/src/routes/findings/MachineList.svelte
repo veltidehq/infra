@@ -3,7 +3,7 @@
 	import type { FindingsByMachine } from '#lib/api/client.js';
 	import { browseWords, systemInWords } from '#lib/finding-words.js';
 	import ListRow from '#lib/shell/ListRow.svelte';
-	import { CHOICE } from '../machines/[id]/findings/choice';
+	import { queryOfState } from '../machines/[id]/findings/choice';
 	import { type Filter, endedOf } from './filter';
 
 	type Rows = FindingsByMachine['rows'];
@@ -14,8 +14,7 @@
 		filter: Filter;
 	}
 	let { rows, newest, filter }: Props = $props();
-	const state = $derived(endedOf(filter));
-	const query = $derived(state ? `${CHOICE}=${state}` : '');
+	const query = $derived(queryOfState(endedOf(filter)));
 	const newestRows = $derived(new Map(newest.map((row) => [row.id, row])));
 
 	function secondLine({ system, release, attention_count }: Rows[number]): string {

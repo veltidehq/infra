@@ -12,6 +12,7 @@
 	import { text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
 	import { offeredInWords, vulnerabilityWords } from '#lib/vulnerability-words.js';
+	import { queryOfState } from '../../../machines/[id]/findings/choice';
 	import { COLUMNS, type Column, FIRST_ORDER, hasOthers, sorted, versionsOf } from './table';
 
 	let { id, latest }: { id: string; latest: AffectedMachine[] } = $props();
@@ -103,13 +104,14 @@
 				{const versions = $derived(versionsOf(row.installed))}
 				{const note = $derived(noteInWords(row, row.name))}
 				{const isEnded = $derived(hasEnded(row.state))}
+				{const query = $derived(queryOfState(row.state))}
 				<tr class="border-t border-rule align-top wrap-anywhere">
 					<th scope="row" class="px-3 py-table-cell-y font-medium">
 						{#if row.is_removed}
 							{row.name} <span class="font-normal text-text-3">{text.removed}</span>
 						{:else}
 							<a
-								href={resolve(`machines/${row.id}/findings`)}
+								href="{resolve(`machines/${row.id}/findings`)}{query && `?${query}`}"
 								class="inline-flex min-h-6 items-center rounded-sm text-forest-ink underline underline-offset-3"
 							>
 								{row.name}

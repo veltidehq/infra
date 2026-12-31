@@ -1,6 +1,9 @@
 //! The end of a Machine: each of its Findings is Closed and never Fixed, and no evaluation writes after it.
 
+use std::time::{Duration, Instant};
+
 use serde_json::{Value, json};
+use tokio::time::sleep;
 use uuid::Uuid;
 
 use super::moved::ASK;
@@ -17,6 +20,8 @@ const CAME: &str = "openssl: nothing to open, outside_infra, CVE-2025-15467; lin
 const NOT_CLOSED: &str = "SELECT count(*) FROM findings.findings WHERE state <> 'closed'";
 const ROWS: &str =
     "SELECT string_agg(one.xmin::text, ' ' ORDER BY one.xmin::text) FROM findings.findings AS one";
+/// As a version before the state Closed removed it.
+const REMOVED_BEFORE: &str = "UPDATE machines.machines SET removed_at = now() WHERE id = $1";
 const JOB_RUNS: &str = "SELECT count(*) FROM river.river_job WHERE state = 'running'";
 
 fn with_kernel(version: &str) -> Value {
@@ -33,7 +38,7 @@ fn with_kernel(version: &str) -> Value {
 }
 
 impl Site {
-    async fn remove(&mut self, machine: Uuid) -> TestResult {
+    pub async fn remove(&mut self, machine: Uuid) -> TestResult {
         let own = self.infra.url.clone();
         let path = format!("/api/v1/machines/{machine}");
         let removed = self.browser.send("DELETE", &path, &[&own]).await?;
@@ -120,11 +125,13 @@ async fn container_no_evaluation_writes_after_the_end_of_its_machine() -> TestRe
     let mut web = site.join("web-01").await?;
     let first = facts(["ubuntu", "24.04"], &openssl(VULNERABLE), &[]);
     site.report_and_wait(&mut web, &first).await?;
-    write_program(&site.folder, "test -z \"$packages\" || sleep 2")?;
+    write_program(&site.folder, "test -z \"$packages\" || sleep 5")?;
     // The match of the kernel is new, so it runs while somebody removes the Machine.
     site.report(&mut web, &with_kernel(FIXED)).await?;
+    let begin = Instant::now();
     while site.infra.database.number(JOB_RUNS).await? == 0 {
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        assert!(begin.elapsed() < JOBS_LIMIT, "no job began");
+        sleep(Duration::from_millis(10)).await;
     }
     site.remove(web.machine()).await?;
     assert_eq!(site.infra.database.number(JOB_RUNS).await?, 1, "too late");
@@ -134,6 +141,25 @@ async fn container_no_evaluation_writes_after_the_end_of_its_machine() -> TestRe
         "openssl: nothing to open, outside_infra, {ID}; openssl: open to closed, machine_removed, {ID}"
     );
     assert_eq!(site.changes(web.machine()).await?, expected);
+    site.stop().await
+}
+
+/// Its rows stay as they are, and no page has them.
+#[tokio::test]
+async fn container_a_machine_that_was_removed_before_is_on_no_page() -> TestResult {
+    let data = Data::new(ago(days(1))?)?;
+    let mut site = Site::start("findings_removed_before", &data).await?;
+    assert_eq!(site.first_check().await?, "activated");
+    let mut web = site.join("web-01").await?;
+    let first = facts(["ubuntu", "24.04"], &openssl(VULNERABLE), &[]);
+    site.report_and_wait(&mut web, &first).await?;
+    assert_eq!(site.machines_in("main_list").await?["row_count"], 1);
+    let remove = sqlx::query(REMOVED_BEFORE).bind(web.machine());
+    remove.execute(&site.infra.database.pool).await?;
+    for state in ["main_list", "needs_attention", "fixed", "closed"] {
+        assert_eq!(site.machines_in(state).await?["row_count"], 0, "{state}");
+    }
+    assert_eq!(site.one(ID, "machines").await?.0, 404);
     site.stop().await
 }
 

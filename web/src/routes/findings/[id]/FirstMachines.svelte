@@ -9,6 +9,7 @@
 	import { chipInWords, hasEnded } from '#lib/state-words.js';
 	import { text } from '#lib/text.js';
 	import { vulnerabilityWords } from '#lib/vulnerability-words.js';
+	import { queryOfState } from '../../machines/[id]/findings/choice';
 	import { queryOf, readFilter } from '../filter';
 	import Failure from './Failure.svelte';
 	import { FIRST_ORDER, sorted } from './machines/table';
@@ -61,12 +62,18 @@
 		<ul role="list" aria-labelledby="first-machines" class="mt-2">
 			{#each chosen.slice(0, MOST_ROWS) as one (one.id)}
 				{const { id, name, system, release, restart } = $derived(one)}
+				{const state = $derived(queryOfState(one.state))}
 				<li class="border-t border-rule py-row-y-summary first:border-t-0">
 					<p class="text-row-title wrap-anywhere">
 						{#if one.is_removed}
 							{name} <span class="font-normal text-text-3">{text.removed}</span>
 						{:else}
-							<a href={resolve(`machines/${id}/findings`)} class={linkClass}>{name}</a>
+							<a
+								href="{resolve(`machines/${id}/findings`)}{state && `?${state}`}"
+								class={linkClass}
+							>
+								{name}
+							</a>
 						{/if}
 					</p>
 					<p class="mt-1 text-second-line text-text-2">

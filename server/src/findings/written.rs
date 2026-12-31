@@ -143,3 +143,31 @@ fn columns<'a>(keys: impl Iterator<Item = &'a Key>) -> (Vec<&'a str>, Vec<&'a st
     keys.map(|(source, state, since)| (source.as_str(), state.as_str(), since.as_str()))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::lists::Lists;
+    use super::*;
+
+    #[test]
+    fn only_the_machine_is_the_cause_of_a_fix() {
+        let list = Lists::default().add(&[]).unwrap();
+        let cause = |new_state, cause: Cause| {
+            let change = Change {
+                source: "openssl",
+                old_state: Some(FindingState::Open),
+                new_state,
+                list: list.clone(),
+            };
+            cause.of(&change).word()
+        };
+        for state in [FindingState::Fixed, FindingState::Confirmed] {
+            assert_eq!(cause(Some(state), Cause::NewData), "outside_infra");
+        }
+        for state in [None, Some(FindingState::RestartNeeded)] {
+            assert_eq!(cause(state, Cause::NewData), "new_data");
+        }
+        let closed = cause(Some(FindingState::Closed), Cause::MachineRemoved);
+        assert_eq!(closed, "machine_removed");
+    }
+}

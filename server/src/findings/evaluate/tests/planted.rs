@@ -149,6 +149,12 @@ impl Machine {
         machine
     }
 
+    /// The Agent knows the uses of the installed packages only.
+    pub fn with_unknown_removals(mut self) -> Self {
+        self.are_uses_unknown = true;
+        self
+    }
+
     /// Somebody removed this package, and these services and processes still use it.
     pub fn removed_in_use(mut self, name: &str, version: &str, by: &[&str]) -> Self {
         let key = (name.to_owned(), "amd64".to_owned());
@@ -209,7 +215,8 @@ impl Machine {
                 is_image_based: false,
             },
             are_updates_known: installed.is_some(),
-            removed_in_use: Some(BTreeMap::new()),
+            removed_in_use: BTreeMap::new(),
+            are_removed_packages_known: true,
             installed,
             restart: None,
         }
@@ -221,7 +228,8 @@ impl Machine {
 
     pub fn evaluate_at(self, earlier: &Findings, now: &str) -> Evaluation {
         let mut software = Self::software(Some(self.installed));
-        software.removed_in_use = (!self.are_uses_unknown).then_some(self.removed);
+        software.removed_in_use = self.removed;
+        software.are_removed_packages_known = !self.are_uses_unknown;
         assert_eq!(software.of_vendor().count(), self.answers.len());
         let answers = &self.answers;
         evaluate(earlier, &software, answers, source_of, &self.proof, now)

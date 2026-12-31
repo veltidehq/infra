@@ -23,9 +23,10 @@ pub struct Software {
     /// `None` when the Agent could not read them. The Inventory has the reason.
     pub installed: Option<Vec<Installed>>,
     pub are_updates_known: bool,
-    /// The uses of the packages that are not installed any more, by the name and the architecture. `None` when the Agent does not
-    /// know them.
-    pub removed_in_use: Option<BTreeMap<(String, String), Vec<OldInUse>>>,
+    /// The known uses of the packages that are not installed any more, by the name and the architecture.
+    pub removed_in_use: BTreeMap<(String, String), Vec<OldInUse>>,
+    /// Else a process can still use another package that somebody removed.
+    pub are_removed_packages_known: bool,
     /// What must start again so that no old kernel and no known old version is in use. `None` when nothing must.
     pub restart: Option<Restart>,
 }
@@ -108,6 +109,8 @@ pub async fn machines_with_report(pool: &PgPool) -> Result<Vec<Uuid>, Error> {
 impl From<Facts> for Software {
     fn from(facts: Facts) -> Self {
         let kernels = kernels(&facts);
+        let are_removed_packages_known =
+            facts.are_removed_packages_known && facts.old_versions.known().is_some();
         let system = facts.system;
         let updates = facts.updates.known();
         let are_updates_known = updates.is_some();
@@ -155,17 +158,14 @@ impl From<Facts> for Software {
             .collect()
         });
         // The loop above took the ones of the installed packages.
-        let removed_in_use = old_versions.map(|rest| {
-            let rest = rest.into_iter();
-            rest.map(|((name, architecture), uses)| {
-                ((name.to_owned(), architecture.to_owned()), uses)
-            })
-            .collect()
-        });
+        let removed_in_use = old_versions.unwrap_or_default().into_iter();
+        let removed_in_use = removed_in_use
+            .map(|((name, architecture), uses)| ((name.to_owned(), architecture.to_owned()), uses));
         Self {
             installed,
             are_updates_known,
-            removed_in_use,
+            removed_in_use: removed_in_use.collect(),
+            are_removed_packages_known,
             system,
             restart,
         }

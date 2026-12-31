@@ -85,3 +85,24 @@ fn amazon_linux_has_the_version_in_the_name_of_the_package_too() {
     assert_eq!(found.of_packages, [Some(Next), Some(Next), Some(Unused)]);
     assert_eq!(found.others, ["6.1.158-180.amzn2023.x86_64"]);
 }
+
+#[test]
+fn a_removed_package_was_a_kernel_by_its_name() {
+    let was = |system: &str, package: &str, source: &str| {
+        let facts = facts(system, "", None, &[]);
+        was_kernel(&facts.system, package, source)
+    };
+    for (system, package) in [
+        ("rocky", "kernel-core"),
+        ("rhel", "kernel-rt-core"),
+        ("ol", "kernel-uek-core"),
+        ("amzn", "kernel6.12"),
+        ("almalinux", "kernel-modules-extra"),
+    ] {
+        assert!(was(system, package, "kernel"), "{package}");
+    }
+    assert!(!was("rocky", "openssl-libs", "openssl"));
+    assert!(!was("rocky", "kernel-tools", "kernel"));
+    assert!(was("debian", "linux-image-6.12.57+deb13-amd64", "linux"));
+    assert!(!was("ubuntu", "linux-tools-common", "linux"));
+}

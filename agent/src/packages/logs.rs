@@ -48,12 +48,16 @@ pub struct Log {
 }
 
 impl Log {
-    #[cfg(test)]
-    pub fn of(system: PackageSystem, text: &str, zone: &TimeZone) -> Self {
-        let mut log = Self {
+    pub const fn empty(system: PackageSystem) -> Self {
+        Self {
             system,
             entries: Vec::new(),
-        };
+        }
+    }
+
+    #[cfg(test)]
+    pub fn of(system: PackageSystem, text: &str, zone: &TimeZone) -> Self {
+        let mut log = Self::empty(system);
         log.add(text, zone);
         log
     }
@@ -64,10 +68,7 @@ impl Log {
             PackageSystem::Dpkg => DPKG_LOG,
             PackageSystem::Rpm => DNF_LOG,
         };
-        let mut log = Self {
-            system,
-            entries: Vec::new(),
-        };
+        let mut log = Self::empty(system);
         for file in files_of(Path::new(FOLDER), name) {
             let text = if file.ends_with(".gz") {
                 read_from(GZIP, &["-dc", &file]).await.unwrap_or_default()
@@ -104,13 +105,9 @@ impl Log {
             .map(|one| one.old_version.as_str())
     }
 
-    /// The packages that are not there any more and whose files went away at this time, with their versions. The log names no file, so
-    /// these are the nearest removal and each other one in the same moment.
-    pub fn removed_at(
-        &self,
-        replaced_at: i64,
-        is_installed: impl Fn(&Owner) -> bool,
-    ) -> Vec<(&Owner, &str)> {
+    /// The packages whose files went away at this time, with their old versions. The log names no file, so these are the nearest
+    /// removal or update and each other one in the same moment.
+    pub fn changed_at(&self, replaced_at: i64) -> Vec<(&Owner, &str)> {
         // How long the entry was there before the end of the file. For `dnf`, how long after it.
         let distance = |one: &Entry| match self.system {
             PackageSystem::Dpkg => replaced_at - one.at,
@@ -118,11 +115,11 @@ impl Log {
         };
         let entries = self.entries.iter();
         let near = entries.filter(|one| (-TOLERANCE..=LONGEST_REMOVAL).contains(&distance(one)));
-        let gone: Vec<_> = near.filter(|one| !is_installed(&one.package)).collect();
-        let distances = gone.iter().map(|one| distance(one));
+        let near: Vec<_> = near.collect();
+        let distances = near.iter().map(|one| distance(one));
         let nearest = distances.filter(|distance| *distance >= 0).min();
         let is_it = |one: &&Entry| distance(one) <= TOLERANCE || Some(distance(one)) == nearest;
-        let own = gone.into_iter().filter(is_it);
+        let own = near.into_iter().filter(is_it);
         own.map(|one| (&one.package, one.old_version.as_str()))
             .collect()
     }

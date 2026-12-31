@@ -100,9 +100,8 @@ impl OfSource {
         all.into_iter().collect()
     }
 
-    /// A package that this source does not have any more keeps its Findings while a process uses it, and while nobody knows if one does.
-    /// Somebody removed it, or its update has another source. `all` are all packages of the Machine.
-    /// NOTE: nobody knows the source of a removed package any more, so no answer says which version has what.
+    /// A package that this source lost keeps its Findings while a process uses it, and while nobody knows if one does. `all` are all
+    /// packages of the Machine. NOTE: nobody knows the source of a removed package any more, so no answer says which version has what.
     pub fn keep_removed(
         &mut self,
         earlier: &Self,
@@ -147,13 +146,17 @@ impl OfSource {
                     })
                     .collect();
             }
-            let Some(removed) = &software.removed_in_use else {
-                return vec![place(None, &Restart::unknown())];
-            };
-            let own = removed.get(&(name.clone(), architecture.clone()));
-            let own = own.into_iter().flatten();
-            own.map(|one| place(one.version.as_ref(), &one.restart))
-                .collect()
+            let key = (name.clone(), architecture.clone());
+            if let Some(own) = software.removed_in_use.get(&key) {
+                let own = own.iter();
+                return own
+                    .map(|one| place(one.version.as_ref(), &one.restart))
+                    .collect();
+            }
+            if software.are_removed_packages_known {
+                return Vec::new();
+            }
+            vec![place(None, &Restart::unknown())]
         };
         let of_places: Vec<_> = earlier.packages.iter().map(uses).collect();
         if of_places.iter().all(Vec::is_empty) {

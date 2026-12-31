@@ -308,6 +308,16 @@ async fn container_an_older_report_never_replaces_a_newer_one() -> TestResult {
         "SELECT count(*) FROM machines.machines JOIN inventory.inventories ON machine_id = id
         WHERE last_reported_at = reported_at";
     assert_eq!(site.infra.database.number(times).await?, 1);
+    // A report from before the numbers has none, and each new one takes its place.
+    let without_numbers =
+        "UPDATE inventory.inventories SET session_id = NULL, request_number = NULL";
+    site.infra.database.change(without_numbers).await?;
+    let answer = site
+        .send_report(&shown, &report("after an upgrade")?)
+        .await?;
+    assert_eq!(answer.status, 200, "{answer:?}");
+    let last = site.last_report(&agent).await?;
+    assert_eq!(last["running_kernel"], "after an upgrade");
     // The control: the same report as a request of its own.
     let older = report("the older one")?;
     let answer = site.send_report(&shown, &older).await?;

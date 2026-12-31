@@ -120,6 +120,11 @@ impl Site {
             assert!(time < ANSWER_LIMIT, "{path}: {time:?}");
         }
         self.measure_all_machines().await?;
+        // The largest Machine goes last, because Remove closes each of its Findings.
+        let begin = Instant::now();
+        self.remove(machine).await?;
+        println!("Remove: {:?}", begin.elapsed());
+        assert!(begin.elapsed() < ANSWER_LIMIT, "Remove is too slow");
         if is_real {
             let pool = &self.infra.database.pool;
             pool.execute(sqlx::raw_sql(OTHER_FORMS)).await?;

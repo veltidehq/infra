@@ -100,8 +100,8 @@ fn the_older_files_of_a_log_count_too() {
 }
 
 /// Each one as `name version`.
-fn removed(log: &Log, time: &str, installed: &[Owner]) -> Vec<String> {
-    let found = log.removed_at(at(time), |one| installed.contains(one));
+fn changed(log: &Log, time: &str) -> Vec<String> {
+    let found = log.changed_at(at(time));
     let mut found: Vec<_> = found
         .iter()
         .map(|(package, version)| format!("{} {version}", package.name))
@@ -120,23 +120,20 @@ fn dpkg_writes_a_removal_before_the_files_go_away() {
 2026-12-31 05:30:00 remove lib:amd64 2 <none>
 ";
     let log = Log::of(PackageSystem::Dpkg, text, &TimeZone::UTC);
-    let removed = |time, installed: &[Owner]| removed(&log, time, installed);
+    let removed = |time| changed(&log, time);
     // Both were removed in that moment, and nobody knows which one had the file.
     let both = ["libpcre 8", "nginx 1.24-2"];
-    assert_eq!(removed("2026-12-31T05:01:03Z", &[]), both);
+    assert_eq!(removed("2026-12-31T05:01:03Z"), both);
     // The nearest one before, and the next one while the clocks can differ.
     let three = ["late 3", "libpcre 8", "nginx 1.24-2"];
-    assert_eq!(removed("2026-12-31T05:01:05Z", &[]), three);
-    assert_eq!(removed("2026-12-31T04:59:58Z", &[]), ["early 1"]);
-    assert!(removed("2026-12-31T04:59:57Z", &[]).is_empty());
+    assert_eq!(removed("2026-12-31T05:01:05Z"), three);
+    assert_eq!(removed("2026-12-31T04:59:58Z"), ["early 1"]);
+    assert!(removed("2026-12-31T04:59:57Z").is_empty());
     // A package can stop its services first, but not for so long.
-    assert_eq!(removed("2026-12-31T05:11:06Z", &[]), ["late 3"]);
-    assert!(removed("2026-12-31T05:11:07Z", &[]).is_empty());
-    // Somebody installed it again, so it has an owner of its own.
-    let nginx = [owner("nginx", "amd64")];
-    assert_eq!(removed("2026-12-31T05:01:03Z", &nginx), ["libpcre 8"]);
-    // An update replaced the file, and later somebody removed the package.
-    assert_eq!(removed("2026-12-31T05:20:01Z", &[]), ["lib 1"]);
+    assert_eq!(removed("2026-12-31T05:11:06Z"), ["late 3"]);
+    assert!(removed("2026-12-31T05:11:07Z").is_empty());
+    // The update of a package can take a file away too, and it is nearer than an older removal.
+    assert_eq!(removed("2026-12-31T05:20:01Z"), ["lib 1"]);
 }
 
 #[test]
@@ -146,7 +143,7 @@ fn dnf_writes_a_removal_after_the_files_went_away() {
 2026-12-31T05:00:06+0000 SUBDEBUG Erase: nginx-core-1.20-1.el9.x86_64
 ";
     let log = Log::of(PackageSystem::Rpm, text, &TimeZone::UTC);
-    let removed = |time| removed(&log, time, &[]);
+    let removed = |time| changed(&log, time);
     assert_eq!(removed("2026-12-31T05:00:00Z"), ["old 1:1-1.el9"]);
     let nginx = ["nginx-core 1.20-1.el9"];
     assert_eq!(removed("2026-12-31T05:00:04Z"), nginx);

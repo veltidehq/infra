@@ -13,7 +13,7 @@ use infra_protocol::{Fact, Package, Reason, Update};
 
 use crate::program::Error;
 
-pub use old_versions::old_versions;
+pub use old_versions::{Uses, old_versions};
 pub use snap::snaps;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

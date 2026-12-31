@@ -19,9 +19,8 @@ pub struct OldInUse {
     pub package: Option<Package>,
 }
 
-/// `None` when the Agent does not know them. NOTE: a version that is installed again, or still, is no old one. A package that is not in
-/// `installed` is one that somebody removed. `kernels` has one for each installed package. The use of a kernel is known without a
-/// process, so those have none here.
+/// `None` when the Agent does not know them. A package that is not in `installed` is one that somebody removed. `kernels` has one for
+/// each installed package, and their use is known without a process. NOTE: a version that is installed again, or still, is no old one.
 pub fn in_use<'a>(
     known: &'a Fact<Vec<OldVersion>>,
     installed: &'a [Package],

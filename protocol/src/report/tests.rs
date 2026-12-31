@@ -39,6 +39,7 @@ fn report() -> Value {
             "old_versions": {"state": "known", "value": [
                 {"package": "libssl3t64", "architecture": "amd64", "version": "3.0.13-0ubuntu3", "process": "nginx",
                     "service": "nginx.service", "runs_virtual_machines": false, "is_first_process": false}]},
+            "are_removed_packages_known": true,
         },
     })
 }
@@ -85,6 +86,7 @@ fn a_report_has_only_these_fields() {
     fields(&sent, "", &mut found);
     let expected = [
         ".agent_version",
+        ".facts.are_removed_packages_known",
         ".facts.boot_id",
         ".facts.managed_node",
         ".facts.next_kernel.state",
@@ -213,6 +215,7 @@ fn a_report_of_an_older_agent_stays_readable() {
         ("/facts", "repository_version"),
         ("/facts", "package_lists_published_at"),
         ("/facts", "old_versions"),
+        ("/facts", "are_removed_packages_known"),
         ("/facts/packages/value/0", "module_stream"),
         ("/facts/packages/value/0", "source_version"),
         ("/facts/packages/value/0", "newer_origins"),
@@ -231,6 +234,7 @@ fn a_report_of_an_older_agent_stays_readable() {
     assert_eq!(read.facts.package_lists_published_at, None);
     // Not an empty list, which would say that no process uses an old version.
     assert_eq!(read.facts.old_versions, Fact::Unknown(Reason::Other));
+    assert!(!read.facts.are_removed_packages_known);
     let package = &read.facts.packages.known().unwrap()[0];
     assert_eq!(package.module_stream, None);
     assert_eq!(package.source_version, "");

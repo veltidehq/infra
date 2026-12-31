@@ -85,6 +85,7 @@ fn facts() -> Facts {
             old("held", Some("1"), None),
             old("gone", Some("1"), None),
         ]),
+        are_removed_packages_known: true,
     }
 }
 

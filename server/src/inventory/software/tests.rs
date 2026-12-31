@@ -90,6 +90,16 @@ fn only_versions_of_the_vendor_are_compared() {
         (&None, &Restart::unknown())
     );
 
+    // An Agent that looks only for updates knows nothing about a removed package.
+    let mut knows_all = facts.clone();
+    for (is_said, is_known) in [(false, false), (true, true)] {
+        knows_all["are_removed_packages_known"] = json!(is_said);
+        let found = software(knows_all.clone());
+        assert_eq!(found.are_removed_packages_known, is_known);
+    }
+    assert!(!software(facts.clone()).are_removed_packages_known);
+    assert!(!older.are_removed_packages_known);
+
     // Nobody knows if something must start again.
     assert_eq!(older.restart, None);
 

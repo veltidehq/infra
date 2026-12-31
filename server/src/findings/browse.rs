@@ -106,7 +106,11 @@ pub fn has_state(one: &Vulnerability, state: ListState) -> bool {
     match state {
         ListState::NeedsAttention => one.needs_attention(),
         // The choice of the Findings is done.
-        _ => true,
+        ListState::MainList
+        | ListState::RestartNeeded
+        | ListState::Fixed
+        | ListState::Confirmed
+        | ListState::Closed => true,
     }
 }
 

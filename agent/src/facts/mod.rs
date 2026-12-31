@@ -9,7 +9,7 @@ mod used_files;
 use std::fmt;
 use std::io;
 
-use infra_protocol::{Fact, Facts, Reason, clean};
+use infra_protocol::{Facts, Reason, clean};
 
 use crate::packages;
 
@@ -36,11 +36,11 @@ impl std::error::Error for Error {}
 
 pub async fn collect() -> Result<Facts, Error> {
     let known = packages::installed().await;
-    let old_versions = match used_files::replaced() {
+    let uses = match used_files::replaced() {
         Ok(files) => packages::old_versions(&files, &known).await,
         Err(error) => {
             tracing::warn!(%error, "the Agent does not know which processes use an old version");
-            Fact::Unknown(Reason::Failed)
+            packages::Uses::unknown(Reason::Failed)
         }
     };
     let running_kernel = read(RUNNING_KERNEL)?;
@@ -58,7 +58,8 @@ pub async fn collect() -> Result<Facts, Error> {
         updates: known.updates,
         package_lists_published_at: known.lists_published_at,
         snaps: packages::snaps().await,
-        old_versions,
+        old_versions: uses.old_versions,
+        are_removed_packages_known: uses.are_removed_packages_known,
     })
 }
 
@@ -72,7 +73,7 @@ fn read(path: &'static str) -> Result<String, Error> {
 
 #[cfg(test)]
 mod tests {
-    use infra_protocol::{PROTOCOL_VERSION, Report};
+    use infra_protocol::{Fact, PROTOCOL_VERSION, Report};
 
     use super::*;
 

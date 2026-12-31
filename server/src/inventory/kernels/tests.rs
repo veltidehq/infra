@@ -44,6 +44,7 @@ fn facts(id: &str, running: &str, next: Option<&str>, packages: &[[&str; 3]]) ->
         package_lists_published_at: None,
         snaps: Fact::Unknown(Reason::Other),
         old_versions: Fact::Unknown(Reason::Other),
+        are_removed_packages_known: false,
     }
 }
 

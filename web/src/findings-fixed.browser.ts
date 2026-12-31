@@ -120,6 +120,17 @@ test('the table says what each fixed Machine waits for', async ({ page, server }
 		await expect(cells.nth(3)).toHaveText('Not needed');
 	}
 	await expect(row(page, 'a-old').getByRole('link')).toHaveCount(0);
+	// The number of the tab is the one of the rows, and a link opens the list that has the Finding.
+	await expect(detail(page).getByRole('link', { name: 'Machines, 8', exact: true })).toBeVisible();
+	for (const [name, query] of [
+		['web-07', ''],
+		['web-01', '?findings=fixed'],
+		['web-06', '?findings=confirmed']
+	] as const) {
+		const { id } = server.allFindings.machines.find((one) => one.name === name)!;
+		const link = row(page, name).getByRole('link');
+		await expect(link).toHaveAttribute('href', `/machines/${id}/findings${query}`);
+	}
 	await expect(row(page, 'a-old').getByRole('rowheader')).toContainText('removed');
 	// No state has a colour of its own.
 	const chips = ['web-07', 'web-01', 'web-06', 'a-old'].map((name) =>
@@ -185,10 +196,12 @@ test('the tab of a Machine shows the ended Findings when a person asks for them'
 		stopped_by: 'not_reporting'
 	} as const;
 	const many = findings(11, { ...confirmed('CVE-9'), id: undefined });
+	const manyFixed = findings(11, { ...fixed('CVE-9', { confirmation: stopped }), id: undefined });
 	server.machines.known.findings.set(one.id, {
 		high: {
 			openssl: [finding('CVE-1'), fixed('CVE-2', { confirmation: stopped })],
-			linux: many.map((one, place) => ({ ...one, id: `CVE-2024-${place}` }))
+			linux: many.map((one, place) => ({ ...one, id: `CVE-2024-${place}` })),
+			nginx: manyFixed.map((one, place) => ({ ...one, id: `CVE-2025-${place}` }))
 		}
 	});
 	await page.goto(`/machines/${one.id}/findings`);
@@ -196,11 +209,14 @@ test('the tab of a Machine shows the ended Findings when a person asks for them'
 	const items = detail(page).getByRole('list', { name: /^High/ }).getByRole('listitem');
 	await expect(items).toHaveText([/CVE-1.*Open since 23 Dec/]);
 	await expect(button('Now')).toHaveAttribute('aria-pressed', 'true');
-	await button('Fixed 1').click();
-	await expect(button('Fixed 1')).toBeFocused();
-	await expect(items).toHaveText([
+	await button('Fixed 12').click();
+	await expect(button('Fixed 12')).toBeFocused();
+	await expect(page).toHaveURL(`/machines/${one.id}/findings?findings=fixed`);
+	await expect(items.first()).toHaveText(
 		/CVE-2.*Fixed on 24 Dec 2025\s+Not confirmed: web-02 stopped reporting\s+Vulnerable before: openssl/
-	]);
+	);
+	await detail(page).getByRole('button', { name: 'nginx · 11 Findings', exact: true }).click();
+	await expect(items.nth(2)).toContainText('Not confirmed: web-02 stopped reporting');
 	await expectSeen(detail(page).getByText(/^A report showed that no vulnerable version/));
 	// The number of the tab counts only what the Machine has now.
 	await expect(detail(page).getByRole('link', { name: 'Findings, 1', exact: true })).toBeVisible();
@@ -211,9 +227,11 @@ test('the tab of a Machine shows the ended Findings when a person asks for them'
 		'findings/page?source_package=linux&group=high&state=confirmed'
 	);
 
+	await button('Now').click();
+	await expect(page).toHaveURL(`/machines/${one.id}/findings`);
 	// The address of a row on the page Findings opens the same list.
 	await page.goto(`/machines/${one.id}/findings?findings=fixed`);
-	await expect(button('Fixed 1')).toHaveAttribute('aria-pressed', 'true');
+	await expect(button('Fixed 12')).toHaveAttribute('aria-pressed', 'true');
 	server.machines.known.findings.set(one.id, {});
 	await page.reload();
 	await expectSeen(

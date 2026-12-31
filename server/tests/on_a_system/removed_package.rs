@@ -33,6 +33,9 @@ const USED: &str =
 const STOP: &str = "systemctl stop infra-removed
 rm /run/systemd/system/infra-removed.service && systemctl daemon-reload";
 
+/// Whether each replaced file of this system has its package.
+const KNOWS_ALL: &str = "SELECT facts ->> 'are_removed_packages_known' FROM inventory.inventories";
+
 fn of_socat(report: &Value) -> Vec<&Value> {
     let all = report["old_versions"].as_array().into_iter().flatten();
     all.filter(|one| one["package"] == "socat").collect()
@@ -63,5 +66,6 @@ pub async fn is_reported(site: &mut Site) -> TestResult {
     site.machine.say(STOP)?;
     let report = site.report_now().await?;
     assert!(of_socat(&report).is_empty(), "nothing uses it any more");
+    assert_eq!(site.infra.database.text(KNOWS_ALL).await?, "true");
     site.assert_runs("removed package")
 }

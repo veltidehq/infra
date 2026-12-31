@@ -57,6 +57,10 @@ pub struct Facts {
     /// The replaced files of packages that a process still runs. An older Agent does not look for them.
     #[serde(default = "Fact::not_said")]
     pub old_versions: Fact<Vec<OldVersion>>,
+    /// Whether the Agent knows the package of each replaced file. Else one that somebody removed can still be in use. An older Agent
+    /// does not look for them.
+    #[serde(default)]
+    pub are_removed_packages_known: bool,
 }
 
 /// A part of a report that can be missing, and then has its reason.

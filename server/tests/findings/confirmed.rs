@@ -14,7 +14,9 @@ use crate::vulnerability_data::reported::{Reporter, facts};
 
 const ID: &str = "CVE-2025-15467";
 const CONFLICT: &str = "UPDATE machines.identities SET conflict_at = now() WHERE machine_id = $1";
-const NO_CONFLICT: &str = "UPDATE machines.identities SET conflict_at = NULL WHERE machine_id = $1";
+const REVOKED: &str = "UPDATE machines.identities SET revoked_at = now() WHERE machine_id = $1";
+const NO_CONFLICT: &str =
+    "UPDATE machines.identities SET conflict_at = NULL, revoked_at = NULL WHERE machine_id = $1";
 /// The report that arrived before Infra found the conflict.
 const UPDATED: &str = "UPDATE inventory.inventories SET facts = $2 WHERE machine_id = $1";
 /// The Server was away for 10 hours, until 2 hours ago.
@@ -52,8 +54,16 @@ impl Site {
         self.state_on(ID, web.machine()).await
     }
 
+    /// The page of the CVE, the tab of the Machine and its open rows say the same about the wait.
     async fn has_new_start(&mut self, machine: Uuid) -> TestResult<bool> {
         let row = self.row_on(ID, machine).await?;
+        let of_machine = self.read(machine, "findings?state=fixed").await?;
+        let finding = &of_machine["groups"][0]["packages"][0]["findings"][0];
+        let page = "findings/page?state=fixed&source_package=openssl&group=medium";
+        let page = self.read(machine, page).await?;
+        for one in [finding, &page["findings"][0]] {
+            assert_eq!(one["confirmation"], row["confirmation"]);
+        }
         Ok(text(&row["confirmation"]["waits_since"]) > text(&row["since"]))
     }
 }
@@ -68,6 +78,16 @@ async fn container_24_hours_of_reports_confirm_it() -> TestResult {
     // More than 24 hours after the fix, but the last report came before. A start alone confirms nothing.
     site.let_pass(2 * HOUR, 2 * HOUR).await?;
     site.evaluate_again().await?;
+    assert_eq!(site.state_on(ID, machine).await?, "fixed");
+    // The same for new data.
+    let newer = Data::with_another_id(
+        ago(jiff::SignedDuration::from_hours(1))?,
+        "CVE-2024-27394",
+        "CVE-2099-27394",
+    )?;
+    site.source.publish(&newer);
+    assert_eq!(site.next_check().await?, "activated");
+    site.wait_for_jobs(JOBS_LIMIT).await?;
     assert_eq!(site.state_on(ID, machine).await?, "fixed");
     // Without the packages, nobody knows if it stayed away. The same without an answer for them.
     let mut unknown = of(FIXED);
@@ -150,14 +170,21 @@ async fn container_a_conflict_proves_nothing() -> TestResult {
     site.report_and_wait(&mut other, &of(VULNERABLE)).await?;
     let open = other.machine();
     let pool = site.infra.database.pool.clone();
-    for machine in [fixed, open] {
-        sqlx::query(CONFLICT).bind(machine).execute(&pool).await?;
-    }
     let updated = sqlx::query(UPDATED).bind(open).bind(of(FIXED));
     updated.execute(&pool).await?;
     site.let_pass(25 * HOUR, 0).await?;
+    for machine in [fixed, open] {
+        sqlx::query(CONFLICT).bind(machine).execute(&pool).await?;
+    }
     site.evaluate_again().await?;
     assert_eq!(site.state_on(ID, fixed).await?, "fixed, identity_conflict");
+    assert_eq!(site.state_on(ID, open).await?, "open");
+    // Also after a person ended the conflict, because these reports are from before.
+    for machine in [fixed, open] {
+        sqlx::query(REVOKED).bind(machine).execute(&pool).await?;
+    }
+    site.evaluate_again().await?;
+    assert_eq!(site.state_on(ID, fixed).await?, "fixed, agent_revoked");
     assert_eq!(site.state_on(ID, open).await?, "open");
     // The control: the same reports without the conflict prove both.
     for machine in [fixed, open] {

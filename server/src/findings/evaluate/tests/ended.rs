@@ -114,6 +114,14 @@ fn a_removed_package_waits_for_the_processes_that_use_it() {
     assert_eq!(again, first);
     assert_only_ended(&without_it().evaluate(&again).findings, &FIXED, "known");
 
+    // The same for an Agent that knows only the uses of the installed packages. What it says still counts.
+    let partly = without_it().with_unknown_removals().evaluate(&before());
+    assert_eq!(short(&partly.findings), row("?: "));
+    let named = used().with_unknown_removals().evaluate(&before());
+    assert_eq!(short(&named.findings), row("3.0-1: nginx"));
+    let updated = updated().with_unknown_removals().evaluate(&before());
+    assert_only_ended(&updated.findings, &FIXED, "an update needs no removal");
+
     // Another package is still installed and has it, so the Finding is open.
     let both = || old(&["CVE-1"]).with(OPENSSL, assessed(&["CVE-1"])).before();
     let open = Machine::default().with(OPENSSL, assessed(&["CVE-1"]));
