@@ -57,7 +57,7 @@ test('the tabs are links with their number, and a tab keeps the focus and the fi
 	await expect(tab(page, 'Findings, 2,317')).toBeFocused();
 	await expect(page).toHaveTitle('web-01 - Machines - Infra');
 	// Another filter stays on the same tab.
-	await page.getByLabel('Search').fill('web');
+	await page.getByLabel('Find a name or system').fill('web');
 	await expect(page).toHaveURL(`/machines/${one.id}/findings?state=reporting&q=web`);
 	await tab(page, 'Updates, 31').click();
 	await expect(page).toHaveURL(`/machines/${one.id}/updates?state=reporting&q=web`);
@@ -219,8 +219,9 @@ test('a Machine without vulnerability data never looks good', async ({ page, ser
 			await expectSeen(says(page, words));
 		}
 		await page.goto('/machines?state=not-assessed');
-		const rows = page.locator('section#list').getByRole('list', { name: 'Not assessed 1' });
-		await expect(rows.getByRole('listitem')).toHaveCount(1);
+		// The other Machine did not report yet.
+		const rows = page.locator('section#list').getByRole('list', { name: 'Not assessed 2' });
+		await expect(rows.getByRole('listitem').first()).toContainText('web-01');
 	}
 	// What Infra knew before stays, with its number.
 	await open(page, server, { high: { openssl: findings(2) } }, { state: 'no_data' });

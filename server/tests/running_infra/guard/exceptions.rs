@@ -207,6 +207,7 @@ pub const EXCEPTIONS: [Exception; 32] = [
             "update_count",
             "system",
             "release",
+            "restart",
         ],
         reason: "each further evaluation",
     },

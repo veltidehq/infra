@@ -32,6 +32,9 @@ pub struct Facts {
     /// Another one after each start of the Machine.
     pub boot_id: String,
     pub running_kernel: String,
+    /// The version of its package, as the kernel says it about itself. `None` for a kernel that does not say it.
+    #[serde(default)]
+    pub running_kernel_version: Option<String>,
     /// The one that the next start of the Machine uses.
     pub next_kernel: Fact<String>,
     /// How many run now, also in containers.
@@ -248,6 +251,7 @@ impl Report {
         let mut texts = own
             .into_iter()
             .chain(facts.next_kernel.known())
+            .chain(&facts.running_kernel_version)
             .chain(&facts.repository_version)
             .chain(packages().filter_map(|one| one.module_stream.as_ref()))
             .chain(old_versions().flat_map(|one| one.version.iter().chain(&one.service)));

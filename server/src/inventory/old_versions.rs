@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use infra_protocol::{Fact, OldVersion, Package};
 
+use super::kernels::{Kernel, without_epoch};
 use super::restart::Restart;
 
 /// The name and the architecture of a package.
@@ -18,12 +19,15 @@ pub struct OldInUse {
 }
 
 /// `None` when the Agent does not know them. NOTE: a version that is installed again, or still, is no old one.
+/// `kernels` has one for each installed package. The use of a kernel is known without a process, so those have none here.
 pub fn in_use<'a>(
     known: &'a Fact<Vec<OldVersion>>,
     installed: &'a [Package],
+    kernels: &[Option<Kernel>],
 ) -> Option<BTreeMap<Key<'a>, Vec<OldInUse>>> {
     let mut versions: BTreeMap<Key, Vec<&str>> = BTreeMap::new();
-    for one in installed {
+    let others = installed.iter().zip(kernels);
+    for (one, _) in others.filter(|(_, kernel)| kernel.is_none()) {
         let own = versions.entry((&one.name, &one.architecture)).or_default();
         own.push(&one.version);
     }
@@ -49,14 +53,12 @@ pub fn in_use<'a>(
 
 /// The old version as a package. `None` when the installed one does not say which version its source had then.
 pub fn package_of(installed: &Package, version: &str) -> Option<Package> {
-    let without_epoch = |version: &str| {
-        let rest = version.split_once(':').map(|(_, rest)| rest);
-        rest.unwrap_or(version).to_owned()
-    };
-    let source_version = if installed.source_version == installed.version {
+    // The signed source of a kernel has a version of its own, and the vendor names the one of the package.
+    let is_signed_kernel = installed.source.starts_with("linux-signed");
+    let source_version = if is_signed_kernel || installed.source_version == installed.version {
         version.to_owned()
     } else if installed.source_version == without_epoch(&installed.version) {
-        without_epoch(version)
+        without_epoch(version).to_owned()
     } else {
         return None;
     };
@@ -111,7 +113,7 @@ mod tests {
             of_i386,
         ]);
         let installed = [package("3", "3")];
-        let found = in_use(&known, &installed).unwrap();
+        let found = in_use(&known, &installed, &[None]).unwrap();
         assert_eq!(found.len(), 1, "nobody installed the one of i386");
         let found: Vec<_> = found[&("libssl3t64", "amd64")]
             .iter()
@@ -129,7 +131,9 @@ mod tests {
         ];
         assert_eq!(found, expected);
         let unknown = Fact::Unknown(Reason::Other);
-        assert!(in_use(&unknown, &installed).is_none());
+        assert!(in_use(&unknown, &installed, &[None]).is_none());
+        let of_kernel = in_use(&known, &installed, &[Some(Kernel::Next)]);
+        assert!(of_kernel.unwrap().is_empty());
     }
 
     #[test]
@@ -141,6 +145,9 @@ mod tests {
         assert_eq!(old(package("1:3", "1:3"), "1:2"), both("1:2", "1:2"));
         assert_eq!(old(package("1:3-1", "3-1"), "1:2-1"), both("1:2-1", "2-1"));
         assert_eq!(old(package("3-1", "3-1"), "2-1"), both("2-1", "2-1"));
+        let mut image = package("6.12.57-1", "6.12.57+1");
+        image.source = "linux-signed-amd64".to_owned();
+        assert_eq!(old(image, "6.12.48-1"), both("6.12.48-1", "6.12.48-1"));
         // A build of its own, and a source with another number.
         for source in ["3-1", "9.0-1", ""] {
             assert_eq!(old(package("3-1+b1", source), "2-1"), None, "{source}");

@@ -58,7 +58,7 @@ impl Known<'_> {
     }
 }
 
-fn has(list: &[Vulnerability], id: &str) -> bool {
+pub fn has(list: &[Vulnerability], id: &str) -> bool {
     list.binary_search_by(|one| one.id.as_str().cmp(id)).is_ok()
 }
 

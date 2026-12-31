@@ -41,10 +41,23 @@ export const text = {
 		removed: (name: string) => `${name} was removed`,
 		/** Several kinds of change together. */
 		changes: (count: number) => `${count} changes in the list`,
-		groups: { toCheck: 'To check', reporting: 'Reporting', notAssessed: 'Not assessed' },
+		groups: {
+			toCheck: 'To check',
+			restartNeeded: 'Restart needed',
+			updatesAvailable: 'Updates available',
+			upToDate: 'Up to date',
+			notAssessed: 'Not assessed'
+		},
 		lastReport: (ago: string) => `Last report ${ago}`,
-		/** In place of the last report alone. The page of the Machine has the whole sentence. */
-		releaseEnded: (ago: string) => `Release ended. Last report ${ago}`,
+		/** Before the other words of a row. The page of the Machine has the whole sentence. */
+		releaseEnded: 'Release ended',
+		/** Why a Machine is in Not assessed, before its last report. */
+		unknown: {
+			waiting: 'Not matched yet',
+			no_data: 'No vulnerability data',
+			no_packages: 'Packages unknown',
+			no_updates: 'Updates unknown'
+		},
 		notReporting: (ago: string) => `Not reporting. Last report ${ago}`,
 		neverReported: 'Not reporting. No report since it joined',
 		revokedOn: (day: string) => `Agent revoked on ${day}`,
@@ -63,9 +76,13 @@ export const text = {
 				'to-check': 'To check',
 				reporting: 'Reporting',
 				'not-reporting': 'Not reporting',
-				'not-assessed': 'Not assessed'
+				'restart-needed': 'Restart needed',
+				'updates-available': 'Updates available',
+				'up-to-date': 'Up to date',
+				'not-assessed': 'Not assessed',
+				'end-of-life': 'End of life'
 			},
-			search: 'Search',
+			search: 'Find a name or system',
 			noMatch: (search: string) => `No Machines match “${search}”.`,
 			clear: 'Clear search',
 			noneInState: 'No Machine has this state.'
@@ -107,6 +124,8 @@ export const text = {
 		system: 'System',
 		kernel: 'Kernel in use',
 		nextKernel: 'Kernel after a reboot',
+		otherKernels: 'Other installed kernels',
+		otherKernelsNote: 'Infra does not count them, because they do not run.',
 		lastReport: 'Last report',
 		joined: 'Joined',
 		joinedOn: (time: string) => `It joined on ${time}.`,

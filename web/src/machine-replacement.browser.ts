@@ -125,7 +125,7 @@ test('the row has a question mark and the question, and only the new Machine is 
 	await page.clock.install({ time: start });
 	await page.clock.pauseAt(start + 1000);
 	await page.goto('/machines');
-	await expect(groups(page)).toHaveText(['Reporting 3']);
+	await expect(groups(page)).toHaveText(['Up to date 3']);
 	const height = async (row: Locator) => (await row.boundingBox())?.height;
 	const before = await height(rows(page).nth(1));
 
@@ -161,7 +161,7 @@ test('the row has a question mark and the question, and only the new Machine is 
 	await expect(badge(page, 'Machines, 1 needs a check')).toBeVisible();
 	await expectSeen(polite(page, '1 Machine changed'));
 	await list(page).getByRole('button', { name: 'Update the list' }).click();
-	await expect(groups(page)).toHaveText(['To check 1', 'Reporting 2']);
+	await expect(groups(page)).toHaveText(['To check 1', 'Up to date 2']);
 	await expect(rows(page)).toContainText(['web-10', longest, 'web-02']);
 	await expect(rows(page).nth(1)).toContainText('Last report 1 h ago');
 	await expect(list(page).getByText(/^Is this the new/)).toHaveCount(1);

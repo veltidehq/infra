@@ -77,6 +77,15 @@ const missing: Record<NonNullable<Schemas['MachineUpdates']['missing']>, true> =
 /** A number, or `null` when nobody knows it. A missing one is neither. */
 const isCountOrNull = (data: unknown) => data === null || isCount(data);
 
+const isText = (data: unknown) => typeof data === 'string';
+
+export const isRestart = (data: unknown): data is Schemas['Restart'] =>
+	isObject(data) &&
+	isWordOf(needs, data.needs) &&
+	isListOf(isText, data.services) &&
+	isListOf(isText, data.others) &&
+	typeof data.is_old_kernel === 'boolean';
+
 export const isAssessment = (data: unknown): data is Schemas['Assessment'] =>
 	isObject(data) &&
 	isWordOf(assessments, data.state) &&
@@ -86,19 +95,14 @@ export const isAssessment = (data: unknown): data is Schemas['Assessment'] =>
 	isListOf(
 		(one) => isObject(one) && isWordOf(reasons, one.reason) && isCount(one.count),
 		data.not_assessed
-	);
+	) &&
+	isTextOrNull(data.system) &&
+	isTextOrNull(data.release) &&
+	(data.restart === null || isRestart(data.restart));
 
 const isInstalled = (data: unknown) => hasTexts(data, 'name', 'version', 'architecture');
 
 const isScoreOrNull = (data: unknown) => data === null || typeof data === 'number';
-
-const isText = (data: unknown) => typeof data === 'string';
-
-export const isRestart = (data: unknown): data is Schemas['Restart'] =>
-	isObject(data) &&
-	isWordOf(needs, data.needs) &&
-	isListOf(isText, data.services) &&
-	isListOf(isText, data.others);
 
 /** A state, and what must restart only for the one that needs it. */
 const hasState = (data: Record<string, unknown>) =>

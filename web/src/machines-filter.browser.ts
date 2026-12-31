@@ -7,7 +7,7 @@ import { letTimePass, machine, report, reportedAgo } from './machines';
 const list = (page: Page) => page.locator('section#list');
 const rows = (page: Page) => list(page).getByRole('listitem');
 const state = (page: Page) => list(page).getByLabel('State', { exact: true });
-const search = (page: Page) => list(page).getByLabel('Search', { exact: true });
+const search = (page: Page) => list(page).getByLabel('Find a name or system', { exact: true });
 const clear = (page: Page) => list(page).getByRole('button', { name: 'Clear search' });
 const said = (page: Page, sentence: string) =>
 	list(page).getByRole('status').getByText(sentence, { exact: true });
@@ -32,7 +32,11 @@ test('a state changes the list and the address, and Back goes through the states
 		'To check',
 		'Reporting',
 		'Not reporting',
-		'Not assessed'
+		'Restart needed',
+		'Updates available',
+		'Up to date',
+		'Not assessed',
+		'End of life'
 	]);
 	await expect(rows(page)).toHaveCount(4);
 	await state(page).selectOption('To check');
@@ -43,7 +47,7 @@ test('a state changes the list and the address, and Back goes through the states
 	await state(page).selectOption('Reporting');
 	await expect(page).toHaveURL('/machines?state=reporting');
 	await expect(rows(page)).toContainText(['web-01', 'DB-01']);
-	await expect(list(page).getByRole('list')).toHaveAccessibleName('Reporting 2');
+	await expect(list(page).getByRole('list')).toHaveAccessibleName('Not assessed 2');
 
 	await page.goBack();
 	await expect(state(page)).toHaveValue('to-check');

@@ -62,13 +62,14 @@ test('a row opens the page of its Machine with its facts', async ({ page, server
 	server.machines.reports.set(all[1].id, report());
 	await page.goto('/machines');
 	await expect(rows(page)).toHaveCount(2);
-	await rows(page).last().click();
+	const [other, one] = all.map(({ name }) => rows(page).filter({ hasText: name }));
+	await one!.click();
 	await expect(page).toHaveURL(`/machines/${all[1].id}`);
 	await expect(page).toHaveTitle('web-02 - Machines - Infra');
 	await expectSeen(title(page, 'web-02'));
-	await expect(rows(page).last()).toBeFocused();
-	await expect(rows(page).last()).toHaveAttribute('aria-current', 'true');
-	await expect(rows(page).first()).not.toHaveAttribute('aria-current');
+	await expect(one!).toBeFocused();
+	await expect(one!).toHaveAttribute('aria-current', 'true');
+	await expect(other!).not.toHaveAttribute('aria-current');
 
 	await expect(fact(page, 'System')).toHaveText('Ubuntu 24.04.3 LTS (x86_64)');
 	await expect(fact(page, 'Kernel in use')).toHaveText('6.8.0-88-generic');
@@ -88,7 +89,7 @@ test('a row opens the page of its Machine with its facts', async ({ page, server
 	expect(new Set(server.machines.inventoriesAsked)).toEqual(new Set([all[1].id]));
 
 	// The next row shows nothing of the one before.
-	await rows(page).first().click();
+	await other!.click();
 	await expectSeen(title(page, 'web-01'));
 	await expectSeen(detail(page).getByText(NO_REPORT));
 	await expect(detail(page).locator('dl, table')).toHaveCount(0);

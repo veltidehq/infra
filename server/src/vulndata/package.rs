@@ -6,14 +6,14 @@ use serde_json::{Value, json};
 
 use super::found::State;
 
+mod kernel;
+
 /// NOTE: the Agent cuts a text at 256 signs, so one of this length is possibly not complete.
 const TEXT_LIMIT: usize = 255;
 /// The versions of RHEL with extended updates that the data knows.
 const EXTENDED_UPDATES: [&str; 12] = [
     "8.1", "8.2", "8.4", "8.6", "8.8", "9.0", "9.2", "9.4", "9.6", "9.8", "10.0", "10.2",
 ];
-/// What the name of an `rpm` with a kernel can have after `kernel`.
-const KERNEL_WORDS: [&str; 4] = ["core", "rt", "uek", "64k"];
 /// The channels of the data with longer updates: of Ubuntu and of RHEL.
 const ESM: &str = "+esm";
 const EUS: &str = "+eus";
@@ -220,45 +220,6 @@ impl Package {
             Some(State::MatchFailed)
         } else {
             None
-        }
-    }
-
-    pub fn source(&self) -> SourceInData {
-        SourceInData {
-            name: self.source_in_data().0,
-            is_kernel: self.brings_kernel(),
-        }
-    }
-
-    fn brings_kernel(&self) -> bool {
-        if self.release.format == Format::Deb {
-            return self.name.starts_with("linux-image-");
-        }
-        // For example `kernel`, `kernel-core`, `kernel-uek-core`, and `kernel6.12` of Amazon Linux.
-        self.name.strip_prefix("kernel").is_some_and(|rest| {
-            let is_version = |sign: char| sign.is_ascii_digit() || sign == '.';
-            let mut words = rest.trim_start_matches(is_version).split('-');
-            words.next() == Some("") && words.all(|word| KERNEL_WORDS.contains(&word))
-        })
-    }
-
-    /// The source package that the vendor names in its data, and its version.
-    fn source_in_data(&self) -> (String, &str) {
-        let is_deb = self.release.format == Format::Deb;
-        // The metapackage of a kernel of Ubuntu. NOTE: a version without a `-`, as on 22.04, is not the one of the kernel.
-        let meta = self.source.strip_prefix("linux-meta");
-        if let Some(rest) = meta.filter(|_| is_deb && self.version.contains('-')) {
-            return (format!("linux{rest}"), &self.version);
-        }
-        let signed = self.source.strip_prefix("linux-signed");
-        match signed.filter(|_| is_deb) {
-            Some(rest) => {
-                let architectures = ["-amd64", "-arm64"];
-                let without = architectures.iter().find_map(|one| rest.strip_suffix(one));
-                // The signed source has a version of its own, for example `6.12.100+1` for the package `6.12.100-1`.
-                (format!("linux{}", without.unwrap_or(rest)), &self.version)
-            }
-            None => (self.source.clone(), &self.source_version),
         }
     }
 

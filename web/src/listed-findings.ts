@@ -60,7 +60,7 @@ export const known = (id: string, change: Partial<Known> = {}): Known => ({
 	version: '3.0.13-0ubuntu3',
 	offered: ['available', 'held'].includes(change.fix ?? 'available') ? ['3.0.13-0ubuntu3.7'] : [],
 	since: '2026-12-23T08:14:00.000000Z',
-	restart: { needs: 'service_restart', services: ['nginx'], others: [] },
+	restart: { needs: 'service_restart', services: ['nginx'], others: [], is_old_kernel: false },
 	old: ['3.0.13-0ubuntu3'],
 	...change
 });

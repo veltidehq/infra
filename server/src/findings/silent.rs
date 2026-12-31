@@ -4,13 +4,13 @@ use super::evaluate::{Finding, Named, OfSource, Place};
 use super::fix::{Fix, Known};
 use crate::inventory::Gap;
 
-/// Whether nobody can say that this package lost what an earlier one had.
+/// Whether nobody can say that this package, which has no answer, lost what an earlier one had.
 fn is_silent_about(now: &Known, had: &Named) -> bool {
     let package = &now.installed.package;
     let is_same = package.name == had.name && package.architecture == had.architecture;
     // With another version from somebody else, the vulnerable one of the vendor is gone.
     let is_replaced = now.installed.gap == Some(Gap::OtherSource) && package.version != had.version;
-    now.vulnerabilities.is_none() && is_same && !is_replaced
+    is_same && !is_replaced
 }
 
 impl OfSource {
@@ -39,8 +39,11 @@ impl OfSource {
     /// An earlier Finding stays with each package that had it and has no answer now.
     pub fn keep(&mut self, earlier: &Self, known: &[&Known]) {
         let is_kernel = known.iter().any(|one| one.source.is_kernel);
+        // A kernel that only lies on the disk says nothing about the one that runs now.
+        let in_use = known.iter().filter(|one| !one.installed.is_unused_kernel());
+        let in_use: Vec<_> = in_use.map(|one| &one.installed.package).collect();
         let is_installed = |had: &&Named| {
-            let mut packages = known.iter().map(|one| &one.installed.package);
+            let mut packages = in_use.iter();
             packages.any(|one| one.name == had.name && one.architecture == had.architecture)
         };
         // The other ones have their own rule: the uses of an old version decide about them.
@@ -52,10 +55,9 @@ impl OfSource {
             let mut names = had.iter().map(|had| &had.installed);
             let is_new_kernel = is_kernel && !names.any(|had| is_installed(&had));
             let is_silent = |one: &Known| {
-                had.iter().any(|had| is_silent_about(one, &had.installed))
-                    || (is_new_kernel
-                        && one.vulnerabilities.is_none()
-                        && one.installed.gap.is_none())
+                let is_new = is_new_kernel && one.installed.gap.is_none();
+                let had_it = || had.iter().any(|had| is_silent_about(one, &had.installed));
+                one.vulnerabilities.is_none() && (is_new || had_it()) && one.counts(known, id)
             };
             let silent = known.iter().enumerate().filter(|(_, one)| is_silent(one));
             let silent: Vec<_> = silent.map(|(place, _)| place).collect();

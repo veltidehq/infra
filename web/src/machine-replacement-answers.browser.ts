@@ -416,7 +416,7 @@ test('the question goes away when another person answers, and the focus stays on
 	again();
 	await page.reload();
 	await expectSeen(says(page, QUESTION));
-	const search = list(page).getByLabel('Search');
+	const search = list(page).getByLabel('Find a name or system');
 	await search.focus();
 	server.machines.decline(one.id);
 	await letTimePass(page);

@@ -253,7 +253,7 @@ test('a revoked Machine has the date on its page and in its row, and can only be
 	await expect(navigation.getByRole('link', { name: 'Machines, 1 needs a check' })).toBeVisible();
 	await list(page).getByRole('button', { name: 'Update the list' }).click();
 	const groups = list(page).getByRole('heading', { level: 2 });
-	await expect(groups).toHaveText(['To check 1', 'Reporting 2']);
+	await expect(groups).toHaveText(['To check 1', 'Not assessed 2']);
 
 	await page.reload();
 	await expectSeen(line);

@@ -1,15 +1,18 @@
-//! What the list of the Machines says about each one: whether Infra assessed it, and how many Findings and updates it has.
+//! What the list of the Machines says about each one: whether Infra assessed it, how many Findings and updates it has, and what must
+//! start again.
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
+use sqlx::types::Json;
 use sqlx::{FromRow, PgPool};
 
 use super::Error;
+use crate::inventory::Restart;
 
 const EVALUATIONS: &str =
     "SELECT machine_id::text AS machine, state, is_release_ended, finding_count, update_count,
-        no_data_count, match_failed_count
+        no_data_count, match_failed_count, system, release, restart
     FROM findings.evaluations";
 
 #[derive(FromRow)]
@@ -21,6 +24,9 @@ struct Row {
     update_count: Option<i32>,
     no_data_count: i32,
     match_failed_count: i32,
+    system: Option<String>,
+    release: Option<String>,
+    restart: Option<Json<Restart>>,
 }
 
 #[derive(Serialize)]
@@ -31,6 +37,11 @@ pub struct MachineAssessment {
     finding_count: Option<i32>,
     update_count: Option<i32>,
     not_assessed: Vec<NotAssessed>,
+    /// Both are `None` for a system that Infra does not support, and before the first evaluation.
+    system: Option<String>,
+    release: Option<String>,
+    /// For the old kernel and all old versions together. `None` when nothing must start again.
+    restart: Option<Restart>,
 }
 
 /// How many packages of the vendor have no answer for this reason.
@@ -49,6 +60,9 @@ impl Default for MachineAssessment {
             finding_count: None,
             update_count: None,
             not_assessed: Vec::new(),
+            system: None,
+            release: None,
+            restart: None,
         }
     }
 }
@@ -69,6 +83,9 @@ impl From<Row> for MachineAssessment {
             update_count: row.update_count,
             not_assessed: not_assessed.collect(),
             state: row.state,
+            system: row.system,
+            release: row.release,
+            restart: row.restart.map(|Json(restart)| restart),
         }
     }
 }
@@ -91,6 +108,9 @@ pub fn examples() -> Vec<MachineAssessment> {
         update_count: (state == "assessed").then_some(3),
         no_data_count: 2,
         match_failed_count: 1,
+        system: (state != "no_data").then(|| "ubuntu".to_owned()),
+        release: (state != "no_data").then(|| "24.04".to_owned()),
+        restart: (state == "assessed").then(|| Json(Restart::of_kernel())),
     });
     let rows = rows.into_iter().map(MachineAssessment::from);
     rows.chain([MachineAssessment::default()]).collect()
@@ -113,6 +133,9 @@ mod tests {
                 update_count: None,
                 no_data_count: 0,
                 match_failed_count: 3,
+                system: None,
+                release: None,
+                restart: None,
             };
             json!(MachineAssessment::from(row))
         };

@@ -573,6 +573,12 @@ export interface components {
                 reason: "no_data" | "match_failed";
                 count: number;
             }[];
+            /** @description The `ID` of `os-release` at the last evaluation, for example `ubuntu`. `null` for a system that Infra does not support. */
+            system: string | null;
+            /** @description The release as the vendor counts it, for example `24.04`. `null` when `system` is `null`. */
+            release: string | null;
+            /** @description What must restart so that the Machine uses no old kernel and no old version, also one without a Finding. `null` when nothing must. */
+            restart: components["schemas"]["FindingRestart"];
         };
         MachineFindings: {
             /** @description In the order of the enum of `FindingGroup`. */
@@ -834,7 +840,7 @@ export interface components {
             old_versions: components["schemas"]["OldVersionsInUse"];
         };
         /**
-         * @description `open`: an installed package has the vulnerability. `restart_needed`: only an old version has it, which a process still uses after an update, or nobody knows if a process uses it.
+         * @description `open`: an installed package has the vulnerability. `restart_needed`: only an old version has it, which a process still uses after an update, or the kernel that runs until the next reboot, or nobody knows if a process uses it.
          * @enum {string}
          */
         FindingState: "open" | "restart_needed";
@@ -845,6 +851,8 @@ export interface components {
             services: string[];
             /** @description The names of the services and the processes that Infra cannot restart safely. */
             others: string[];
+            /** @description The kernel that runs is not the one of the next start. Then `needs` is `reboot`, and a reboot also ends each other use. */
+            is_old_kernel: boolean;
         } | null;
         /** @description The old versions that a process still uses. Empty when the Finding is open, and also when nobody knows the version. */
         OldVersionsInUse: string[];
@@ -855,6 +863,8 @@ export interface components {
             services: string[];
             /** @description The names of the services and the processes that Infra cannot restart safely. */
             others: string[];
+            /** @description The kernel that runs is not the one of the next start. Then `needs` is `reboot`, and a reboot also ends each other use. */
+            is_old_kernel: boolean;
         };
         /**
          * @description `service_restart`: a restart of the services is sufficient. `no_safe_restart`: Infra cannot restart each one of the processes safely. `reboot`: only a reboot ends each use, for example of the C library. `unknown`: the Agent does not know which processes use an old version.
@@ -862,7 +872,7 @@ export interface components {
          */
         RestartNeeds: "service_restart" | "no_safe_restart" | "reboot" | "unknown";
         /**
-         * @description `installed`: only a process still uses the old version, so the state is `restart_needed`. `available`: an offered version of each package does not have the vulnerability. For a kernel, one version is sufficient, also an installed one. `held`: so it is, but somebody held a package. `not_in_sources`: the vendor has a fix, and the package sources of the Machine do not offer it. `not_released`: the vendor has no fix. `refused`: the vendor will not fix it.
+         * @description `installed`: only a process or the running kernel still has the old version, so the state is `restart_needed`. `available`: an offered version of each package does not have the vulnerability. For a kernel, one version is sufficient, also an installed one. `held`: so it is, but somebody held a package. `not_in_sources`: the vendor has a fix, and the package sources of the Machine do not offer it. `not_released`: the vendor has no fix. `refused`: the vendor will not fix it.
          * @enum {string}
          */
         FindingFix: "installed" | "available" | "held" | "not_in_sources" | "not_released" | "refused";
@@ -935,6 +945,8 @@ export interface components {
                 running_kernel: string;
                 /** @description The kernel that the next start uses. When it is `null`, `gaps` has its reason. So it is for each part here that can be `null`. */
                 next_kernel: string | null;
+                /** @description Each other installed kernel. Infra does not count them, because they do not run. Empty when neither the running kernel nor the next one is an installed package. */
+                other_kernels: string[];
                 /** @description How many virtual machines ran on this Machine. */
                 virtual_machines: number;
                 /**

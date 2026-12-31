@@ -5,7 +5,7 @@ use std::sync::Arc;
 use infra_protocol::{OldVersion, Package, System};
 
 use super::super::*;
-use crate::inventory::{Gap, Installed, Offer, OldInUse, Restart};
+use crate::inventory::{Gap, Installed, Kernel, Offer, OldInUse, Restart};
 use crate::vulndata::FixState;
 
 pub const BEFORE: &str = "2026-12-01T00:00:00.000000Z";
@@ -81,6 +81,7 @@ impl Machine {
             package: package(name, version, source),
             gap: None,
             offer: None,
+            kernel: None,
             old_versions: Vec::new(),
         });
         self.answers.push(answer);
@@ -91,6 +92,21 @@ impl Machine {
     pub fn and_image(self, number: &str, answer: PackageAnswer) -> Self {
         let (name, version) = (format!("linux-image-{number}"), format!("6.8-{number}"));
         self.with([&name, &version, "linux-signed"], answer)
+    }
+
+    /// What the kernel of the last package is on the Machine.
+    pub fn is(mut self, kernel: Kernel) -> Self {
+        self.installed.last_mut().unwrap().kernel = Some(kernel);
+        self
+    }
+
+    /// A kernel with this version runs, and the last package has its place.
+    pub fn replaced(self, version: Option<&str>, answer: PackageAnswer) -> Self {
+        let mut machine = self.with_use(version, Restart::of_kernel());
+        if version.is_some() {
+            machine.answers.push(answer);
+        }
+        machine
     }
 
     /// The last package has an offer of the vendor.
@@ -161,6 +177,7 @@ impl Machine {
             },
             are_updates_known: installed.is_some(),
             installed,
+            restart: None,
         }
     }
 

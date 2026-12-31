@@ -1,5 +1,7 @@
 //! Which data belongs to a package, which text Grype never gets, and what stands in the input.
 
+mod kernel;
+
 use super::*;
 
 fn system(id: &str, version: &str) -> System {
@@ -193,96 +195,6 @@ fn an_rpm_has_its_source_and_its_module_in_the_input() {
     let entry = entry(&package);
     assert_eq!(entry["version"], "1:1.24.0-1.module+el9");
     assert_eq!(entry["metadata"]["sourceRpm"], "nginx-1.24.0-1.src.rpm");
-}
-
-/// The vendors have no data for the signed source of a kernel.
-#[test]
-fn a_kernel_image_has_the_source_of_its_kernel() {
-    let source = |id: &str, source: &str| {
-        let mut package = package(id, "13", "6.12.100-1");
-        package.source = source.to_owned();
-        package.source_version = "6.12.100+1".to_owned();
-        assert_eq!(package.is_kernel(), source.starts_with("linux"));
-        let metadata = entry(&package)["metadata"].clone();
-        let texts = ["source", "sourceVersion"].map(|name| metadata[name].as_str());
-        texts.map(|text| text.unwrap_or_default().to_owned())
-    };
-    let signed = "6.12.100-1";
-    for (name, expected) in [
-        ("linux-signed-amd64", ["linux", signed]),
-        ("linux-signed-arm64", ["linux", signed]),
-        ("linux-signed", ["linux", signed]),
-        ("linux-signed-hwe-6.8", ["linux-hwe-6.8", signed]),
-        ("linux-signed-aws", ["linux-aws", signed]),
-        ("linux", ["linux", "6.12.100+1"]),
-        ("linux-meta", ["linux", signed]),
-        ("linux-meta-hwe-6.8", ["linux-hwe-6.8", signed]),
-        ("nginx", ["nginx", "6.12.100+1"]),
-    ] {
-        assert_eq!(source("debian", name), expected, "{name}");
-    }
-    assert_eq!(
-        source("rocky", "linux-signed"),
-        ["", ""],
-        "an rpm has another entry"
-    );
-}
-
-/// On 22.04, the version of the metapackage is another one than the version of its kernel.
-#[test]
-fn a_metapackage_with_a_version_of_its_own_is_no_kernel_of_the_data() {
-    for (version, expected) in [
-        ("6.8.0-55.57", "linux"),
-        ("6.8.0-55.57~22.04.1", "linux"),
-        ("5.15.0.91.88", "linux-meta"),
-    ] {
-        let mut package = package("ubuntu", "24.04", version);
-        package.source = "linux-meta".to_owned();
-        package.name = "linux-image-generic".to_owned();
-        let source = package.source();
-        assert_eq!((&*source.name, source.is_kernel), (expected, true));
-    }
-}
-
-#[test]
-fn only_some_packages_of_a_kernel_bring_it() {
-    let brings = |id: &str, name: &str| {
-        let mut package = package(id, "9", "1-1");
-        package.name = name.to_owned();
-        package.source().is_kernel
-    };
-    for name in ["linux-image-6.8.0-55-generic", "linux-image-amd64"] {
-        assert!(brings("debian", name), "{name}");
-    }
-    for name in [
-        "linux-libc-dev",
-        "linux-headers-generic",
-        "linux-tools-common",
-        "linux-base",
-        "kernel",
-    ] {
-        assert!(!brings("debian", name), "{name}");
-    }
-    for name in [
-        "kernel",
-        "kernel-core",
-        "kernel-rt-core",
-        "kernel-uek",
-        "kernel-64k-core",
-        "kernel6.12",
-    ] {
-        assert!(brings("rocky", name), "{name}");
-    }
-    for name in [
-        "kernel-headers",
-        "kernel-tools",
-        "kernel-tools-libs",
-        "kernel-srpm-macros",
-        "kernelshark",
-        "kernel6.12-devel",
-    ] {
-        assert!(!brings("rocky", name), "{name}");
-    }
 }
 
 #[test]

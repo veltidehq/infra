@@ -42,7 +42,7 @@ test('To check comes first, with an icon, words and the last report', async ({ p
 		reportedAgo(machine('web-03'), 72)
 	];
 	await open(page);
-	await expect(groups(page)).toHaveText(['To check 3', 'Reporting 2']);
+	await expect(groups(page)).toHaveText(['To check 3', 'Up to date 1', 'Not assessed 1']);
 	const said = [
 		['web-02', 'Not reporting. Last report 3 h ago', 1],
 		['never', 'Not reporting. No report since it joined', 1],
@@ -78,7 +78,7 @@ test('a release without security updates says so in the list, and a silent Machi
 test('without a Machine to check there is only one group', async ({ page, server }) => {
 	server.machines.all = [machine('web-01')];
 	await open(page);
-	await expect(groups(page)).toHaveText(['Reporting 1']);
+	await expect(groups(page)).toHaveText(['Not assessed 1']);
 	await expect(rows(page).locator(icon)).toHaveCount(0);
 });
 
@@ -103,7 +103,7 @@ for (const width of [1440, 1023, 320]) {
 		await letTimePass(page);
 		await expect(rows(page).nth(1)).toContainText('Not reporting. Last report 3 h ago');
 		await expectSeen(line(page, '1 Machine changed'));
-		await expect(groups(page)).toHaveText(['Reporting 3']);
+		await expect(groups(page)).toHaveText(['Up to date 3']);
 		expect(await places(page)).toEqual(before);
 
 		setLastReport(server, 2, 4);
@@ -115,7 +115,7 @@ for (const width of [1440, 1023, 320]) {
 		expect(await places(page)).toEqual(before);
 
 		await update(page).click();
-		await expect(groups(page)).toHaveText(['To check 2', 'Reporting 2']);
+		await expect(groups(page)).toHaveText(['To check 2', 'Up to date 1', 'Not assessed 1']);
 		await expect(rows(page)).toContainText(['web-02', 'web-03', 'web-01', 'web-04']);
 		await expect(update(page)).toHaveCount(0);
 		await expect(page.getByRole('heading', { level: 1, name: 'Machines' })).toBeFocused();

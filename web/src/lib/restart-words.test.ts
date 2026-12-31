@@ -7,7 +7,7 @@ const restart = (
 	needs: Restart['needs'],
 	services: string[] = [],
 	others: string[] = []
-): Restart => ({ needs, services, others });
+): Restart => ({ needs, services, others, is_old_kernel: false });
 
 test('each need has its sentence with the names', () => {
 	for (const [one, words] of [
@@ -38,6 +38,12 @@ test('each need has its sentence with the names', () => {
 		[restart('unknown'), 'Infra does not know which processes still use the old version']
 	] as const)
 		expect(restartInWords(one)).toBe(words);
+});
+
+test('the old kernel comes before each old version, because a reboot ends all of them', () => {
+	const kernel = { ...restart('reboot', ['nginx'], ['dbus']), is_old_kernel: true };
+	for (const hasAll of [false, true])
+		expect(restartInWords(kernel, hasAll)).toBe('Reboot: the old kernel still runs');
 });
 
 test('one place has all names', () => {

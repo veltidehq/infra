@@ -84,6 +84,8 @@ pub struct Evaluation {
     pub findings: Findings,
     /// `None` when the Agent does not know them.
     pub updates: Option<Vec<Update>>,
+    /// What the whole Machine needs, also without a Finding. `None` when nothing must start again.
+    pub restart: Option<Restart>,
 }
 
 impl Place {
@@ -126,6 +128,7 @@ pub fn evaluate(
             not_assessed: NotAssessed::default(),
             findings: earlier.clone(),
             updates: None,
+            restart: restart_of(software, earlier),
         };
     };
     let mut answers = answers.iter();
@@ -181,9 +184,21 @@ pub fn evaluate(
             State::NoData
         },
         not_assessed,
+        restart: restart_of(software, &findings),
         findings,
         updates,
     }
+}
+
+fn restart_of(software: &Software, findings: &Findings) -> Option<Restart> {
+    let places = findings.values().flat_map(|one| &one.packages);
+    let in_use = places.filter_map(|place| place.in_use.as_ref());
+    Restart::union(
+        software
+            .restart
+            .iter()
+            .chain(in_use.map(|one| &one.restart)),
+    )
 }
 
 fn list_of(answer: &PackageAnswer) -> Option<&[Vulnerability]> {
@@ -198,7 +213,8 @@ fn of_source(known: &[&Known], earlier: Option<&OfSource>, now: &str) -> OfSourc
     // The worst answer for each vulnerability, and the packages that have it.
     let mut worst: BTreeMap<&str, (Vulnerability, Vec<usize>)> = BTreeMap::new();
     for (place, one) in known.iter().enumerate() {
-        for vulnerability in one.vulnerabilities.into_iter().flatten() {
+        let own = one.vulnerabilities.into_iter().flatten();
+        for vulnerability in own.filter(|has| one.counts(known, &has.id)) {
             let (worst, places) = worst
                 .entry(&vulnerability.id)
                 .or_insert_with(|| (vulnerability.clone(), Vec::new()));

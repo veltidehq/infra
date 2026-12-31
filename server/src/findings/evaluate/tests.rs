@@ -1,6 +1,7 @@
 //! The Findings of a Machine for each case: packages of one source, a kernel, an answer that is missing, and the
 //! dates.
 
+mod kernels;
 pub mod planted;
 mod restarts;
 

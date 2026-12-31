@@ -57,14 +57,27 @@ pub struct Restart {
     pub services: BTreeSet<String>,
     /// The other services and processes.
     pub others: BTreeSet<String>,
+    /// The kernel that runs is not the one of the next start. NOTE: the database keeps this, also from before this field.
+    #[serde(default)]
+    pub is_old_kernel: bool,
 }
 
 impl Restart {
     pub fn unknown() -> Self {
+        Self::without_names(Needs::Unknown, false)
+    }
+
+    /// The end of a kernel that still runs.
+    pub fn of_kernel() -> Self {
+        Self::without_names(Needs::Reboot, true)
+    }
+
+    fn without_names(needs: Needs, is_old_kernel: bool) -> Self {
         Self {
-            needs: Needs::Unknown,
+            needs,
             services: BTreeSet::new(),
             others: BTreeSet::new(),
+            is_old_kernel,
         }
     }
 
@@ -85,13 +98,20 @@ impl Restart {
             needs,
             services,
             others,
+            is_old_kernel: false,
         }
     }
 
     /// What all of them need together. `None` without one.
     pub fn union<'a>(all: impl IntoIterator<Item = &'a Self>) -> Option<Self> {
         let both = |mut first: Self, next: Self| {
-            first.needs = first.needs.max(next.needs);
+            first.is_old_kernel |= next.is_old_kernel;
+            // The reboot for the kernel also ends each use that nobody knows.
+            first.needs = if first.is_old_kernel {
+                Needs::Reboot
+            } else {
+                first.needs.max(next.needs)
+            };
             first.services.extend(next.services);
             first.others.extend(next.others);
             first
@@ -142,6 +162,7 @@ pub mod tests {
             needs,
             services: names(services),
             others: names(others),
+            is_old_kernel: false,
         }
     }
 
@@ -240,5 +261,9 @@ pub mod tests {
         let unknown = Restart::unknown();
         let both = Restart::union([&unknown, &all[0]]).unwrap();
         assert_eq!(both.needs, Needs::Unknown);
+        // A reboot ends all of them.
+        let kernel = Restart::union([&both, &Restart::of_kernel()]).unwrap();
+        assert_eq!((kernel.needs, kernel.is_old_kernel), (Needs::Reboot, true));
+        assert_eq!(kernel.services, names(&["nginx"]));
     }
 }

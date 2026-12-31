@@ -14,6 +14,7 @@ mod fix;
 mod forms;
 mod groups;
 mod jobs;
+mod kernels;
 mod lists;
 mod machine_set;
 mod moment;

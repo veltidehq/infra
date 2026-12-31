@@ -35,7 +35,9 @@ export const reportedAgo = (one: Machine, hours: number): Machine => ({
 	...one,
 	last_reported_at: '2026-03-10T06:12:00.123456Z',
 	seconds_since_report: Math.floor(hours * HOUR),
-	is_reporting: hours < 3
+	is_reporting: hours < 3,
+	// The first match ends some seconds after the first report.
+	assessment: one.assessment === waiting ? assessment() : one.assessment
 });
 
 /** The same Machine after somebody revoked its Agent. It is "Not reporting" at once, as the real server decides. */

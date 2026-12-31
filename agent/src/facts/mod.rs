@@ -43,10 +43,12 @@ pub async fn collect() -> Result<Facts, Error> {
             Fact::Unknown(Reason::Failed)
         }
     };
+    let running_kernel = read(RUNNING_KERNEL)?;
     Ok(Facts {
         system: system::read(),
         boot_id: read(BOOT_ID)?,
-        running_kernel: read(RUNNING_KERNEL)?,
+        running_kernel_version: kernel::running_version(&running_kernel),
+        running_kernel,
         next_kernel: kernel::next().await,
         virtual_machines: processes::virtual_machines()?,
         managed_node: system::managed_node(),

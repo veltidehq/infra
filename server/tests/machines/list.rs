@@ -19,7 +19,7 @@ const LISTED: &str = "SELECT jsonb_agg(jsonb_build_object('id', id, 'name', name
         'last_reported_at', NULL, 'seconds_since_report', NULL, 'is_reporting', true, 'revoked_at', NULL,
         'conflict_since', NULL, 'possible_replacement_of', NULL,
         'assessment', jsonb_build_object('state', 'waiting', 'is_release_ended', false, 'finding_count', NULL,
-            'update_count', NULL, 'not_assessed', '[]'::jsonb))
+            'update_count', NULL, 'not_assessed', '[]'::jsonb, 'system', NULL, 'release', NULL, 'restart', NULL))
         ORDER BY joined_at, id)::text FROM machines.machines";
 const JOINED_AFTER: &str =
     "SELECT (extract(epoch FROM now() - min(joined_at)) * 1000000)::bigint FROM machines.machines";

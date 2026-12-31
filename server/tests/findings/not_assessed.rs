@@ -36,7 +36,7 @@ async fn container_a_machine_without_an_answer_is_not_assessed() -> TestResult {
         .await?;
     site.wait_for_jobs(JOBS_LIMIT).await?;
     let expected = json!({"state": "no_data", "is_release_ended": false, "finding_count": null, "update_count": 0,
-        "not_assessed": [{"reason": "no_data", "count": 3}]});
+        "not_assessed": [{"reason": "no_data", "count": 3}], "system": "ubuntu", "release": "24.04", "restart": null});
     assert_eq!(site.assessment(machine).await?, expected);
 
     let others = site
@@ -68,7 +68,7 @@ async fn container_a_machine_without_an_answer_is_not_assessed() -> TestResult {
     }
     // The activation evaluated the first Machine again. The Inventory counts the package of somebody else.
     let expected = json!({"state": "assessed", "is_release_ended": false, "finding_count": 1, "update_count": 0,
-        "not_assessed": [{"reason": "match_failed", "count": 1}]});
+        "not_assessed": [{"reason": "match_failed", "count": 1}], "system": "ubuntu", "release": "24.04", "restart": null});
     assert_eq!(site.assessment(machine).await?, expected);
     let inventory = site.read(machine, "inventory").await?;
     let foreign = json!([{"reason": "other_source", "count": 1}]);

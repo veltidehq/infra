@@ -90,7 +90,7 @@ async fn container_an_update_without_a_restart_needs_one() -> TestResult {
     let both = format!("{OPENED}; {CHANGED}");
     assert_eq!(site.changes(machine).await?, both);
     let restart = site.restart_on_each_page(machine).await?;
-    let expected = json!({"needs": "service_restart", "services": ["nginx"], "others": []});
+    let expected = json!({"needs": "service_restart", "services": ["nginx"], "others": [], "is_old_kernel": false});
     assert_eq!(restart, expected);
     let found = site.read(machine, "findings").await?;
     let finding = &found["groups"][0]["packages"][0]["findings"][0];
@@ -111,8 +111,7 @@ async fn container_an_update_without_a_restart_needs_one() -> TestResult {
     site.report_and_wait(&mut web, &with_uses(fixed(), &uses))
         .await?;
     let restart = site.restart_on_each_page(machine).await?;
-    let expected =
-        json!({"needs": "no_safe_restart", "services": ["nginx"], "others": ["qemu-kvm"]});
+    let expected = json!({"needs": "no_safe_restart", "services": ["nginx"], "others": ["qemu-kvm"], "is_old_kernel": false});
     assert_eq!(restart, expected);
     assert_eq!(site.changes(machine).await?, both);
 
@@ -186,8 +185,9 @@ async fn container_without_the_old_version_the_finding_stays() -> TestResult {
     let mut site = Site::start("findings_unknown_version", &data).await?;
     assert_eq!(site.first_check().await?, "activated");
     let of = |version: &str| facts(UBUNTU, &openssl(version), &[]);
-    let nginx = json!({"needs": "service_restart", "services": ["nginx"], "others": []});
-    let nobody_knows = json!({"needs": "unknown", "services": [], "others": []});
+    let nginx = json!({"needs": "service_restart", "services": ["nginx"], "others": [], "is_old_kernel": false});
+    let nobody_knows =
+        json!({"needs": "unknown", "services": [], "others": [], "is_old_kernel": false});
     let version = with_uses(of(FIXED), &[used("libssl3t64", None, "nginx.service")]);
     let mut older_agent = of(FIXED);
     if let Some(facts) = older_agent.as_object_mut() {

@@ -7,6 +7,7 @@
 	import { hasSystemd, restartInWords, restartWords } from '#lib/restart-words.js';
 	import { getSessionStatus } from '#lib/session.svelte.js';
 	import StaleText from '#lib/shell/StaleText.svelte';
+	import StatusChip from '#lib/shell/StatusChip.svelte';
 	import { DETAIL_TITLE, focusTitle } from '#lib/shell/titles.js';
 	import { agoInWords, momentInWords, text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
@@ -85,10 +86,19 @@
 	const facts = $derived.by(() => {
 		if (!report) return [];
 		const { system, managed_node, repository_version } = report;
-		const facts = [
+		const facts: { name: string; value: string | undefined; time?: string; note?: string }[] = [
 			{ name: words.system, value: `${system.name} (${system.architecture})` },
 			{ name: words.kernel, value: report.running_kernel },
 			{ name: words.nextKernel, value: report.next_kernel ?? missing(report, 'next_kernel') },
+			...(report.other_kernels.length
+				? [
+						{
+							name: words.otherKernels,
+							value: report.other_kernels.join(', '),
+							note: words.otherKernelsNote
+						}
+					]
+				: []),
 			{
 				name: words.lastReport,
 				value: momentInWords(report.reported_at),
@@ -111,6 +121,8 @@
 		...(report?.not_assessed ?? []),
 		...(machine?.assessment.not_assessed ?? [])
 	]);
+	/** For the old kernel and all old versions together, as the list has it. */
+	const restart = $derived(machine?.assessment.restart);
 	const oldVersions = $derived(
 		report?.old_versions?.map(({ package: name, version, restart }) => [
 			name,
@@ -188,15 +200,22 @@
 		<p class="mt-5 max-w-[58ch]"><StaleText words={stale} /></p>
 	{/if}
 	{#if report}
+		{#if restart}
+			<div class="mt-5 flex max-w-[58ch] flex-wrap items-center gap-x-3 gap-y-2">
+				<StatusChip icon="restart" words={restartWords.state} />
+				<p class="min-w-0 wrap-anywhere">{restartInWords(restart)}.</p>
+			</div>
+		{/if}
 		{#if report.cannot_update}
 			<p class="mt-5 max-w-[58ch]">{words.cannotUpdate[report.cannot_update]}</p>
 		{/if}
 		<dl class="mt-5 grid sm:grid-cols-[max-content_1fr]">
-			{#each facts as { name, value, time } (name)}
+			{#each facts as { name, value, time, note } (name)}
 				<dt class="border-rule pt-3 text-text-2 sm:border-t sm:pr-8 sm:pb-3">{name}</dt>
 				<dd class="border-rule pb-3 wrap-anywhere max-sm:border-b sm:border-t sm:pt-3">
 					<!-- HTML permits three digits after the second, and the API gives six. -->
 					{#if time}<time datetime={new Date(time).toISOString()}>{value}</time>{:else}{value}{/if}
+					{#if note}<span class="block text-text-2">{note}</span>{/if}
 				</dd>
 			{/each}
 		</dl>

@@ -36,13 +36,13 @@ const SAVE_CHANGES: &str = "INSERT INTO findings.changes
     FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[], $8::bigint[])
         AS new (id, source_package, old_state, new_state, list_id)";
 const SAVE_EVALUATION: &str = "INSERT INTO findings.evaluations AS last (machine_id, data_version_id, state,
-        is_release_ended, finding_count, no_data_count, match_failed_count, updates, update_count, system, release)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        is_release_ended, finding_count, no_data_count, match_failed_count, updates, update_count, system, release, restart)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
     ON CONFLICT (machine_id) DO UPDATE SET data_version_id = excluded.data_version_id, state = excluded.state,
         is_release_ended = excluded.is_release_ended, finding_count = excluded.finding_count,
         no_data_count = excluded.no_data_count, match_failed_count = excluded.match_failed_count,
         updates = excluded.updates, update_count = excluded.update_count,
-        system = excluded.system, release = excluded.release
+        system = excluded.system, release = excluded.release, restart = excluded.restart
     WHERE last IS DISTINCT FROM excluded";
 const FORGET: &str = "DELETE FROM findings.evaluations WHERE machine_id = $1";
 
@@ -263,6 +263,7 @@ async fn save_state(
         .bind(updates.map(|updates| count(updates.len())))
         .bind(system)
         .bind(release)
+        .bind(evaluation.restart.as_ref().map(Json))
         .execute(connection)
         .await?;
     Ok(())

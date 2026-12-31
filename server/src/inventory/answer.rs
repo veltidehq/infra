@@ -11,6 +11,7 @@ use sqlx::types::Json as Stored;
 use sqlx::{FromRow, PgPool};
 
 use super::assessed::{Gap, gaps};
+use super::kernels::{Kernel, Kernels, kernels};
 use super::old_versions::{OldInUse, in_use};
 use super::restart::Restart;
 use super::systems::{CannotUpdate, cannot_update};
@@ -43,6 +44,8 @@ struct LastReport {
     boot_id: String,
     running_kernel: String,
     next_kernel: Option<String>,
+    /// The other installed ones, which do not count.
+    other_kernels: Vec<String>,
     virtual_machines: u32,
     managed_node: Option<ManagedNode>,
     repository_version: Option<String>,
@@ -124,9 +127,14 @@ impl From<Row> for LastReport {
             Some(MissingPart { part, reason })
         });
         let gaps = missing.collect();
+        let Kernels {
+            of_packages,
+            others: other_kernels,
+            ..
+        } = kernels(&facts);
         let snaps = value_of(facts.snaps);
         let installed = facts.packages.known().map_or(&[][..], Vec::as_slice);
-        let old_versions = old_versions(&facts.old_versions, installed);
+        let old_versions = old_versions(&facts.old_versions, installed, &of_packages);
         let packages = value_of(facts.packages)
             .map(|packages| with_updates(&facts.system, packages, value_of(facts.updates)));
         let not_assessed = count(packages.as_deref(), snaps.as_ref().map_or(0, Vec::len));
@@ -138,6 +146,7 @@ impl From<Row> for LastReport {
             boot_id: facts.boot_id,
             running_kernel: facts.running_kernel,
             next_kernel: value_of(facts.next_kernel),
+            other_kernels,
             virtual_machines: facts.virtual_machines,
             managed_node: facts.managed_node,
             repository_version: facts.repository_version,
@@ -191,6 +200,7 @@ fn with_updates(
 fn old_versions(
     known: &Fact<Vec<infra_protocol::OldVersion>>,
     installed: &[infra_protocol::Package],
+    kernels: &[Option<Kernel>],
 ) -> Option<Vec<OldVersion>> {
     let of_package = |((package, architecture), versions): ((&str, &str), Vec<_>)| {
         let (package, architecture) = (package.to_owned(), architecture.to_owned());
@@ -202,7 +212,7 @@ fn old_versions(
         };
         versions.into_iter().map(version)
     };
-    let found = in_use(known, installed)?;
+    let found = in_use(known, installed, kernels)?;
     Some(found.into_iter().flat_map(of_package).collect())
 }
 

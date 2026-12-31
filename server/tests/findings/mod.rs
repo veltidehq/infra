@@ -9,6 +9,7 @@ use crate::vulnerability_data::reported::package;
 
 mod browse;
 mod changes;
+mod kernel;
 mod measured;
 mod moved;
 mod not_assessed;

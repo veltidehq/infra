@@ -102,7 +102,7 @@ test('the row has a triangle and words, and the Machine is in To check and in th
 }) => {
 	const { goto } = await open(page, server, () => '/machines');
 	await goto();
-	await expect(groups(page)).toHaveText(['Reporting 2']);
+	await expect(groups(page)).toHaveText(['Up to date 2']);
 	find(server);
 	await letTimePass(page);
 	const row = rows(page).first();
@@ -116,7 +116,7 @@ test('the row has a triangle and words, and the Machine is in To check and in th
 	const line = list(page).getByRole('status').filter({ hasText: '1 Machine changed' });
 	await expectSeen(line);
 	await list(page).getByRole('button', { name: 'Update the list' }).click();
-	await expect(groups(page)).toHaveText(['To check 1', 'Reporting 1']);
+	await expect(groups(page)).toHaveText(['To check 1', 'Up to date 1']);
 	await expect(rows(page)).toContainText(['web-01', 'web-02']);
 	await expect(rows(page).last()).toContainText('Last report 1 h ago');
 });

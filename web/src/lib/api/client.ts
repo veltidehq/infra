@@ -1,6 +1,14 @@
 // Calls of the server API, with the types of its contract.
 import createClient from 'openapi-fetch';
-import { hasTexts, isListOrNull, isObject, isTextOrNull, isTime, isWordOf } from './checks.js';
+import {
+	hasTexts,
+	isListOf,
+	isListOrNull,
+	isObject,
+	isTextOrNull,
+	isTime,
+	isWordOf
+} from './checks.js';
 import {
 	isAssessment,
 	isFindingPage,
@@ -205,6 +213,7 @@ const isReport = (data: unknown): data is Report =>
 	hasTexts(data.system, 'id', 'version', 'name', 'architecture') &&
 	typeof data.system.is_image_based === 'boolean' &&
 	isTextOrNull(data.next_kernel) &&
+	isListOf((one) => typeof one === 'string', data.other_kernels) &&
 	Number.isInteger(data.virtual_machines) &&
 	(data.managed_node === null || isWordOf(clouds, data.managed_node)) &&
 	isTextOrNull(data.repository_version) &&

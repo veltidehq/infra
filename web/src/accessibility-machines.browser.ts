@@ -10,6 +10,7 @@ import {
 	hold,
 	test
 } from './built-interface';
+import { assessment, oldKernel, restartOf } from './findings';
 import { NOW } from './join-proofs';
 import {
 	type Report,
@@ -101,7 +102,7 @@ for (const theme of ['light', 'dark']) {
 				const stops = size.width < 1024 ? start.filter((name) => !/detail/.test(name)) : start;
 				const joined = 'Joined on 9 March 2026, 14:30';
 				const links = [`web-01 ${joined}`, `${longest} ${joined}`];
-				const fields = ['State', 'Search'];
+				const fields = ['State', 'Find a name or system'];
 				expect(await tabThrough(page)).toEqual([...stops, ...fields, ...links, 'Add a Machine']);
 				await join(page, server, 'web-02');
 				await expect(button(page, 'Update the list')).toBeVisible();
@@ -144,6 +145,29 @@ for (const theme of ['light', 'dark']) {
 				await expectState(page, 'no match', 0);
 			});
 
+			test('WCAG 2.2 AA: each group, and an old kernel', async ({ page, server }) => {
+				const ended = { is_release_ended: true, restart: oldKernel };
+				const all = [
+					{ restart: restartOf({ needs: 'no_safe_restart', others: [longest] }) },
+					ended,
+					{ update_count: 3 },
+					{},
+					{ update_count: null },
+					{ state: 'no_data', finding_count: null }
+				] as const;
+				server.machines.all = all.map((_, place) => reportedAgo(machine(`web-${place}`), 1));
+				for (const [place, change] of all.entries())
+					server.machines.assessments.set(server.machines.all[place]!.id, assessment(change));
+				await page.goto('/machines');
+				await expect(rows(page)).toHaveCount(all.length);
+				await expectState(page, 'four groups', 0);
+				const second = server.machines.all[1]!;
+				server.machines.reports.set(second.id, report({ other_kernels: [longest, '6.8.0-71'] }));
+				await page.goto(`/machines/${second.id}`);
+				await expect(page.getByText('Other installed kernels')).toBeVisible();
+				await expectState(page, 'the Overview with an old kernel', 0);
+			});
+
 			test('WCAG 2.2 AA: the page of a Machine', async ({ page, server }) => {
 				const [first, second, third] = [machine('web-01'), machine(longest), machine('new')];
 				server.machines.all = [first, second, third];
@@ -159,7 +183,7 @@ for (const theme of ['light', 'dark']) {
 						package: longest,
 						architecture: 'amd64',
 						version: '1.0-0',
-						restart: { needs: 'reboot', services: ['systemd'], others: [longest] }
+						restart: restartOf({ needs: 'reboot', services: ['systemd'], others: [longest] })
 					}
 				];
 				server.machines.reports.set(first.id, report({ packages, not_assessed, old_versions }));

@@ -155,7 +155,7 @@ fn a_waiting_finding_needs_no_answer_for_the_installed_version() {
     assert!(failed().evaluate(&waiting).findings.is_empty());
 }
 
-/// Story 2.7 knows which kernel runs.
+/// For example in a container, where nobody knows which kernel runs.
 #[test]
 fn a_kernel_has_no_rule_for_unknown_uses() {
     let image = |version| ["linux-image-generic", version, "linux"];
@@ -163,6 +163,13 @@ fn a_kernel_has_no_rule_for_unknown_uses() {
     let new = Machine::default().with(image("2"), assessed(&[]));
     let found = new.with_unknown_uses().evaluate(&before.before());
     assert!(found.findings.is_empty());
+    // A tool with the source of a kernel is a package as each other one.
+    let tool = |version| ["linux-tools-common", version, "linux"];
+    let image = || Machine::default().with(image("1"), assessed(&[]));
+    let before = image().with(tool("1"), assessed(&["CVE-1"])).before();
+    let new = image().with(tool("2"), assessed(&[])).with_unknown_uses();
+    let expected = ["linux CVE-1 01 Installed: linux-tools-common 2 (old ?: )"];
+    assert_eq!(short(&new.evaluate(&before).findings), expected);
 }
 
 #[test]

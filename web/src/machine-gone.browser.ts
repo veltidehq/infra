@@ -194,7 +194,7 @@ test('an own removal moves no other row, also when another Machine changed its g
 	await detail(page).getByRole('button', { name: 'Confirm' }).click();
 	await expect(rows(page)).toHaveCount(2);
 	await expectSeen(line(page, '1 Machine changed'));
-	await expect(list(page).getByRole('heading', { level: 2 })).toHaveText(['Reporting 2']);
+	await expect(list(page).getByRole('heading', { level: 2 })).toHaveText(['Up to date 2']);
 });
 
 test('a revoked Machine that another person removes has the word Removed in its row', async ({

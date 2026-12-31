@@ -1,11 +1,14 @@
-<!-- The row of one Machine, with its last report, its end, its conflict, the question about it or the end of its release. -->
+<!-- The row of one Machine, with the most important of its conditions, or its last report. -->
 <script lang="ts">
 	import type { Machine } from '#lib/api/client.js';
 	import ListRow from '#lib/shell/ListRow.svelte';
 	import QuestionText from '#lib/shell/QuestionText.svelte';
 	import StaleText from '#lib/shell/StaleText.svelte';
 	import TroubleText from '#lib/shell/TroubleText.svelte';
+	import { restartInWords } from '#lib/restart-words.js';
 	import { agoInWords, dayAndTimeInWords, momentInWords, text } from '#lib/text.js';
+
+	import { groupOf, unknownOf } from './rows';
 
 	interface Props {
 		machine: Machine;
@@ -22,6 +25,15 @@
 	const ago = $derived(
 		machine.seconds_since_report === null ? undefined : agoInWords(machine.seconds_since_report)
 	);
+	/** Only a Machine in Not assessed says it, because each other group already says something else. */
+	const unknown = $derived(groupOf(machine) === 'notAssessed' ? unknownOf(machine) : undefined);
+	/** What a Machine that reports says in one line. */
+	const condition = $derived.by(() => {
+		const { restart } = machine.assessment;
+		if (restart) return restartInWords(restart);
+		if (!ago) return undefined;
+		return unknown ? `${words.unknown[unknown]}. ${words.lastReport(ago)}` : words.lastReport(ago);
+	});
 </script>
 
 {#snippet secondLine()}
@@ -45,10 +57,10 @@
 		<QuestionText words={words.isTheNew(olderName)} isCut />
 	{:else if !machine.is_reporting}
 		<StaleText words={ago ? words.notReporting(ago) : words.neverReported} />
-	{:else if ago && machine.assessment.is_release_ended}
-		<StaleText words={words.releaseEnded(ago)} />
-	{:else if ago}
-		{words.lastReport(ago)}
+	{:else if condition && machine.assessment.is_release_ended}
+		<StaleText words={`${words.releaseEnded}. ${condition}`} isCut />
+	{:else if condition}
+		<span class="block truncate">{condition}</span>
 	{:else}
 		{words.joinedOn}
 		<!-- HTML permits three digits after the second, and the API gives six. -->

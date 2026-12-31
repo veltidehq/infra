@@ -2,7 +2,7 @@
 import type { Page } from '@playwright/test';
 import { assessed, change, known } from './all-findings';
 import { type Server, countLimeButtons, expect, test } from './built-interface';
-import { assessment, finding, findings, waitingForRestart } from './findings';
+import { assessment, finding, findings, restartOf, waitingForRestart } from './findings';
 import { type Machine, machine, report } from './machines';
 import type { Restart } from '#lib/restart-words.js';
 import type { Report } from './reports';
@@ -19,7 +19,7 @@ const old = (
 	package: name,
 	architecture: 'amd64',
 	version,
-	restart: { needs: 'service_restart', services: [], others: [], ...restart }
+	restart: restartOf({ services: [], ...restart })
 });
 
 async function open(page: Page, server: Server, change: Partial<Report>): Promise<Machine> {
@@ -159,5 +159,5 @@ test('a CVE shows the Machines that only need a restart', async ({ page, server 
 	const changes = detail(page).getByRole('listitem');
 	await expect(changes.first()).toContainText('Restart needed');
 	await expect(changes.last()).toContainText('Open');
-	await expect(detail(page).getByText(/an old kernel can still run/)).toBeVisible();
+	await expect(detail(page).getByText(/does not say that it is fixed/)).toBeVisible();
 });

@@ -40,6 +40,7 @@ fn found(machine: u128, since: &str, packages: &[[&str; 2]], list: i64) -> Found
                 services: ["nginx".to_owned()].into(),
                 needs: Needs::ServiceRestart,
                 others: BTreeSet::new(),
+                is_old_kernel: false,
             },
         }),
         changed_from: None,
@@ -201,7 +202,7 @@ fn a_machine_that_only_needs_a_restart_has_no_other_step() {
             (&json!("restart_needed"), &json!("installed"))
         );
         assert_eq!(row["offered_versions"], json!([]));
-        let restart = json!({"needs": "service_restart", "services": ["nginx"], "others": []});
+        let restart = json!({"needs": "service_restart", "services": ["nginx"], "others": [], "is_old_kernel": false});
         assert_eq!(row["restart"], restart);
         assert_eq!(row["old_versions"], json!(["3.0-0"]));
     }

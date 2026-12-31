@@ -240,7 +240,7 @@ fn a_finding_that_needs_a_restart_says_what_to_restart() {
     assert_eq!(first["packages"], installed);
     assert_eq!(package["packages"], installed);
     assert_eq!(first["old_versions"], json!(["3.0-1", "3.0-2"]));
-    let both = json!({"needs": "no_safe_restart", "services": ["nginx"], "others": ["tool"]});
+    let both = json!({"needs": "no_safe_restart", "services": ["nginx"], "others": ["tool"], "is_old_kernel": false});
     assert_eq!(first["restart"], both);
     let second = &package["findings"][1];
     assert_eq!(second["old_versions"], json!(["3.0-2"]));

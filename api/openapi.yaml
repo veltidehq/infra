@@ -1288,7 +1288,7 @@ components:
           $ref: "#/components/schemas/Assessment"
     Assessment:
       type: object
-      required: [state, is_release_ended, finding_count, update_count, not_assessed]
+      required: [state, is_release_ended, finding_count, update_count, not_assessed, system, release, restart]
       properties:
         state:
           type: string
@@ -1323,6 +1323,17 @@ components:
               count:
                 type: integer
                 minimum: 1
+        system:
+          type: [string, "null"]
+          description: The `ID` of `os-release` at the last evaluation, for example `ubuntu`. `null` for a system that Infra does not support.
+        release:
+          type: [string, "null"]
+          description: The release as the vendor counts it, for example `24.04`. `null` when `system` is `null`.
+        restart:
+          $ref: "#/components/schemas/FindingRestart"
+          description: >-
+            What must restart so that the Machine uses no old kernel and no old version, also one without a Finding. `null` when nothing
+            must.
     MachineFindings:
       type: object
       required: [groups]
@@ -1805,11 +1816,11 @@ components:
       enum: [open, restart_needed]
       description: >-
         `open`: an installed package has the vulnerability. `restart_needed`: only an old version has it, which a process still uses after
-        an update, or nobody knows if a process uses it.
+        an update, or the kernel that runs until the next reboot, or nobody knows if a process uses it.
     FindingRestart:
       type: [object, "null"]
       description: What must restart so that the Finding ends. `null` when it is open. The names come from the Machine, so show them only as text.
-      required: [needs, services, others]
+      required: [needs, services, others, is_old_kernel]
       properties:
         needs:
           $ref: "#/components/schemas/RestartNeeds"
@@ -1823,6 +1834,9 @@ components:
           description: The names of the services and the processes that Infra cannot restart safely.
           items:
             type: string
+        is_old_kernel:
+          type: boolean
+          description: The kernel that runs is not the one of the next start. Then `needs` is `reboot`, and a reboot also ends each other use.
     OldVersionsInUse:
       type: array
       description: The old versions that a process still uses. Empty when the Finding is open, and also when nobody knows the version.
@@ -1831,7 +1845,7 @@ components:
     Restart:
       type: object
       description: What must restart so that no process uses an old version. The names come from the Machine, so show them only as text.
-      required: [needs, services, others]
+      required: [needs, services, others, is_old_kernel]
       properties:
         needs:
           $ref: "#/components/schemas/RestartNeeds"
@@ -1845,6 +1859,9 @@ components:
           description: The names of the services and the processes that Infra cannot restart safely.
           items:
             type: string
+        is_old_kernel:
+          type: boolean
+          description: The kernel that runs is not the one of the next start. Then `needs` is `reboot`, and a reboot also ends each other use.
     RestartNeeds:
       type: string
       enum: [service_restart, no_safe_restart, reboot, unknown]
@@ -1856,7 +1873,7 @@ components:
       type: string
       enum: [installed, available, held, not_in_sources, not_released, refused]
       description: >-
-        `installed`: only a process still uses the old version, so the state is `restart_needed`. `available`: an offered version of each package does not have the vulnerability. For a kernel, one version is sufficient, also
+        `installed`: only a process or the running kernel still has the old version, so the state is `restart_needed`. `available`: an offered version of each package does not have the vulnerability. For a kernel, one version is sufficient, also
         an installed one. `held`: so it is, but somebody held a package. `not_in_sources`: the vendor has a fix, and the package
         sources of the Machine do not offer it. `not_released`: the vendor has no fix. `refused`: the vendor will not fix it.
     FindingPage:
@@ -1945,7 +1962,7 @@ components:
           type: [object, "null"]
           description: >-
             The last good report. `null` before the first one. Each text in it comes from the Machine: show it only as text.
-          required: [reported_at, agent_version, system, boot_id, running_kernel, next_kernel, virtual_machines, managed_node, repository_version, cannot_update, services, packages, snaps, old_versions, gaps, not_assessed]
+          required: [reported_at, agent_version, system, boot_id, running_kernel, next_kernel, other_kernels, virtual_machines, managed_node, repository_version, cannot_update, services, packages, snaps, old_versions, gaps, not_assessed]
           properties:
             reported_at:
               type: string
@@ -1978,6 +1995,13 @@ components:
             next_kernel:
               type: [string, "null"]
               description: The kernel that the next start uses. When it is `null`, `gaps` has its reason. So it is for each part here that can be `null`.
+            other_kernels:
+              type: array
+              description: >-
+                Each other installed kernel. Infra does not count them, because they do not run. Empty when neither the running kernel nor the
+                next one is an installed package.
+              items:
+                type: string
             virtual_machines:
               type: integer
               minimum: 0

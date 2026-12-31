@@ -1,7 +1,16 @@
 // Tests of the groups, the filter, its address and the changes of the list of Machines.
 import { expect, test } from 'vitest';
 import type { Machine } from '#lib/api/client.js';
-import { type Filter, STATES, changesOf, fits, groupsOf, queryOf, readFilter } from './rows';
+import {
+	type Filter,
+	STATES,
+	changesOf,
+	fits,
+	groupsOf,
+	queryOf,
+	readFilter,
+	unknownOf
+} from './rows';
 
 const all: Filter = { state: 'all', search: '' };
 const machine = (name: string, is_reporting = true): Machine => ({
@@ -19,54 +28,101 @@ const machine = (name: string, is_reporting = true): Machine => ({
 		is_release_ended: false,
 		finding_count: 0,
 		update_count: 0,
-		not_assessed: []
+		not_assessed: [],
+		system: 'ubuntu',
+		release: '24.04',
+		restart: null
 	}
 });
+type Assessment = Machine['assessment'];
+const assessed = (one: Machine, change: Partial<Assessment>): Machine => ({
+	...one,
+	assessment: { ...one.assessment, ...change }
+});
+const kernel: Assessment['restart'] = {
+	needs: 'reboot',
+	services: [],
+	others: [],
+	is_old_kernel: true
+};
+const statesOf = (one: Machine) => STATES.filter((state) => fits(one, { ...all, state }));
 const list = [machine('web-01'), machine('DB-01', false), machine('web-02', false), machine('app')];
 const names = (filter: Filter) =>
 	groupsOf(list, filter).map(({ group, rows }) => [group, ...rows.map(({ name }) => name)]);
 
-test('To check is before Reporting, and an empty group is hidden', () => {
+test('a Machine is only in the first group that fits, and an empty group is hidden', () => {
 	const toCheck = ['toCheck', 'DB-01', 'web-02'];
-	const reporting = ['reporting', 'web-01', 'app'];
-	expect(names(all)).toEqual([toCheck, reporting]);
+	const upToDate = ['upToDate', 'web-01', 'app'];
+	expect(names(all)).toEqual([toCheck, upToDate]);
 	expect(names({ ...all, state: 'to-check' })).toEqual([toCheck]);
 	expect(names({ ...all, state: 'not-reporting' })).toEqual([toCheck]);
-	expect(names({ ...all, state: 'reporting' })).toEqual([reporting]);
-	expect(names({ ...all, search: 'app' })).toEqual([['reporting', 'app']]);
+	expect(names({ ...all, state: 'reporting' })).toEqual([upToDate]);
+	expect(names({ ...all, search: 'app' })).toEqual([['upToDate', 'app']]);
 	expect(names({ ...all, search: 'nothing' })).toEqual([]);
 });
 
-test('a Machine without an assessed package is in Not assessed, and never looks good', () => {
+test('each condition gives a group in this order, and the filter also finds the later ones', () => {
+	const everything = { restart: kernel, update_count: 2 };
+	const machines = [
+		assessed(machine('unknown'), { update_count: null }),
+		machine('good'),
+		assessed(machine('updates'), { update_count: 1 }),
+		assessed(machine('restart'), everything),
+		assessed(machine('silent', false), { ...everything, is_release_ended: true })
+	];
+	const groups = groupsOf(machines, all).map(({ group, rows }) => [group, rows[0]?.name]);
+	expect(groups).toEqual([
+		['toCheck', 'silent'],
+		['restartNeeded', 'restart'],
+		['updatesAvailable', 'updates'],
+		['upToDate', 'good'],
+		['notAssessed', 'unknown']
+	]);
+	const conditions = ['restart-needed', 'updates-available'];
+	expect(machines.map((one) => statesOf(one).slice(1))).toEqual([
+		['reporting', 'not-assessed'],
+		['reporting', 'up-to-date'],
+		['reporting', 'updates-available'],
+		['reporting', ...conditions],
+		['to-check', 'not-reporting', ...conditions, 'end-of-life']
+	]);
+	// A new kernel moves the Machine, and another process with an old version does not.
+	const [, good, , restart] = machines;
+	expect(changesOf([good!], [assessed(good!, { restart: kernel })], all).moved).toBe(1);
+	const other = assessed(restart!, { restart: { ...kernel, services: ['nginx'] } });
+	expect(changesOf([restart!], [other], all).moved).toBe(0);
+});
+
+test('a Machine about which something is unknown is in Not assessed, and never looks good', () => {
 	const known = machine('web-05');
-	const one = (state: Machine['assessment']['state'], change: Partial<Machine> = {}): Machine => ({
-		...known,
-		...change,
-		assessment: { ...known.assessment, state, finding_count: null }
-	});
-	for (const state of ['no_data', 'no_packages'] as const) {
-		const unknown = one(state);
-		const statesOf = STATES.filter((state) => fits(unknown, { ...all, state }));
-		expect(statesOf).toEqual(['all', 'reporting', 'not-assessed']);
+	for (const [change, reason] of [
+		[{ state: 'waiting', update_count: null }, 'waiting'],
+		[{ state: 'no_data' }, 'no_data'],
+		[{ state: 'no_packages', update_count: null }, 'no_packages'],
+		[{ update_count: null }, 'no_updates']
+	] as const) {
+		const unknown = assessed(known, change);
+		expect(unknownOf(unknown)).toBe(reason);
+		expect(statesOf(unknown)).toEqual(['all', 'reporting', 'not-assessed']);
 		expect(groupsOf([unknown, known], all)).toEqual([
-			{ group: 'reporting', rows: [known] },
+			{ group: 'upToDate', rows: [known] },
 			{ group: 'notAssessed', rows: [unknown] }
 		]);
-		expect(changesOf([one('waiting')], [unknown], all).moved).toBe(1);
-		// A Machine is only in the first group that fits.
-		const silent = one(state, { is_reporting: false });
+		expect(changesOf([known], [unknown], all).moved).toBe(1);
+		const silent = { ...unknown, is_reporting: false };
 		expect(groupsOf([silent], all)).toEqual([{ group: 'toCheck', rows: [silent] }]);
 		expect(fits(silent, { ...all, state: 'not-assessed' })).toBe(true);
 	}
-	// The first match still runs, and nobody knows its end.
-	expect(groupsOf([one('waiting')], all)[0]?.group).toBe('reporting');
-	expect(fits(one('waiting'), { ...all, state: 'not-assessed' })).toBe(false);
+	expect(unknownOf(known)).toBeUndefined();
+	// Its updates are known without vulnerability data too.
+	const offered = assessed(known, { state: 'no_data', update_count: 3 });
+	expect(groupsOf([offered], all)[0]?.group).toBe('updatesAvailable');
+	expect(statesOf(offered)).toEqual(['all', 'reporting', 'updates-available', 'not-assessed']);
 });
 
 test('a revoked Machine is in To check and in Not reporting', () => {
 	const revoked = { ...machine('web-03', false), revoked_at: '2026-03-10T09:12:00.123456Z' };
-	const statesOf = STATES.filter((state) => fits(revoked, { ...all, state }));
-	expect(statesOf).toEqual(['all', 'to-check', 'not-reporting']);
+	expect(statesOf(revoked)).toEqual(['all', 'to-check', 'not-reporting', 'up-to-date']);
 	expect(groupsOf([revoked], all)).toEqual([{ group: 'toCheck', rows: [revoked] }]);
 });
 
@@ -74,9 +130,13 @@ test('a Machine in conflict is in To check, also while it still counts as report
 	for (const is_reporting of [true, false]) {
 		const conflict_since = '2026-03-10T09:12:00.123456Z';
 		const one = { ...machine('web-03', is_reporting), conflict_since };
-		const statesOf = STATES.filter((state) => fits(one, { ...all, state }));
 		// There is no state of its own for a conflict.
-		expect(statesOf).toEqual(['all', 'to-check', is_reporting ? 'reporting' : 'not-reporting']);
+		expect(statesOf(one)).toEqual([
+			'all',
+			'to-check',
+			is_reporting ? 'reporting' : 'not-reporting',
+			'up-to-date'
+		]);
 		expect(groupsOf([one], all)).toEqual([{ group: 'toCheck', rows: [one] }]);
 		const moved = is_reporting ? 1 : 0;
 		const before = [machine('web-03', is_reporting)];
@@ -87,11 +147,10 @@ test('a Machine in conflict is in To check, also while it still counts as report
 test('a Machine with an open question is in To check, and the old one is not', () => {
 	const old = machine('web-09');
 	const one = { ...machine('web-10'), possible_replacement_of: old.id };
-	const statesOf = STATES.filter((state) => fits(one, { ...all, state }));
-	expect(statesOf).toEqual(['all', 'to-check', 'reporting']);
+	expect(statesOf(one)).toEqual(['all', 'to-check', 'reporting', 'up-to-date']);
 	expect(groupsOf([old, one], all)).toEqual([
 		{ group: 'toCheck', rows: [one] },
-		{ group: 'reporting', rows: [old] }
+		{ group: 'upToDate', rows: [old] }
 	]);
 	const moved = { joined: 0, moved: 1, removed: 0 };
 	expect(changesOf([machine('web-10')], [one], all)).toEqual(moved);
@@ -103,13 +162,25 @@ test('a search finds a part of a name, without capitals and spaces around it', (
 	expect(found(' WEB ')).toHaveLength(2);
 	expect(found('db-')).toHaveLength(1);
 	expect(found('  ')).toHaveLength(4);
-	expect(found('.')).toHaveLength(0);
+	expect(found('!')).toHaveLength(0);
+});
+
+test('a search finds a system by its words', () => {
+	const rocky = assessed(machine('web-01'), { system: 'rocky', release: '9' });
+	const unknown = assessed(machine('web-02'), { system: null, release: null });
+	const found = (search: string) =>
+		[rocky, unknown, machine('app')].filter((one) => fits(one, { ...all, search }));
+	expect(found('rocky linux 9')).toEqual([rocky]);
+	expect(found(' UBUNTU').map(({ name }) => name)).toEqual(['app']);
+	expect(found('24.04').map(({ name }) => name)).toEqual(['app']);
+	expect(found('null')).toEqual([]);
+	expect(found('web')).toHaveLength(2);
 });
 
 test('the filter goes through its address, and an unknown state means All', () => {
 	const read = (query: string) => readFilter(new URLSearchParams(query));
 	expect(queryOf(all)).toBe('');
-	for (const state of ['to-check', 'reporting', 'not-reporting', 'not-assessed'] as const) {
+	for (const state of STATES.slice(1)) {
 		expect(queryOf({ state, search: '' })).toBe(`state=${state}`);
 		expect(read(`state=${state}`)).toEqual({ state, search: '' });
 	}

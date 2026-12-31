@@ -1,6 +1,7 @@
 // Browser tests: the page Machines says that Infra has no Vulnerability Data, and never looks as if all is good.
 import type { Page } from '@playwright/test';
 import { type Server, administrator, answers, expect, expectSeen, test } from './built-interface';
+import { assessment } from './findings';
 import { NOW } from './join-proofs';
 import { letTimePass, machine, report, reportedAgo } from './machines';
 import { DAY, activeSince } from './vulnerability-data';
@@ -19,6 +20,9 @@ const top = async (page: Page) => (await rows(page).first().boundingBox())?.y ??
 
 async function open(page: Page, server: Server, hasMachines = true) {
 	if (hasMachines) server.machines.all = [reportedAgo(machine('web-01'), 1), machine('web-02')];
+	// The real server gives no other answer without data.
+	const noData = assessment({ state: 'no_data', finding_count: null });
+	for (const { id } of server.machines.all.slice(0, 1)) server.machines.assessments.set(id, noData);
 	await page.clock.install({ time: Date.parse(NOW) });
 	await page.goto('/machines');
 }
@@ -33,10 +37,10 @@ for (const width of [1440, 1023, 320]) {
 		await open(page, server);
 		await expect(rows(page)).toHaveCount(2);
 		await expectSeen(missing(page));
-		// No zeros and no all-clear.
-		await expect(list(page).getByText(/\b0\b|no vulnerabilities|up to date|all good/i)).toHaveCount(
-			0
-		);
+		// No zeros and no all-clear. Only the filter has the word for a good state.
+		const good = list(page).getByText(/\b0\b|no vulnerabilities|up to date|all good/i);
+		await expect(good.and(page.locator(':not(option)'))).toHaveCount(0);
+		await expect(rows(page).first()).toContainText('No vulnerability data. Last report 1 h ago');
 		await link(page).click();
 		await expect(page).toHaveURL('/settings/vulnerability-data');
 		await expectSeen(page.locator('main').getByText('The first check runs now.'));

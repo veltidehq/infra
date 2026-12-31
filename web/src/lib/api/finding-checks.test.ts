@@ -26,7 +26,12 @@ const finding = {
 	restart: null,
 	old_versions: []
 };
-const restart = { needs: 'service_restart', services: ['nginx'], others: [] };
+const restart = {
+	needs: 'service_restart',
+	services: ['nginx'],
+	others: [],
+	is_old_kernel: false
+};
 const waiting = {
 	...finding,
 	fix: 'installed',
@@ -57,7 +62,10 @@ const assessment = {
 	is_release_ended: false,
 	finding_count: 2317,
 	update_count: null,
-	not_assessed: [{ reason: 'match_failed', count: 1 }]
+	not_assessed: [{ reason: 'match_failed', count: 1 }],
+	system: 'ubuntu',
+	release: '24.04',
+	restart: null
 };
 const update = {
 	name: 'openssl',
@@ -73,6 +81,7 @@ const updates = { updates: [update], missing: null, lists_from: null, are_lists_
 
 test('each good answer is taken', () => {
 	expect(isAssessment(assessment)).toBe(true);
+	expect(isAssessment({ ...assessment, system: null, release: null, restart })).toBe(true);
 	expect(isMachineFindings({ groups: [] })).toBe(true);
 	expect(isMachineFindings(answerWith({}))).toBe(true);
 	expect(isMachineFindings(answerWith({ findings: null, count: 11 }))).toBe(true);
@@ -89,7 +98,12 @@ test.each([
 	['finding_count', -1],
 	['update_count', '3'],
 	['not_assessed', [{ reason: 'later', count: 1 }]],
-	['not_assessed', undefined]
+	['not_assessed', undefined],
+	['system', undefined],
+	['release', 24],
+	// A missing one is not "nothing must start again".
+	['restart', undefined],
+	['restart', { ...restart, is_old_kernel: undefined }]
 ])('an assessment with a wrong %s is refused', (field, value) => {
 	expect(isAssessment({ ...assessment, [field]: value })).toBe(false);
 });
@@ -136,7 +150,8 @@ test('a Finding that needs a restart says which one', () => {
 		null,
 		{ ...restart, needs: 'later' },
 		{ ...restart, services: null },
-		{ ...restart, others: [7] }
+		{ ...restart, others: [7] },
+		{ ...restart, is_old_kernel: 'no' }
 	])
 		expect(isTaken({ restart: wrong }), JSON.stringify(wrong)).toBe(false);
 });

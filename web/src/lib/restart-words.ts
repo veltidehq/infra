@@ -15,7 +15,12 @@ function namesInWords(names: string[], hasAll: boolean): string {
 }
 
 /** What a person must do. The Server decided it, and this only says it. `hasAll`: with each name, for the one place that has them all. */
-export function restartInWords({ needs, services, others }: Restart, hasAll = false): string {
+export function restartInWords(
+	{ needs, services, others, is_old_kernel }: Restart,
+	hasAll = false
+): string {
+	// A reboot also ends each other use, so the names say nothing more.
+	if (is_old_kernel) return 'Reboot: the old kernel still runs';
 	if (needs === 'unknown') return 'Infra does not know which processes still use the old version';
 	const restart = services.length ? `Restart ${namesInWords(services, hasAll)}` : '';
 	if (needs === 'service_restart') return restart;

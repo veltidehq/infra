@@ -55,6 +55,7 @@ fn facts() -> Facts {
         },
         boot_id: "a boot".to_owned(),
         running_kernel: "6.8.0-1".to_owned(),
+        running_kernel_version: Some("6.8.0-1.1".to_owned()),
         next_kernel: Fact::Known("6.8.0-2".to_owned()),
         virtual_machines: 2,
         managed_node: Some(ManagedNode::Eks),
@@ -226,6 +227,25 @@ fn a_missing_part_is_null_and_has_its_reason() {
     assert_eq!(report["running_kernel"], "6.8.0-1");
 }
 
+/// The kernel has its own place on the page, and a process that uses one of its files says nothing about it.
+#[test]
+fn the_other_installed_kernels_are_information() {
+    let mut facts = facts();
+    let images = ["1", "2", "3"].map(|number| {
+        let name = format!("linux-image-6.8.0-{number}");
+        infra_protocol::Package {
+            version: format!("6.8.0-{number}.1"),
+            ..package(&name, "amd64", &["Ubuntu"])
+        }
+    });
+    facts.packages = Fact::Known(images.to_vec());
+    facts.old_versions = Fact::Known(vec![old("linux-image-6.8.0-2", Some("0"), None)]);
+    let answer = answer(facts);
+    let report = &answer["report"];
+    assert_eq!(report["other_kernels"], json!(["6.8.0-3"]));
+    assert_eq!(report["old_versions"], json!([]));
+}
+
 #[test]
 fn each_old_version_has_what_it_needs() {
     let answer = answer(facts());
@@ -234,17 +254,17 @@ fn each_old_version_has_what_it_needs() {
         row(
             "docker",
             None,
-            json!({"needs": "no_safe_restart", "services": [], "others": ["a process"]})
+            json!({"needs": "no_safe_restart", "services": [], "others": ["a process"], "is_old_kernel": false})
         ),
         row(
             "libc6",
             Some("0"),
-            json!({"needs": "reboot", "services": ["cron"], "others": ["a process"]})
+            json!({"needs": "reboot", "services": ["cron"], "others": ["a process"], "is_old_kernel": false})
         ),
         row(
             "nginx",
             None,
-            json!({"needs": "service_restart", "services": ["nginx"], "others": []})
+            json!({"needs": "service_restart", "services": ["nginx"], "others": [], "is_old_kernel": false})
         ),
     ]);
     assert_eq!(answer["report"]["old_versions"], expected);

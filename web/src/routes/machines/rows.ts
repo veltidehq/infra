@@ -1,8 +1,19 @@
 // Which Machines the list shows, in which group, and what changed since the person opened or updated it.
 import type { Machine } from '#lib/api/client.js';
+import { systemInWords } from '#lib/finding-words.js';
 import { needsCheck } from '#lib/needs-check.js';
 
-export const STATES = ['all', 'to-check', 'reporting', 'not-reporting', 'not-assessed'] as const;
+export const STATES = [
+	'all',
+	'to-check',
+	'reporting',
+	'not-reporting',
+	'restart-needed',
+	'updates-available',
+	'up-to-date',
+	'not-assessed',
+	'end-of-life'
+] as const;
 export type State = (typeof STATES)[number];
 
 export interface Filter {
@@ -11,36 +22,55 @@ export interface Filter {
 	search: string;
 }
 
-export const GROUPS = ['toCheck', 'reporting', 'notAssessed'] as const;
+export const GROUPS = [
+	'toCheck',
+	'restartNeeded',
+	'updatesAvailable',
+	'upToDate',
+	'notAssessed'
+] as const;
 export type Group = (typeof GROUPS)[number];
 
-/** No package has an answer. A Machine whose first match still runs is not one of them. */
-const isNotAssessed = ({ assessment: { state } }: Machine): boolean =>
-	state === 'no_data' || state === 'no_packages';
+/** The first of these that is true gives the group of a Machine. Each one alone is a state of the filter. */
+const needsRestart = ({ assessment }: Machine) => assessment.restart !== null;
+const hasUpdates = ({ assessment }: Machine) => (assessment.update_count ?? 0) > 0;
+/** Why nobody can say that a Machine is up to date. Unknown is never good. */
+export function unknownOf({ assessment }: Machine): Unknown | undefined {
+	if (assessment.state !== 'assessed') return assessment.state;
+	return assessment.update_count === null ? 'no_updates' : undefined;
+}
+export type Unknown = Exclude<Machine['assessment']['state'], 'assessed'> | 'no_updates';
+const isUpToDate = (machine: Machine) => !unknownOf(machine) && !hasUpdates(machine);
 
-function groupOf(machine: Machine): Group {
+export function groupOf(machine: Machine): Group {
 	if (needsCheck(machine)) return 'toCheck';
-	return isNotAssessed(machine) ? 'notAssessed' : 'reporting';
+	if (needsRestart(machine)) return 'restartNeeded';
+	if (hasUpdates(machine)) return 'updatesAvailable';
+	return isUpToDate(machine) ? 'upToDate' : 'notAssessed';
 }
 
-function isInState(machine: Machine, state: State): boolean {
-	switch (state) {
-		case 'all':
-			return true;
-		case 'to-check':
-			return needsCheck(machine);
-		case 'reporting':
-			return machine.is_reporting;
-		case 'not-reporting':
-			return !machine.is_reporting;
-		case 'not-assessed':
-			return isNotAssessed(machine);
-	}
+/** Also true for a Machine that is in an earlier group. */
+const conditions: Record<State, (machine: Machine) => boolean> = {
+	all: () => true,
+	'to-check': needsCheck,
+	reporting: ({ is_reporting }) => is_reporting,
+	'not-reporting': ({ is_reporting }) => !is_reporting,
+	'restart-needed': needsRestart,
+	'updates-available': hasUpdates,
+	'up-to-date': isUpToDate,
+	'not-assessed': (machine) => unknownOf(machine) !== undefined,
+	'end-of-life': ({ assessment }) => assessment.is_release_ended
+};
+
+/** The texts in which a search looks. */
+function textsOf({ name, assessment: { system, release } }: Machine): string[] {
+	return system !== null && release !== null ? [name, systemInWords(system, release)] : [name];
 }
 
 export function fits(machine: Machine, { state, search }: Filter): boolean {
-	const isFound = machine.name.toLowerCase().includes(search.trim().toLowerCase());
-	return isFound && isInState(machine, state);
+	const wanted = search.trim().toLowerCase();
+	const isFound = textsOf(machine).some((text) => text.toLowerCase().includes(wanted));
+	return isFound && conditions[state](machine);
 }
 
 /** The groups that have a Machine. In each one, the first that joined is first, as in `machines`. */

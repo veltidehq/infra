@@ -121,7 +121,10 @@ const machine = {
 		is_release_ended: false,
 		finding_count: null,
 		update_count: null,
-		not_assessed: []
+		not_assessed: [],
+		system: null,
+		release: null,
+		restart: null
 	}
 };
 const silent = {
@@ -193,6 +196,7 @@ const report = {
 	boot_id: 'a boot',
 	running_kernel: '6.8.0-1',
 	next_kernel: '6.8.0-2',
+	other_kernels: ['6.8.0-0'],
 	virtual_machines: 0,
 	managed_node: null,
 	repository_version: null,
@@ -205,7 +209,7 @@ const report = {
 			package: 'libssl3t64',
 			architecture: 'amd64',
 			version: null,
-			restart: { needs: 'service_restart', services: ['nginx'], others: [] }
+			restart: { needs: 'service_restart', services: ['nginx'], others: [], is_old_kernel: false }
 		}
 	],
 	gaps: [{ part: 'updates', reason: 'no_package_lists' }],
@@ -244,6 +248,8 @@ test.each([
 	['boot_id', 1],
 	['running_kernel', null],
 	['next_kernel', undefined],
+	['other_kernels', undefined],
+	['other_kernels', [6]],
 	['virtual_machines', '2'],
 	['managed_node', 'later'],
 	['system', { ...report.system, is_image_based: undefined }],

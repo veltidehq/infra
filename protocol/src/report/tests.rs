@@ -20,6 +20,7 @@ fn report() -> Value {
                 "is_image_based": true},
             "boot_id": "a boot",
             "running_kernel": "6.8.0-1",
+            "running_kernel_version": "6.8.0-1.1",
             "next_kernel": {"state": "known", "value": "6.8.0-2"},
             "virtual_machines": 2,
             "managed_node": "eks",
@@ -110,6 +111,7 @@ fn a_report_has_only_these_fields() {
         ".facts.packages.value[].version",
         ".facts.repository_version",
         ".facts.running_kernel",
+        ".facts.running_kernel_version",
         ".facts.services.state",
         ".facts.services.value[].name",
         ".facts.services.value[].state",
@@ -207,6 +209,7 @@ fn a_report_of_an_older_agent_stays_readable() {
     let mut older = report();
     for (place, field) in [
         ("/facts/system", "is_image_based"),
+        ("/facts", "running_kernel_version"),
         ("/facts", "repository_version"),
         ("/facts", "package_lists_published_at"),
         ("/facts", "old_versions"),
@@ -223,6 +226,7 @@ fn a_report_of_an_older_agent_stays_readable() {
     let read = read_report(&older).unwrap();
     assert!(read.is_permitted());
     assert!(!read.facts.system.is_image_based);
+    assert_eq!(read.facts.running_kernel_version, None);
     assert_eq!(read.facts.repository_version, None);
     assert_eq!(read.facts.package_lists_published_at, None);
     // Not an empty list, which would say that no process uses an old version.
@@ -252,6 +256,7 @@ fn each_text_and_each_list_has_its_limits() {
         "/agent_version",
         "/facts/boot_id",
         "/facts/running_kernel",
+        "/facts/running_kernel_version",
         "/facts/next_kernel/value",
         "/facts/repository_version",
         "/facts/packages/value/0/module_stream",
@@ -282,7 +287,7 @@ fn each_text_and_each_list_has_its_limits() {
         }
     }
     // Each text of the closed list, without the words of an enum.
-    assert_eq!(texts, 35);
+    assert_eq!(texts, 36);
 
     for part in ["services", "packages", "updates", "snaps", "old_versions"] {
         let place = format!("/facts/{part}/value");

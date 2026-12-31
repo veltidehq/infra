@@ -34,6 +34,7 @@ export function report(change: Partial<Report> = {}): Report {
 		boot_id: '337a9d79-6201-46d3-a4f3-c66113d57a95',
 		running_kernel: '6.8.0-88-generic',
 		next_kernel: '6.8.0-90-generic',
+		other_kernels: [],
 		virtual_machines: 0,
 		managed_node: null,
 		repository_version: null,

@@ -7,6 +7,7 @@ import { done, refusals } from './server-answers';
 
 type Schemas = components['schemas'];
 export type Assessment = Schemas['Assessment'];
+type Restart = Schemas['Restart'];
 export type Finding = Schemas['Finding'];
 export type Group = Schemas['FindingGroup'];
 export type PackageFindings = Schemas['PackageFindings'];
@@ -22,10 +23,30 @@ export const assessment = (change: Partial<Assessment> = {}): Assessment => ({
 	finding_count: 0,
 	update_count: 0,
 	not_assessed: [],
+	system: 'ubuntu',
+	release: '24.04',
+	restart: null,
 	...change
 });
 
-export const waiting = assessment({ state: 'waiting', finding_count: null, update_count: null });
+/** What must restart, which is only `nginx` without a change. */
+export const restartOf = (change: Partial<Restart> = {}): Restart => ({
+	needs: 'service_restart',
+	services: ['nginx'],
+	others: [],
+	is_old_kernel: false,
+	...change
+});
+
+export const oldKernel = restartOf({ needs: 'reboot', services: [], is_old_kernel: true });
+
+export const waiting = assessment({
+	state: 'waiting',
+	finding_count: null,
+	update_count: null,
+	system: null,
+	release: null
+});
 
 export const finding = (id: string, change: Partial<Finding> = {}): Finding => ({
 	id,
@@ -51,7 +72,7 @@ export const waitingForRestart = (
 		fix: 'installed',
 		state: 'restart_needed',
 		packages: [{ name: 'openssl', version: '3.0.13-0ubuntu3.7', architecture: 'amd64' }],
-		restart: { needs: 'service_restart', services: ['nginx'], others: [], ...restart },
+		restart: restartOf(restart),
 		old_versions: ['3.0.13-0ubuntu3'],
 		...change
 	});

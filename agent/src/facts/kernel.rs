@@ -1,4 +1,5 @@
 //! Which kernel the next start of this Machine uses: from `grubby`, from the boot menu of GRUB or from the link of the system.
+//! And the version of the package of the running one, from the kernel itself.
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -24,6 +25,9 @@ const MENU: &str = "/boot/grub/grub.cfg";
 const CHOICES: &str = "/boot/grub/grubenv";
 const LINKS: [&str; 2] = ["/boot/vmlinuz", "/vmlinuz"];
 const FILE: &str = "vmlinuz-";
+/// Only a kernel of Ubuntu has it.
+const SIGNATURE: &str = "/proc/version_signature";
+const BUILD: &str = "/proc/sys/kernel/version";
 
 pub async fn next() -> Fact<String> {
     match read_from(GRUBBY, &DEFAULT).await {
@@ -38,6 +42,30 @@ pub async fn next() -> Fact<String> {
         Ok(_) | Err(Error::Absent) => of_files(),
         Err(Error::Failed) => Fact::Unknown(Reason::Failed),
     }
+}
+
+/// NOTE: a new build can have the same name, and then only this version says that the old one still runs.
+pub fn running_version(running: &str) -> Option<String> {
+    let text = |path| text_of(path).ok().flatten();
+    let of_ubuntu = text(SIGNATURE).and_then(|text| of_signature(&text, running));
+    let version = of_ubuntu.or_else(|| text(BUILD).and_then(|text| of_build(&text)));
+    version.map(|version| clean(&version))
+}
+
+/// For example `Ubuntu 7.0.0-48.48-generic 7.0.14`, whose second word ends as the name of the running kernel.
+fn of_signature(signature: &str, running: &str) -> Option<String> {
+    let mut words = signature.split_whitespace();
+    let version = words.nth(1).filter(|_| signature.starts_with("Ubuntu "))?;
+    let flavour = running.splitn(3, '-').nth(2)?;
+    let version = version.strip_suffix(flavour)?.strip_suffix('-')?;
+    Some(version.to_owned())
+}
+
+/// For example `#1 SMP PREEMPT_DYNAMIC Debian 6.12.57-1 (2025-11-05)`.
+fn of_build(build: &str) -> Option<String> {
+    let mut words = build.split_whitespace();
+    words.find(|word| *word == "Debian")?;
+    words.next().map(str::to_owned)
 }
 
 /// NOTE: `grubby` knows the choice for each start, and not the one for only the next start.
@@ -204,6 +232,46 @@ submenu 'Advanced options for Ubuntu' {
         assert_eq!(of_grubby(file, Some(MENU), saved), own_choice);
         for file in ["/boot/my-kernel", "/boot/vmlinuz-0-rescue-337a9d79620146d3"] {
             assert_eq!(of_grubby(file, menu, saved), own_choice, "{file}");
+        }
+    }
+
+    #[test]
+    fn a_kernel_of_ubuntu_or_debian_says_the_version_of_its_package() {
+        let ubuntu = |signature, running| of_signature(signature, running);
+        for (signature, running, expected) in [
+            (
+                "Ubuntu 7.0.0-48.48-generic 7.0.14\n",
+                "7.0.0-48-generic",
+                "7.0.0-48.48",
+            ),
+            (
+                "Ubuntu 6.8.0-163.163~22.04.1-generic-64k 6.8.12",
+                "6.8.0-163-generic-64k",
+                "6.8.0-163.163~22.04.1",
+            ),
+        ] {
+            assert_eq!(ubuntu(signature, running).as_deref(), Some(expected));
+        }
+        for (signature, running) in [
+            ("", "7.0.0-48-generic"),
+            ("Ubuntu", "7.0.0-48-generic"),
+            ("Ubuntu 7.0.0-48.48-generic 7.0.14", "7.0.0-48-aws"),
+            ("Ubuntu 7.0.0-48.48-generic 7.0.14", "my-kernel"),
+            ("Other 7.0.0-48.48-generic 7.0.14", "7.0.0-48-generic"),
+        ] {
+            assert_eq!(ubuntu(signature, running), None, "{signature} {running}");
+        }
+
+        let debian = "#1 SMP PREEMPT_DYNAMIC Debian 6.12.57-1 (2025-11-05)\n";
+        assert_eq!(of_build(debian).as_deref(), Some("6.12.57-1"));
+        let backport = "#1 SMP Debian 6.16.3-1~bpo13+1 (2025-09-21)";
+        assert_eq!(of_build(backport).as_deref(), Some("6.16.3-1~bpo13+1"));
+        for other in [
+            "#48-Ubuntu SMP PREEMPT_DYNAMIC Wed Dec  2 13:12:37 UTC 2026",
+            "#1 SMP PREEMPT_DYNAMIC Fri Nov 14 2025",
+            "#1 SMP Debian",
+        ] {
+            assert_eq!(of_build(other), None, "{other}");
         }
     }
 

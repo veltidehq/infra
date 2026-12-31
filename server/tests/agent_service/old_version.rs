@@ -49,7 +49,7 @@ async fn container_an_agent_reports_the_process_that_uses_an_old_version() -> Te
     let expected = json!([{"package": "used-package", "architecture": "all", "version": null, "process": "used",
         "service": null, "runs_virtual_machines": false, "is_first_process": false}]);
     assert_eq!(facts["old_versions"]["value"], expected);
-    let restart = json!({"needs": "no_safe_restart", "services": [], "others": ["used"]});
+    let restart = json!({"needs": "no_safe_restart", "services": [], "others": ["used"], "is_old_kernel": false});
     let expected = json!([{"package": "used-package", "architecture": "all", "version": null, "restart": restart}]);
     assert_eq!(report["old_versions"], expected);
 
