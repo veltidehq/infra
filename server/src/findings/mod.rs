@@ -23,6 +23,7 @@ mod restarts;
 mod rows;
 mod saved;
 mod short_lists;
+mod silent;
 mod turns;
 mod vulnerability;
 

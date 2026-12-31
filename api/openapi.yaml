@@ -1741,7 +1741,9 @@ components:
         new_state:
           type: [string, "null"]
           enum: [open, restart_needed, null]
-          description: "`null` when a match did not find it any more. This does not say that it is fixed."
+          description: >-
+            `null` when a match did not find it any more, or when no process uses the old version any more. This does not say that it is
+            fixed.
         cause:
           type: string
           enum: [outside_infra, new_data]

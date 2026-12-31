@@ -40,6 +40,13 @@ test('each need has its sentence with the names', () => {
 		expect(restartInWords(one)).toBe(words);
 });
 
+test('one place has all names', () => {
+	const many = restart('no_safe_restart', ['a', 'b', 'c', 'd'], ['e', 'f', 'g', 'h']);
+	expect(restartInWords(many, true)).toBe(
+		'Restart a, b, c and d. Infra cannot restart e, f, g and h safely. Reboot, or restart them yourself'
+	);
+});
+
 test('only systemd itself has a command of its own', () => {
 	expect(hasSystemd([{ restart: restart('service_restart', ['nginx', 'systemd']) }])).toBe(true);
 	expect(

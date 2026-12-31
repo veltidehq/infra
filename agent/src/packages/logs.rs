@@ -1,6 +1,7 @@
 //! The old versions in the log of the package system: `dpkg.log` or `dnf.rpm.log`, also the older files of each one.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::Path;
 
 use jiff::Timestamp;
@@ -14,6 +15,8 @@ use crate::program::read_from;
 const FOLDER: &str = "/var/log";
 const DPKG_LOG: &str = "dpkg.log";
 const DNF_LOG: &str = "dnf.rpm.log";
+/// In bytes, as for a program. Others than root can write to the folder of the logs on Ubuntu.
+const LONGEST_FILE: u64 = 32 * 1024 * 1024;
 const GZIP: &str = "/usr/bin/gzip";
 /// In seconds. The clock of a file and the one of a program can differ.
 const TOLERANCE: i64 = 2;
@@ -58,8 +61,7 @@ impl Log {
             let text = if file.ends_with(".gz") {
                 read_from(GZIP, &["-dc", &file]).await.unwrap_or_default()
             } else {
-                let content = fs::read(&file).unwrap_or_default();
-                String::from_utf8_lossy(&content).into_owned()
+                text_of(&file)
             };
             log.add(&text, &TimeZone::system());
         }
@@ -95,6 +97,13 @@ impl Log {
     }
 }
 
+fn text_of(file: &str) -> String {
+    let mut content = Vec::new();
+    // A part that is readable is better than nothing.
+    let _ = File::open(file).and_then(|file| file.take(LONGEST_FILE).read_to_end(&mut content));
+    String::from_utf8_lossy(&content).into_owned()
+}
+
 /// The log and its older files, for example `dpkg.log.2.gz` and `dnf.rpm.log-20261212`.
 fn files_of(folder: &Path, name: &str) -> Vec<String> {
     let is_own = |file: &str| {
@@ -102,6 +111,8 @@ fn files_of(folder: &Path, name: &str) -> Vec<String> {
         rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '-']))
     };
     let files = fs::read_dir(folder).into_iter().flatten().flatten();
+    // A link could name a device without an end.
+    let files = files.filter(|file| file.file_type().is_ok_and(|kind| kind.is_file()));
     let files = files.filter_map(|file| file.file_name().into_string().ok());
     let own = files.filter(|file| is_own(file));
     own.map(|file| folder.join(file).to_string_lossy().into_owned())
@@ -248,6 +259,7 @@ no line of a log
         for name in own.iter().chain(&["dnf.log", "dnf.rpm.logs", "dpkg.log"]) {
             fs::write(folder.join(name), "").unwrap();
         }
+        std::os::unix::fs::symlink("/dev/zero", folder.join("dnf.rpm.log.3")).unwrap();
         let mut found = files_of(&folder, DNF_LOG);
         found.sort();
         let expected = own.map(|name| folder.join(name).to_string_lossy().into_owned());

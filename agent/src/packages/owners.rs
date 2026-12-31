@@ -12,6 +12,8 @@ use crate::program::read_with_code;
 const DPKG_QUERY: &str = "/usr/bin/dpkg-query";
 /// `dpkg-query` takes each of these as a part of a pattern.
 const PATTERN_SIGNS: [char; 4] = ['*', '?', '[', '\\'];
+/// Memory and devices, which no package has.
+const NO_FILES: [&str; 3] = ["/memfd:", "/dev/", "/SYSV"];
 /// The exit code when a path has no package.
 const NO_PACKAGE: i32 = 1;
 /// Linux limits the length of all arguments.
@@ -30,7 +32,7 @@ pub async fn owners<'a>(
     paths: &BTreeSet<&'a str>,
     installed: &[Package],
 ) -> Result<BTreeMap<&'a str, Owner>, Reason> {
-    let names = paths.iter().map(|path| (*path, names_after(path)));
+    let names = paths.iter().map(|path| (*path, names_after(path, system)));
     let names: Vec<_> = names.collect();
     match system {
         PackageSystem::Dpkg => {
@@ -78,9 +80,10 @@ async fn owner_in_rpm(names: &[String]) -> Result<Option<Owner>, Reason> {
 }
 
 /// The names that the file can have after the update: its own, and the ones of a library with a shorter number.
-/// An older system lists its files without `/usr`.
-fn names_after(path: &str) -> Vec<String> {
-    if path.contains(PATTERN_SIGNS) {
+/// An older `dpkg` lists its files without `/usr`. `rpm` finds them by their folder, whatever its name is.
+fn names_after(path: &str, system: PackageSystem) -> Vec<String> {
+    let is_no_file = NO_FILES.iter().any(|start| path.starts_with(start));
+    if is_no_file || path.contains(PATTERN_SIGNS) {
         return Vec::new();
     }
     let mut names = vec![path];
@@ -97,7 +100,7 @@ fn names_after(path: &str) -> Vec<String> {
     let both = |name: &str| {
         let short = name
             .strip_prefix("/usr")
-            .filter(|rest| rest.starts_with('/'));
+            .filter(|rest| rest.starts_with('/') && system == PackageSystem::Dpkg);
         [Some(name.to_owned()), short.map(str::to_owned)]
     };
     names.into_iter().flat_map(both).flatten().collect()
@@ -157,12 +160,23 @@ mod tests {
             "/usr/lib/libz.so.1",
             "/lib/libz.so.1",
         ];
+        let names_in_rpm = names_after("/usr/lib/libz.so.1.2.11", PackageSystem::Rpm);
+        let without_short = expected.iter().filter(|name| name.starts_with("/usr"));
+        assert!(names_in_rpm.iter().eq(without_short));
+        let names_after = |path| names_after(path, PackageSystem::Dpkg);
         assert_eq!(names_after("/usr/lib/libz.so.1.2.11"), expected);
         assert_eq!(names_after("/lib/libssl.so.3"), ["/lib/libssl.so.3"]);
-        for path in ["/opt/a-1.2.so", "/opt/tool.1.2", "/usrlocal/x", "/memfd:a"] {
+        for path in ["/opt/a-1.2.so", "/opt/tool.1.2", "/usrlocal/x"] {
             assert_eq!(names_after(path), [path]);
         }
-        for path in ["/tmp/*", "/tmp/a?", "/tmp/[a]", "/tmp/a\\012b"] {
+        for path in [
+            "/tmp/*",
+            "/tmp/a?",
+            "/tmp/[a]",
+            "/tmp/a\\012b",
+            "/memfd:a",
+            "/dev/zero",
+        ] {
             assert!(names_after(path).is_empty(), "{path}");
         }
     }

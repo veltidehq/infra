@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 /// The C library of Ubuntu and Debian, and the one of the RHEL family. Every process uses it.
 const C_LIBRARIES: [&str; 2] = ["libc6", "glibc"];
 /// Without the end `.service`. A restart of one of these ends sessions, containers or the connection of other services.
-const UNSAFE_SERVICES: [&str; 12] = [
+/// `systemctl` refuses the one of `auditd` on the RHEL family.
+const UNSAFE_SERVICES: [&str; 14] = [
+    "auditd",
+    "console-getty",
     "dbus",
     "dbus-broker",
     "docker",
@@ -24,7 +27,13 @@ const UNSAFE_SERVICES: [&str; 12] = [
     "xdm",
 ];
 /// The start of the name of each login session.
-const SESSIONS: [&str; 3] = ["user@", "getty@", "serial-getty@"];
+const SESSIONS: [&str; 5] = [
+    "user@",
+    "getty@",
+    "serial-getty@",
+    "container-getty@",
+    "sshd@",
+];
 /// The name for process 1. `systemctl daemon-reexec` starts it again without a stop of a service.
 const SYSTEMD: &str = "systemd";
 
@@ -93,7 +102,8 @@ impl Restart {
 
 /// The name for a person, and whether Infra can restart it safely.
 fn name_of(one: &OldVersion) -> (&str, bool) {
-    if one.is_first_process {
+    // Another program can be process 1 in a container.
+    if one.is_first_process && one.process == SYSTEMD {
         return (SYSTEMD, true);
     }
     let Some(service) = &one.service else {
@@ -156,6 +166,10 @@ pub mod tests {
     #[test]
     fn some_services_have_no_safe_restart() {
         for name in [
+            "auditd",
+            "console-getty",
+            "container-getty@1",
+            "sshd@1-10.0.0.1:22-10.0.0.2:50000",
             "dbus",
             "dbus-broker",
             "docker",
@@ -188,8 +202,13 @@ pub mod tests {
 
     #[test]
     fn the_first_process_is_systemd_and_can_start_again() {
-        let mut first = used_by("init");
-        first.is_first_process = true;
+        let first = |name| OldVersion {
+            is_first_process: true,
+            ..used_by(name)
+        };
+        let expected = restart(Needs::NoSafeRestart, &[], &["tini"]);
+        assert_eq!(Restart::of("openssl", [&first("tini")]), expected);
+        let first = first("systemd");
         let expected = restart(Needs::ServiceRestart, &["systemd"], &[]);
         assert_eq!(Restart::of("openssl", [&first]), expected);
         assert_eq!(Restart::of("libc6", [&first]), expected);

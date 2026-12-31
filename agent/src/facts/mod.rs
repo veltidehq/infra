@@ -38,7 +38,10 @@ pub async fn collect() -> Result<Facts, Error> {
     let known = packages::installed().await;
     let old_versions = match used_files::replaced() {
         Ok(files) => packages::old_versions(&files, &known).await,
-        Err(_) => Fact::Unknown(Reason::Failed),
+        Err(error) => {
+            tracing::warn!(%error, "the Agent does not know which processes use an old version");
+            Fact::Unknown(Reason::Failed)
+        }
     };
     Ok(Facts {
         system: system::read(),

@@ -42,6 +42,7 @@ fn found(machine: u128, since: &str, packages: &[[&str; 2]], list: i64) -> Found
                 others: BTreeSet::new(),
             },
         }),
+        changed_from: None,
     };
     Found {
         machine: Uuid::from_u128(machine),

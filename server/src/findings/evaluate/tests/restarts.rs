@@ -125,6 +125,36 @@ fn an_agent_that_does_not_know_the_uses_ends_nothing_after_a_change() {
     assert!(same.findings.is_empty());
 }
 
+/// The match of the new version can fail one time, and the next one says that it has the fix.
+#[test]
+fn a_change_without_an_answer_is_still_known_later() {
+    let failed = || Machine::default().with(NEW, PackageAnswer::MatchFailed);
+    let mut found = before(&["CVE-1"]);
+    for _ in 0..2 {
+        found = failed()
+            .unknown_in_use(&["nginx.service"])
+            .evaluate(&found)
+            .findings;
+        let open = ["openssl CVE-1 01 NotInSources: libssl3t64 3.0-2"];
+        assert_eq!(short(&found), open);
+    }
+    assert!(updated().evaluate(&found).findings.is_empty());
+    let used = updated().unknown_in_use(&["nginx.service"]);
+    let expected = ["openssl CVE-1 01 Installed: libssl3t64 3.0-2 (old ?: nginx)"];
+    assert_eq!(short(&used.evaluate(&found).findings), expected);
+}
+
+/// The uses decide about a Finding that needs a restart, and not the answer for the installed version.
+#[test]
+fn a_waiting_finding_needs_no_answer_for_the_installed_version() {
+    let used = updated().in_use("3.0-1", &["nginx.service"], assessed(&["CVE-1"]));
+    let waiting = used.evaluate(&before(&["CVE-1"])).findings;
+    let failed = || Machine::default().with(NEW, PackageAnswer::MatchFailed);
+    let still = failed().in_use("3.0-1", &["nginx.service"], PackageAnswer::MatchFailed);
+    assert_eq!(still.evaluate(&waiting).findings, waiting);
+    assert!(failed().evaluate(&waiting).findings.is_empty());
+}
+
 /// Story 2.7 knows which kernel runs.
 #[test]
 fn a_kernel_has_no_rule_for_unknown_uses() {

@@ -50,6 +50,18 @@ test('the Overview lists each old version with what to do', async ({ page, serve
 	expect(await countLimeButtons(page)).toBe(0);
 });
 
+test('the Overview has the name of each service, also of many', async ({ page, server }) => {
+	const services = Array.from({ length: 40 }, (_, place) => `a-long-service-${place}`);
+	await open(page, server, { old_versions: [old('libssl3t64', '3.0.13-0ubuntu3', { services })] });
+	const row = table(page).getByRole('row').nth(1);
+	await expect(row).toContainText(`${services.slice(0, -1).join(', ')} and ${services.at(-1)}`);
+	// The sentence breaks, so nobody has to scroll to the side for a name.
+	const isCut = await table(page).evaluate(({ parentElement: box }) =>
+		Boolean(box && box.scrollWidth > box.clientWidth)
+	);
+	expect(isCut).toBe(false);
+});
+
 test('no old version and an unknown one are different', async ({ page, server }) => {
 	const none = 'No process uses an old version of an installed package.';
 	const one = await open(page, server, {});

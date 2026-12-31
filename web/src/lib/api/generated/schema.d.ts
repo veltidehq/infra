@@ -789,7 +789,7 @@ export interface components {
              */
             old_state: "open" | "restart_needed" | null;
             /**
-             * @description `null` when a match did not find it any more. This does not say that it is fixed.
+             * @description `null` when a match did not find it any more, or when no process uses the old version any more. This does not say that it is fixed.
              * @enum {string|null}
              */
             new_state: "open" | "restart_needed" | null;

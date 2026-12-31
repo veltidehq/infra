@@ -41,14 +41,29 @@ mkdir -p old proc
 pivot_root . old
 exec chroot . /bin/sh -c 'mount -t proc proc /proc && umount --lazy /old && exec /usr/bin/openssl s_server -nocert -accept 4444'
 END
-chmod 755 /usr/local/bin/infra-image
+cat > /usr/local/bin/infra-mount <<'END'
+#!/bin/sh
+set -e
+mkdir -p /run/infra-mount
+mount -t tmpfs tmpfs /run/infra-mount
+mkdir /run/infra-mount/upper /run/infra-mount/work
+mount -t overlay overlay -o lowerdir=/usr,upperdir=/run/infra-mount/upper,workdir=/run/infra-mount/work /usr
+exec /usr/bin/openssl s_server -nocert -accept 4445
+END
+cat > /usr/local/bin/infra-machine <<'END'
+#!/bin/sh
+/usr/bin/openssl s_server -nocert -accept 4446 &
+exec /usr/local/bin/qemu-kvm s_server -nocert -accept 4443
+END
+chmod 755 /usr/local/bin/infra-*
 unit infra-old '/usr/bin/openssl s_server -nocert -accept 4441'
-unit infra-machine '/usr/local/bin/qemu-kvm s_server -nocert -accept 4443'
+unit infra-machine /usr/local/bin/infra-machine
 unit infra-image '/usr/bin/unshare --mount /usr/local/bin/infra-image'
+unit infra-mount '/usr/bin/unshare --mount /usr/local/bin/infra-mount'
 systemctl daemon-reload
-systemctl start infra-old infra-machine infra-image
+systemctl start infra-old infra-machine infra-image infra-mount
 nohup systemd-run --scope --unit=infra-alone /usr/bin/openssl s_server -nocert -accept 4442 < /dev/null > /dev/null 2>&1 &
-for port in 4441 4442 4443 4444; do
+for port in 4441 4442 4443 4444 4445 4446; do
     for _ in $(seq 60); do
         if ss --listening --tcp --numeric | grep -q ":$port "; then continue 2; fi
         sleep 1
@@ -56,19 +71,21 @@ for port in 4441 4442 4443 4444; do
     echo "nobody listens on $port" >&2
     exit 1
 done"#;
-/// An update of the image: another file gets the name of the library of the process.
+/// An update of the image, and of the folder over `/usr`: another file gets the name of the library of the process.
 const REPLACE_IN_IMAGE: &str = r#"set -e
-process="/proc/$(systemctl show --property=MainPID --value infra-image)"
-file="$(sed -n 's,^.* r-xp .* \(/[^ ]*/libssl\.so\.[^ ]*\)$,\1,p' "$process/maps" | head -n 1)"
-root="$process/root"
-cp "$root$file" "$root$file.new"
-mv "$root$file.new" "$root$file""#;
+for unit in infra-image infra-mount; do
+    process="/proc/$(systemctl show --property=MainPID --value $unit)"
+    file="$(sed -n 's,^.* r-xp .* \(/[^ ]*/libssl\.so\.[^ ]*\)$,\1,p' "$process/maps" | head -n 1)"
+    root="$process/root"
+    cp "$root$file" "$root$file.new"
+    mv "$root$file.new" "$root$file"
+done"#;
 /// The names of the units whose main process uses a deleted `libssl`, as Linux says it.
-const USERS: &str = r#"for unit in infra-old infra-machine infra-image; do
+const USERS: &str = r#"for unit in infra-old infra-machine infra-image infra-mount; do
     if grep -q 'r-xp.*/libssl\.so\..*(deleted)$' "/proc/$(systemctl show --property=MainPID --value $unit)/maps"; then echo $unit; fi
 done"#;
-const STOP: &str = "systemctl stop infra-old infra-machine infra-image infra-alone.scope
-rm /run/systemd/system/infra-*.service /usr/local/bin/qemu-kvm /usr/local/bin/infra-image && systemctl daemon-reload";
+const STOP: &str = "systemctl stop infra-old infra-machine infra-image infra-mount infra-alone.scope
+rm /run/systemd/system/infra-*.service /usr/local/bin/qemu-kvm /usr/local/bin/infra-* && systemctl daemon-reload";
 /// The uses of the test in the saved report, with the name of each process.
 const USES: &str =
     "SELECT coalesce(jsonb_agg(one ORDER BY one ->> 'service', one ->> 'process'), '[]')::text
@@ -94,7 +111,7 @@ pub async fn is_reported(site: &mut Site) -> TestResult {
     let new = site.machine.say(version)?;
     assert_ne!(old, new, "no repository has another version");
     site.machine.say(REPLACE_IN_IMAGE)?;
-    let users = "infra-old\ninfra-machine\ninfra-image";
+    let users = "infra-old\ninfra-machine\ninfra-image\ninfra-mount";
     assert_eq!(site.machine.say(USERS)?, users, "what Linux says");
 
     let report = site.report_now().await?;
@@ -105,9 +122,11 @@ pub async fn is_reported(site: &mut Site) -> TestResult {
     };
     let uses: Value = serde_json::from_str(&site.infra.database.text(USES).await?)?;
     let expected = json!([
+        // Both processes of the service with the virtual machine.
+        one_use("openssl", Some("infra-machine.service"), true),
         one_use("qemu-kvm", Some("infra-machine.service"), true),
         one_use("openssl", Some("infra-old.service"), false),
-        // The one with an image as its root is not there.
+        // The one with an image as its root is not there, and also not the one with another folder over `/usr`.
         one_use("openssl", None, false),
     ]);
     assert_eq!(uses, expected);

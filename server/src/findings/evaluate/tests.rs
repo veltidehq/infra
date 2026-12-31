@@ -5,6 +5,7 @@ pub mod planted;
 mod restarts;
 
 use super::*;
+use crate::inventory::Gap;
 use planted::*;
 
 /// Each Finding as `source ID date fix: packages`.

@@ -115,7 +115,7 @@
 		report?.old_versions?.map(({ package: name, version, restart }) => [
 			name,
 			version ?? restartWords.table.unknownVersion,
-			restartInWords(restart)
+			restartInWords(restart, true)
 		])
 	);
 	const services = $derived(
@@ -212,6 +212,7 @@
 			columns={restartWords.table.columns}
 			rows={oldVersions}
 			none={restartWords.table.none}
+			hasSentences
 		/>
 		<FactTable
 			title={words.services}

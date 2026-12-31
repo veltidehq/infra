@@ -61,6 +61,7 @@ impl OfSource {
                         version: old.in_use.version.clone(),
                         restart: old.in_use.restart.clone(),
                     }),
+                    changed_from: None,
                 });
                 for (id, finding) in own {
                     let all = found.entry(id).or_insert_with(|| finding.clone());
@@ -86,8 +87,7 @@ impl OfSource {
     }
 
     fn in_use<'a>(&'a self, finding: &'a Finding) -> impl Iterator<Item = &'a InUse> {
-        let places = finding.places.iter();
-        let places = places.filter_map(|place| self.packages.get(*place));
+        let places = self.places_of(finding);
         places.filter_map(|place| place.in_use.as_ref())
     }
 }
@@ -121,10 +121,11 @@ fn of_old_version(
 /// NOTE: with the same installed version as before, only new data can have closed a Finding, and then it ends.
 fn closed_by_change(earlier: &OfSource, installed: &Named) -> Vec<(String, Finding)> {
     let stays = |old: &Finding| {
-        earlier.installed_of(old).any(|had| {
-            let is_same = had.name == installed.name && had.architecture == installed.architecture;
+        earlier.places_of(old).any(|had| {
+            let own = &had.installed;
+            let is_same = own.name == installed.name && own.architecture == installed.architecture;
             let is_waiting = old.fix == Fix::Installed;
-            is_same && (is_waiting || had.version != installed.version)
+            is_same && (is_waiting || had.vulnerable_version() != installed.version)
         })
     };
     let closed = earlier.findings.iter().filter(|(_, old)| stays(old));

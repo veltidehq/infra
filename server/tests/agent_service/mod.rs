@@ -4,6 +4,7 @@
 mod answers;
 mod cloned;
 mod connection;
+mod old_version;
 mod process;
 mod reinstalled;
 mod report;

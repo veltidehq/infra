@@ -9,8 +9,10 @@
 		rows: string[][] | undefined;
 		/** In place of a table without rows. */
 		none: string;
+		/** The last column has sentences, which can be long. */
+		hasSentences?: boolean;
 	}
-	let { title, notes, columns, rows, none }: Props = $props();
+	let { title, notes, columns, rows, none, hasSentences = false }: Props = $props();
 	const titleId = $props.id();
 </script>
 
@@ -44,7 +46,16 @@
 					<tr class="border-t border-rule align-top">
 						<th scope="row" class="px-4 py-table-cell-y font-medium">{name}</th>
 						{#each cells as cell, column (column)}
-							<td class="px-4 py-table-cell-y text-text-2">{cell}</td>
+							<td
+								class={[
+									'px-4 py-table-cell-y text-text-2',
+									hasSentences &&
+										column === cells.length - 1 &&
+										'min-w-56 wrap-anywhere whitespace-normal'
+								]}
+							>
+								{cell}
+							</td>
 						{/each}
 					</tr>
 				{/each}

@@ -18,6 +18,7 @@ fn of_source(number: usize, severity: Severity) -> OfSource {
             architecture: "amd64".to_owned(),
         },
         in_use: None,
+        changed_from: None,
     };
     let fixes = [
         Fix::Available,

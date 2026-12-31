@@ -104,6 +104,7 @@ export const isRestart = (data: unknown): data is Schemas['Restart'] =>
 const hasState = (data: Record<string, unknown>) =>
 	isWordOf(states, data.state) &&
 	(data.state === 'open' ? data.restart === null : isRestart(data.restart)) &&
+	(data.fix === 'installed') === (data.state === 'restart_needed') &&
 	isListOf(isText, data.old_versions);
 
 const isFinding = (data: unknown) =>

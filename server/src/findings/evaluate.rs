@@ -7,7 +7,7 @@ use infra_protocol::Package;
 use serde::{Deserialize, Serialize};
 
 use super::fix::{Fix, Known, OldVersion, Update, fix, updates};
-use crate::inventory::{Gap, Restart, Software};
+use crate::inventory::{Restart, Software};
 use crate::vulndata::{PackageAnswer, Severity, SourceInData, Vulnerability};
 
 /// The Findings of one Machine, by the source package in the data of the vendor.
@@ -37,6 +37,9 @@ pub struct Place {
     /// Only for a Finding that needs a restart: the old version that has the vulnerability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_use: Option<InUse>,
+    /// The version that had the vulnerability, when another one is installed now and has no answer yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_from: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -81,6 +84,15 @@ pub struct Evaluation {
     pub findings: Findings,
     /// `None` when the Agent does not know them.
     pub updates: Option<Vec<Update>>,
+}
+
+impl Place {
+    /// The version that had the vulnerability when somebody last knew it.
+    pub fn vulnerable_version(&self) -> &str {
+        self.changed_from
+            .as_deref()
+            .unwrap_or(&self.installed.version)
+    }
 }
 
 impl InUse {
@@ -218,6 +230,7 @@ fn of_source(known: &[&Known], earlier: Option<&OfSource>, now: &str) -> OfSourc
             .map(|one| Place {
                 installed: Named::from(&one.installed.package),
                 in_use: None,
+                changed_from: None,
             })
             .collect(),
     };
@@ -228,62 +241,15 @@ fn of_source(known: &[&Known], earlier: Option<&OfSource>, now: &str) -> OfSourc
     found
 }
 
-/// Whether nobody can say that this package lost what an earlier one had.
-fn is_silent_about(now: &Known, had: &Named) -> bool {
-    let package = &now.installed.package;
-    let is_same = package.name == had.name && package.architecture == had.architecture;
-    // With another version from somebody else, the vulnerable one of the vendor is gone.
-    let is_replaced = now.installed.gap == Some(Gap::OtherSource) && package.version != had.version;
-    now.vulnerabilities.is_none() && is_same && !is_replaced
-}
-
 impl OfSource {
-    /// The installed packages of one of these Findings.
-    pub fn installed_of<'a>(&'a self, finding: &'a Finding) -> impl Iterator<Item = &'a Named> {
+    pub fn places_of<'a>(&'a self, finding: &'a Finding) -> impl Iterator<Item = &'a Place> {
         let places = finding.places.iter();
-        let places = places.filter_map(|place| self.packages.get(*place));
-        places.map(|place| &place.installed)
+        places.filter_map(|place| self.packages.get(*place))
     }
 
-    /// An earlier Finding stays with each package that had it and has no answer now.
-    fn keep(&mut self, earlier: &Self, known: &[&Known]) {
-        let is_kernel = known.iter().any(|one| one.source.is_kernel);
-        let is_installed = |had: &&Named| {
-            let mut packages = known.iter().map(|one| &one.installed.package);
-            packages.any(|one| one.name == had.name && one.architecture == had.architecture)
-        };
-        // The other ones have their own rule: the uses of an old version decide about them.
-        let open = earlier.findings.iter();
-        let open = open.filter(|(_, old)| old.fix != Fix::Installed);
-        for (id, old) in open {
-            let had: Vec<_> = earlier.installed_of(old).collect();
-            // A new version of a kernel has another name, and it can have the vulnerability too.
-            let is_new_kernel = is_kernel && !had.iter().any(is_installed);
-            let is_silent = |one: &Known| {
-                had.iter().any(|had| is_silent_about(one, had))
-                    || (is_new_kernel
-                        && one.vulnerabilities.is_none()
-                        && one.installed.gap.is_none())
-            };
-            let silent = known.iter().enumerate().filter(|(_, one)| is_silent(one));
-            let silent: Vec<_> = silent.map(|(place, _)| place).collect();
-            if silent.is_empty() {
-                continue;
-            }
-            if let Some(finding) = self.findings.get_mut(id) {
-                finding.places.extend(silent);
-                // Nobody knows a fix for the silent package.
-                if !is_kernel && matches!(finding.fix, Fix::Available | Fix::Held) {
-                    finding.fix = old.fix.max(Fix::NotInSources);
-                }
-            } else {
-                let kept = Finding {
-                    places: silent,
-                    ..old.clone()
-                };
-                self.findings.insert(id.clone(), kept);
-            }
-        }
+    /// The installed packages of one of these Findings.
+    pub fn installed_of<'a>(&'a self, finding: &'a Finding) -> impl Iterator<Item = &'a Named> {
+        self.places_of(finding).map(|place| &place.installed)
     }
 }
 

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use infra_protocol::clean;
 
@@ -51,17 +51,30 @@ pub fn replaced() -> Result<Vec<UsedFile>, Error> {
         let maps = read(process.pid, "maps");
         let files = replaced_in(&maps);
         // Most processes have none, and then nobody needs their root.
-        if files.is_empty() || !Place::of(process.pid).has_files_of(&first) {
+        let place = (!files.is_empty()).then(|| Place::of(process.pid));
+        let Some(place) = place.filter(|place| place.has_files_of(&first)) else {
             continue;
+        };
+        for (addresses, path) in files {
+            let file = fs::metadata(format!("/proc/{}/map_files/{addresses}", process.pid)).ok();
+            let is_other = |file: &fs::Metadata| {
+                let folder = Path::new(path).parent().map(fs::metadata);
+                let folder = folder.and_then(Result::ok).map(|folder| folder.dev());
+                !is_of_machine(file.dev(), file.uid(), folder)
+            };
+            if place.mounts != first.mounts && file.as_ref().is_some_and(is_other) {
+                continue;
+            }
+            used.push(UsedFile {
+                path: path.to_owned(),
+                // NOTE: the last change of a file without a name is the moment in which it lost the name.
+                replaced_at: file.map(|file| file.ctime()),
+                process: clean(&process.comm),
+                service: service.clone(),
+                runs_virtual_machines: false,
+                is_first_process: process.pid == FIRST_PROCESS,
+            });
         }
-        used.extend(files.into_iter().map(|(addresses, path)| UsedFile {
-            path: path.to_owned(),
-            replaced_at: replaced_at(process.pid, &addresses),
-            process: clean(&process.comm),
-            service: service.clone(),
-            runs_virtual_machines: false,
-            is_first_process: process.pid == FIRST_PROCESS,
-        }));
     }
     for one in &mut used {
         let service = one.service.as_ref();
@@ -112,10 +125,10 @@ fn name_of(addresses: &str) -> String {
     numbers.collect::<Vec<_>>().join("-")
 }
 
-/// NOTE: the last change of a file without a name is the moment in which it lost the name.
-fn replaced_at(process: i32, addresses: &str) -> Option<i64> {
-    let file = fs::metadata(format!("/proc/{process}/map_files/{addresses}"));
-    file.ok().map(|file| file.ctime())
+/// Whether a file of a process with its own mounts is on the disk of the Machine, where `folder` is the device of its folder.
+/// NOTE: any person can mount a folder over one of the Machine for a process, and then the path of a file there says nothing.
+fn is_of_machine(device: u64, owner: u32, folder: Option<u64>) -> bool {
+    owner == 0 && folder == Some(device)
 }
 
 /// The first service in the path of the control group, so an application of a person has the one of the login session.
@@ -207,5 +220,13 @@ mod tests {
         assert!(!place(Some((5, 2)), Some("mnt:[2]")).has_files_of(&first));
         assert!(!place(None, None).has_files_of(&first));
         assert!(!place(None, None).has_files_of(&place(None, None)));
+    }
+
+    #[test]
+    fn a_folder_that_somebody_mounted_over_one_of_the_machine_does_not_count() {
+        assert!(is_of_machine(1, 0, Some(1)));
+        assert!(!is_of_machine(2, 0, Some(1)), "another disk");
+        assert!(!is_of_machine(1, 1000, Some(1)), "the file of a person");
+        assert!(!is_of_machine(1, 0, None), "no such folder");
     }
 }
