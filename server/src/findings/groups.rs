@@ -152,6 +152,8 @@ mod tests {
             state: FindingState::Open,
             since: "2026-12-23T00:00:00.000000Z".to_owned(),
             came_back: false,
+            is_closed_by_data: false,
+            lacks_answer: false,
             places: Vec::new(),
         }
     }

@@ -7,7 +7,10 @@ import { shortDayInWords } from './text.js';
 
 export type State = Finding['state'];
 type Confirmation = NonNullable<Finding['confirmation']>;
-type Known = Pick<Finding | AffectedMachine, 'state' | 'since' | 'came_back' | 'confirmation'>;
+type Known = Pick<
+	Finding | AffectedMachine,
+	'state' | 'since' | 'came_back' | 'confirmation' | 'closed_by'
+>;
 
 export const stateWords: Record<State, string> = {
 	open: 'Open',
@@ -28,9 +31,10 @@ export const stateIcons: Record<State, IconName> = {
 export const hasEnded = (state: State): boolean => !['open', 'restart_needed'].includes(state);
 
 export const cameBack = 'It came back';
+const noLongerApplies = 'No longer applies: the Vulnerability Data changed';
 
 /** "Open since 23 Dec", "Fixed on 24 Dec" */
-export function chipInWords({ state, since, came_back }: Known): string {
+export function chipInWords({ state, since, came_back, closed_by }: Known): string {
 	const day = shortDayInWords(since);
 	switch (state) {
 		case 'open':
@@ -42,7 +46,7 @@ export function chipInWords({ state, since, came_back }: Known): string {
 		case 'confirmed':
 			return `Confirmed on ${day}`;
 		case 'closed':
-			return 'Closed: Machine removed';
+			return closed_by === 'new_data' ? `Closed on ${day}` : 'Closed: Machine removed';
 	}
 }
 
@@ -50,15 +54,17 @@ export function chipInWords({ state, since, came_back }: Known): string {
 const stops: Record<NonNullable<Confirmation['stopped_by']>, (machine: string) => string> = {
 	not_reporting: (machine) => `Not confirmed: ${machine} stopped reporting`,
 	agent_revoked: () => 'Not confirmed: its Agent was revoked',
-	identity_conflict: () => 'Not confirmed: two Agents use its identity'
+	identity_conflict: () => 'Not confirmed: two Agents use its identity',
+	not_assessed: () => 'Not confirmed: Infra does not assess the installed package'
 };
 
-/** What the chip does not say: the wait of a fixed Finding, and that one which needs a restart came back. */
+/** What the chip does not say: the wait of a fixed Finding, why new data closed one, and that one which needs a restart came back. */
 export function noteInWords(
-	{ state, since, came_back, confirmation }: Known,
+	{ state, since, came_back, confirmation, closed_by }: Known,
 	machine: string
 ): string | undefined {
 	if (state === 'restart_needed' && came_back) return `${cameBack} on ${shortDayInWords(since)}`;
+	if (closed_by === 'new_data') return noLongerApplies;
 	if (!confirmation) return undefined;
 	const { waits_since, stopped_by } = confirmation;
 	if (stopped_by) return stops[stopped_by](machine);

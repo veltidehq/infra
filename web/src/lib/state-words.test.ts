@@ -9,9 +9,13 @@ const one = (state: Finding['state'], change: Partial<Finding> = {}) => ({
 	since: time(24),
 	came_back: false,
 	confirmation: null,
+	closed_by: null,
 	...change
 });
-const waits = (since: number, stopped_by: 'not_reporting' | 'agent_revoked' | null = null) => ({
+const waits = (
+	since: number,
+	stopped_by: 'not_reporting' | 'agent_revoked' | 'not_assessed' | null = null
+) => ({
 	confirmation: { waits_since: time(since), stopped_by }
 });
 
@@ -35,7 +39,17 @@ test('each state has its words, and a fixed one says what it waits for', () => {
 			'Not confirmed: its Agent was revoked'
 		],
 		[one('confirmed'), 'Confirmed on 24 Dec', undefined],
-		[one('closed'), 'Closed: Machine removed', undefined]
+		[
+			one('fixed', waits(24, 'not_assessed')),
+			'Fixed on 24 Dec',
+			'Not confirmed: Infra does not assess the installed package'
+		],
+		[one('closed', { closed_by: 'machine_removed' }), 'Closed: Machine removed', undefined],
+		[
+			one('closed', { closed_by: 'new_data' }),
+			'Closed on 24 Dec',
+			'No longer applies: the Vulnerability Data changed'
+		]
 	] as const) {
 		expect(chipInWords(finding)).toBe(chip);
 		expect(noteInWords(finding, 'web-02'), chip).toBe(note);

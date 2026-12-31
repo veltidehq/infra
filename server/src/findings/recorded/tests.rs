@@ -14,6 +14,12 @@ fn saved(cause: &str) -> Saved {
         source_package: "openssl".to_owned(),
         old_state: None,
         new_state: Some("open".to_owned()),
+        old_fix: None,
+        new_fix: None,
+        old_severity: None,
+        new_severity: None,
+        old_is_exploited: None,
+        new_is_exploited: None,
         cause: cause.to_owned(),
         data_version_id: Some(DATA),
         changed_at: "2026-12-30T07:00:00.000000Z".to_owned(),
@@ -40,7 +46,16 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
     waiting.old_state = waiting.new_state.replace("restart_needed".to_owned());
     let mut closed = saved("machine_removed");
     (closed.old_state, closed.new_state) = (Some("fixed".to_owned()), Some("closed".to_owned()));
-    let few = page(vec![closed, gone, waiting, saved("outside_infra")], true);
+    // The same state on both sides, with other values.
+    let mut worse = saved(NEW_DATA);
+    worse.old_state.clone_from(&worse.new_state);
+    (worse.old_fix, worse.new_fix) = (Some("held".to_owned()), Some("available".to_owned()));
+    (worse.old_severity, worse.new_severity) = (Some("high".to_owned()), Some("low".to_owned()));
+    (worse.old_is_exploited, worse.new_is_exploited) = (Some(false), Some(true));
+    let few = page(
+        vec![worse, closed, gone, waiting, saved("outside_infra")],
+        true,
+    );
     let many = page(vec![saved(NEW_DATA); PAGE_SIZE + 1], false);
     [few, many, page(Vec::new(), false)]
         .map(|page| ("VulnerabilityChanges", json!(page)))

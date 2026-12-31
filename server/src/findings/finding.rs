@@ -65,6 +65,10 @@ pub struct Finding {
     pub since: String,
     /// It ended before and opened again.
     pub came_back: bool,
+    /// Only for a Closed one: new data closed it, and not the end of its Machine.
+    pub is_closed_by_data: bool,
+    /// Only for a Fixed one: an installed package of its source has no answer, so nothing confirms it.
+    pub lacks_answer: bool,
     pub places: Vec<usize>,
 }
 

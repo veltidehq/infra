@@ -12,7 +12,7 @@ pub struct Exception {
 }
 
 /// NOTE: a table for data that is no change by a person, for example the reports of an Agent, needs a row here.
-pub const EXCEPTIONS: [Exception; 32] = [
+pub const EXCEPTIONS: [Exception; 34] = [
     Exception {
         table: "access.local_accounts",
         change: "UPDATE",
@@ -36,6 +36,18 @@ pub const EXCEPTIONS: [Exception; 32] = [
             "request_number",
         ],
         reason: "each further report of an Agent",
+    },
+    Exception {
+        table: "inventory.evaluated",
+        change: "INSERT",
+        columns: &[],
+        reason: "the Inventory of the first evaluation, which no person made",
+    },
+    Exception {
+        table: "inventory.evaluated",
+        change: "UPDATE",
+        columns: &["reported_at", "facts"],
+        reason: "the Inventory of each further evaluation",
     },
     Exception {
         table: "machines.machines",

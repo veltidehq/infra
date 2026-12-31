@@ -6,11 +6,14 @@ export type Choice = 'now' | EndedOnMachine;
 /** In the address of the tab. NOTE: not `state`, which is the filter of the list of the Machines there. */
 export const CHOICE = 'findings';
 
+const isEnded = (word: string | null | undefined): word is EndedOnMachine =>
+	word === 'fixed' || word === 'confirmed' || word === 'closed';
+
 /** The part of the address after `?` that opens the list with a Finding in this state. */
 export const queryOfState = (state: string | undefined): string =>
-	state === 'fixed' || state === 'confirmed' ? `${CHOICE}=${state}` : '';
+	isEnded(state) ? `${CHOICE}=${state}` : '';
 
 export function readChoice(query: Pick<URLSearchParams, 'get'>): Choice {
 	const choice = query.get(CHOICE);
-	return choice === 'fixed' || choice === 'confirmed' ? choice : 'now';
+	return isEnded(choice) ? choice : 'now';
 }

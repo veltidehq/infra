@@ -72,6 +72,8 @@ struct Affected<'a> {
     came_back: bool,
     /// `None` for each Machine that is not Fixed.
     confirmation: Option<Confirmation>,
+    /// `None` for each Machine that is not Closed.
+    closed_by: Option<&'static str>,
     /// `None` when the Machine does not have it any more.
     fix: Option<Fix>,
     /// After the end, the last packages that had it.
@@ -142,6 +144,7 @@ fn affected<'a>(
     let release = one.release.as_ref();
     let is_fixed = state == FindingState::Fixed;
     let wait = known.waits.get(&one.id).filter(|_| is_fixed);
+    let lacks_answer = deciding().any(|(_, entry)| entry.lacks_answer);
     let is_fixed_somewhere = now.any(|(_, entry)| entry.fix == Fix::Available);
     let offered = known.offered.get(&one.id);
     Some(Affected {
@@ -153,7 +156,8 @@ fn affected<'a>(
         state: state.word(),
         since: &since.since,
         came_back: entry.came_back,
-        confirmation: wait.map(|wait| Confirmation::new(&since.since, wait)),
+        confirmation: wait.map(|wait| Confirmation::new(&since.since, wait, lacks_answer)),
+        closed_by: state.closed_by(entry.is_closed_by_data),
         // Each other word is worse than "installed", so the worst one is the one of an open Finding.
         fix: deciding()
             .map(|(_, entry)| entry.fix)

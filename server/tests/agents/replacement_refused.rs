@@ -171,6 +171,7 @@ async fn container_an_answer_and_its_entry_are_saved_together() -> TestResult {
     let (old, new) = site.reinstalled("web-09").await?;
     let (_, other) = site.reinstalled("web-10").await?;
     assert_eq!(site.send_new_facts(&new).await?.status, 200);
+    site.wait_for_evaluations().await?;
     let pool = site.infra.database.pool.clone();
     for function in [REFUSAL, LOSS] {
         sqlx::raw_sql(function).execute(&pool).await?;

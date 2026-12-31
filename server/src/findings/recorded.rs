@@ -22,7 +22,8 @@ const NEW_DATA: &str = "new_data";
 const IS_CHANGE: &str = "SELECT EXISTS (SELECT FROM findings.changes AS change
     JOIN findings.lists AS list ON list.id = change.list_id WHERE change.id = $1 AND list.findings @> $2)";
 /// One change more than a page has, which says whether another page follows. `$1` is the cursor, or NULL.
-const PAGE: &str = "SELECT id, machine_id, source_package, old_state, new_state, cause, data_version_id,
+const PAGE: &str = "SELECT id, machine_id, source_package, old_state, new_state, old_fix, new_fix, old_severity, new_severity,
+        old_is_exploited, new_is_exploited, cause, data_version_id,
         to_char(changed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS changed_at
     FROM findings.changes
     WHERE list_id IN (SELECT id FROM findings.lists WHERE findings @> $2)
@@ -43,6 +44,12 @@ struct Saved {
     source_package: String,
     old_state: Option<String>,
     new_state: Option<String>,
+    old_fix: Option<String>,
+    new_fix: Option<String>,
+    old_severity: Option<String>,
+    new_severity: Option<String>,
+    old_is_exploited: Option<bool>,
+    new_is_exploited: Option<bool>,
     cause: String,
     data_version_id: Option<Uuid>,
     changed_at: String,
@@ -58,6 +65,12 @@ struct Change {
     source_package: String,
     old_state: Option<String>,
     new_state: Option<String>,
+    old_fix: Option<String>,
+    new_fix: Option<String>,
+    old_severity: Option<String>,
+    new_severity: Option<String>,
+    old_is_exploited: Option<bool>,
+    new_is_exploited: Option<bool>,
     cause: String,
     /// Only when new data is the cause.
     data_published_at: Option<String>,
@@ -103,6 +116,12 @@ fn shown(
             source_package: one.source_package,
             old_state: one.old_state,
             new_state: one.new_state,
+            old_fix: one.old_fix,
+            new_fix: one.new_fix,
+            old_severity: one.old_severity,
+            new_severity: one.new_severity,
+            old_is_exploited: one.old_is_exploited,
+            new_is_exploited: one.new_is_exploited,
             cause: one.cause,
             changed_at: one.changed_at,
         })

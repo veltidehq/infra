@@ -24,10 +24,11 @@ test('each change has its Machine, its state and its cause below its day', async
 	server.allFindings.changes = [
 		change('web-02', '2026-12-30T09:12:00.000000Z', {
 			old_state: 'open',
-			new_state: null,
+			new_state: 'closed',
 			cause: 'new_data',
 			data_published_at: '2026-12-30T06:20:26.000000Z'
 		}),
+		change('web-03', '2026-12-30T08:30:00.000000Z', { old_state: 'open', new_state: null }),
 		change('db-01', '2026-12-30T08:00:00.000000Z', { is_machine_removed: true }),
 		first
 	];
@@ -37,18 +38,61 @@ test('each change has its Machine, its state and its cause below its day', async
 		'23 December 2026'
 	]);
 	await expect(changes(page)).toHaveText([
-		/^web-02\s+09:12\s+No longer found\s+openssl\s+New Vulnerability Data, published on 30 Dec$/,
+		/^web-02\s+09:12\s+Closed\s+openssl\s+New Vulnerability Data, published on 30 Dec$/,
+		/^web-03\s+08:30\s+No longer found\s+openssl\s+Outside Infra$/,
 		/^db-01\s+removed\s+08:00\s+Open\s+openssl\s+Outside Infra$/,
 		/^web-01\s+08:14\s+Open\s+openssl\s+Outside Infra$/
 	]);
 	// The page of a removed Machine does not exist any more.
-	await expect(changes(page).nth(1).getByRole('link')).toHaveCount(0);
-	await expect(changes(page).nth(2).getByRole('link')).toHaveAttribute(
+	await expect(changes(page).nth(2).getByRole('link')).toHaveCount(0);
+	await expect(changes(page).nth(3).getByRole('link')).toHaveAttribute(
 		'href',
 		`/machines/${first.machine_id}/findings`
 	);
-	await expectSeen(detail(page).getByText(/“No longer found” does not say that it is fixed/));
+	await expectSeen(
+		detail(page).getByText(/Neither “Closed” nor “No longer found” says that it is fixed/)
+	);
 	await expect(detail(page).getByRole('button', { name: 'Show more' })).toHaveCount(0);
+});
+
+test('another fix, severity or mark is a change, and the state is there only when it changed', async ({
+	page,
+	server
+}) => {
+	const data = { cause: 'new_data', data_published_at: '2026-12-30T06:20:26.000000Z' } as const;
+	const worse = { old_severity: 'medium', new_severity: 'high' } as const;
+	server.allFindings.changes = [
+		change('web-01', '2026-12-30T11:12:00.000000Z', {
+			old_state: 'open',
+			old_fix: 'not_released',
+			new_fix: 'available'
+		}),
+		change('web-01', '2026-12-30T10:12:00.000000Z', {
+			old_state: 'open',
+			new_state: 'restart_needed',
+			old_is_exploited: true,
+			new_is_exploited: false,
+			...data
+		}),
+		change('web-01', '2026-12-30T09:12:00.000000Z', {
+			old_state: 'open',
+			old_is_exploited: false,
+			new_is_exploited: true,
+			...worse,
+			...data
+		})
+	];
+	await page.goto(PATH);
+	const published = 'New Vulnerability Data, published on 30 Dec';
+	await expect(changes(page)).toHaveText([
+		/^web-01\s+11:12\s+Update available, before: Not released yet\s+openssl\s+Outside Infra$/,
+		new RegExp(
+			`^web-01\\s+10:12\\s+Restart needed\\s+No longer actively exploited\\s+openssl\\s+${published}$`
+		),
+		new RegExp(
+			`^web-01\\s+09:12\\s+Severity: High, before Medium · Actively exploited now\\s+openssl\\s+${published}$`
+		)
+	]);
 });
 
 test('"Show more" adds the next changes, and a failure keeps the rows', async ({

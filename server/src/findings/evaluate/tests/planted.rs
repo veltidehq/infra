@@ -227,12 +227,26 @@ impl Machine {
     }
 
     pub fn evaluate_at(self, earlier: &Findings, now: &str) -> Evaluation {
+        self.step(earlier, now, false)
+    }
+
+    /// New data comes with this Inventory. It proves nothing, so the planted proof is not used.
+    pub fn with_new_data(self, earlier: &Findings) -> Findings {
+        self.step(earlier, NOW, true).findings
+    }
+
+    fn step(self, earlier: &Findings, now: &str, is_data: bool) -> Evaluation {
         let mut software = Self::software(Some(self.installed));
         software.removed_in_use = self.removed;
         software.are_removed_packages_known = !self.are_uses_unknown;
         assert_eq!(software.of_vendor().count(), self.answers.len());
         let answers = &self.answers;
-        evaluate(earlier, &software, answers, source_of, &self.proof, now)
+        let news = if is_data {
+            News::Data
+        } else {
+            News::Report(&self.proof)
+        };
+        evaluate(earlier, &software, answers, source_of, news, now)
     }
 
     /// As it was when Infra found its Findings first.

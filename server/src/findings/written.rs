@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::Error;
 use super::changed::Change;
+use super::forms::word_of;
 use super::lists::Digest;
 use super::rows::{Key, Rows};
 use super::state::FindingState;
@@ -23,10 +24,14 @@ const END_FINDINGS: &str = "DELETE FROM findings.findings AS finding
     WHERE finding.machine_id = $1 AND finding.source_package = gone.source_package AND finding.state = gone.state
         AND finding.since = gone.since::timestamptz";
 const SAVE_CHANGES: &str = "INSERT INTO findings.changes
-        (id, machine_id, source_package, old_state, new_state, cause, data_version_id, list_id)
-    SELECT id, $1, source_package, old_state, new_state, cause, $2, list_id
-    FROM unnest($3::uuid[], $4::text[], $5::text[], $6::text[], $7::text[], $8::bigint[])
-        AS new (id, source_package, old_state, new_state, cause, list_id)";
+        (id, machine_id, source_package, old_state, new_state, cause, data_version_id, list_id,
+            old_fix, new_fix, old_severity, new_severity, old_is_exploited, new_is_exploited)
+    SELECT id, $1, source_package, old_state, new_state, $2, $3, list_id,
+        old_fix, new_fix, old_severity, new_severity, old_is_exploited, new_is_exploited
+    FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[], $8::bigint[],
+            $9::text[], $10::text[], $11::text[], $12::text[], $13::boolean[], $14::boolean[])
+        AS new (id, source_package, old_state, new_state, list_id,
+            old_fix, new_fix, old_severity, new_severity, old_is_exploited, new_is_exploited)";
 
 /// Why Findings changed. The database permits only these words.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,14 +55,6 @@ impl Cause {
             Self::MachineRemoved => "machine_removed",
         }
     }
-
-    /// Only the Machine can prove a fix, also when new data comes at the same time.
-    fn of(self, change: &Change) -> Self {
-        match change.new_state {
-            Some(FindingState::Fixed | FindingState::Confirmed) => Self::OutsideInfra,
-            _ => self,
-        }
-    }
 }
 
 /// The time of this transaction.
@@ -65,6 +62,7 @@ pub async fn moment(connection: &mut PgConnection) -> Result<String, Error> {
     Ok(sqlx::query_scalar(NOW).fetch_one(connection).await?)
 }
 
+/// NOTE: call it for each step in their order, because the IDs keep the order of the calls, and the pages show it.
 pub async fn save_changes(
     connection: &mut PgConnection,
     machine: Uuid,
@@ -80,17 +78,31 @@ pub async fn save_changes(
     let word = |state: Option<FindingState>| state.map(FindingState::word);
     let old_states: Vec<_> = changes.iter().map(|one| word(one.old_state)).collect();
     let new_states: Vec<_> = changes.iter().map(|one| word(one.new_state)).collect();
-    let causes = changes.iter().map(|one| because.cause.of(one).word());
     let list_ids = changes.iter().map(|one| id_of(&one.list));
+    let fixes = changes.iter().map(|one| one.values.fix);
+    let fixes = fixes.map(|both| both.map(|(old, new)| (old.word(), new.word())).unzip());
+    let (old_fixes, new_fixes): (Vec<_>, Vec<_>) = fixes.unzip();
+    let severities = changes.iter().map(|one| one.values.severity);
+    let severities =
+        severities.map(|both| both.map(|(old, new)| (word_of(old), word_of(new))).unzip());
+    let (old_severities, new_severities): (Vec<_>, Vec<_>) = severities.unzip();
+    let exploited = changes.iter().map(|one| one.values.is_exploited.unzip());
+    let (were_exploited, are_exploited): (Vec<_>, Vec<_>) = exploited.unzip();
     sqlx::query(SAVE_CHANGES)
         .bind(machine)
+        .bind(because.cause.word())
         .bind(because.data_version)
         .bind(ids)
         .bind(sources)
         .bind(old_states)
         .bind(new_states)
-        .bind(causes.collect::<Vec<_>>())
         .bind(list_ids.collect::<Result<Vec<_>, _>>()?)
+        .bind(old_fixes)
+        .bind(new_fixes)
+        .bind(old_severities)
+        .bind(new_severities)
+        .bind(were_exploited)
+        .bind(are_exploited)
         .execute(connection)
         .await?;
     Ok(())
@@ -142,32 +154,4 @@ pub async fn save_rows(
 fn columns<'a>(keys: impl Iterator<Item = &'a Key>) -> (Vec<&'a str>, Vec<&'a str>, Vec<&'a str>) {
     keys.map(|(source, state, since)| (source.as_str(), state.as_str(), since.as_str()))
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::lists::Lists;
-    use super::*;
-
-    #[test]
-    fn only_the_machine_is_the_cause_of_a_fix() {
-        let list = Lists::default().add(&[]).unwrap();
-        let cause = |new_state, cause: Cause| {
-            let change = Change {
-                source: "openssl",
-                old_state: Some(FindingState::Open),
-                new_state,
-                list: list.clone(),
-            };
-            cause.of(&change).word()
-        };
-        for state in [FindingState::Fixed, FindingState::Confirmed] {
-            assert_eq!(cause(Some(state), Cause::NewData), "outside_infra");
-        }
-        for state in [None, Some(FindingState::RestartNeeded)] {
-            assert_eq!(cause(state, Cause::NewData), "new_data");
-        }
-        let closed = cause(Some(FindingState::Closed), Cause::MachineRemoved);
-        assert_eq!(closed, "machine_removed");
-    }
 }

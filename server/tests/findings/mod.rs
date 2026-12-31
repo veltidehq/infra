@@ -11,6 +11,8 @@ mod browse;
 mod changes;
 mod closed;
 mod confirmed;
+mod data_changes;
+mod data_first;
 mod fixed;
 mod kernel;
 mod kernel_rpm;

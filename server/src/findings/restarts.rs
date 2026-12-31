@@ -111,6 +111,8 @@ impl Use<'_> {
                 state: fix.state(),
                 since: earlier.since(&one.id, now).to_owned(),
                 came_back: false,
+                is_closed_by_data: false,
+                lacks_answer: false,
                 places: Vec::new(),
             };
             (one.id.clone(), finding)

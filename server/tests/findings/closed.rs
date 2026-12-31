@@ -18,6 +18,7 @@ const ID: &str = "CVE-2025-15467";
 const KERNEL: &str = "CVE-2024-53104";
 const CAME: &str = "openssl: nothing to open, outside_infra, CVE-2025-15467; linux: nothing to open, outside_infra, 28";
 const NOT_CLOSED: &str = "SELECT count(*) FROM findings.findings WHERE state <> 'closed'";
+const EVALUATED: &str = "SELECT count(*) FROM inventory.evaluated";
 const ROWS: &str =
     "SELECT string_agg(one.xmin::text, ' ' ORDER BY one.xmin::text) FROM findings.findings AS one";
 /// As a version before the state Closed removed it.
@@ -63,7 +64,9 @@ async fn container_a_removed_machine_closes_its_findings() -> TestResult {
         site.report_and_wait(&mut web, &with_kernel(version))
             .await?;
     }
+    assert_eq!(site.infra.database.number(EVALUATED).await?, 1);
     site.remove(machine).await?;
+    assert_eq!(site.infra.database.number(EVALUATED).await?, 0);
     for id in [ID, KERNEL] {
         let row = site.row_on(id, machine).await?;
         assert_eq!(
@@ -74,7 +77,10 @@ async fn container_a_removed_machine_closes_its_findings() -> TestResult {
             (&row["fix"], &row["confirmation"]),
             (&json!(null), &json!(null))
         );
-        assert_eq!(row["name"], "web-01");
+        assert_eq!(
+            (&row["name"], &row["closed_by"]),
+            (&json!("web-01"), &json!("machine_removed"))
+        );
     }
     // One change for each source package, and the fix from before stays.
     let changes = site.changes(machine).await?;

@@ -37,6 +37,8 @@ fn of_source(number: usize, severity: Severity) -> OfSource {
             state: FindingState::Open,
             since: SINCE.to_owned(),
             came_back: false,
+            is_closed_by_data: false,
+            lacks_answer: false,
             places: if place.is_multiple_of(2) {
                 vec![1, 0]
             } else {
@@ -147,6 +149,14 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
             json!(groups_answer(&ended(), &[FindingState::Fixed], &silent())),
         ),
         (
+            "MachineFindings",
+            json!(groups_answer(
+                &ended(),
+                &[FindingState::Closed],
+                &Wait::default()
+            )),
+        ),
+        (
             "FindingPage",
             json!(page_answer(shown(), None, &Wait::default())),
         ),
@@ -212,7 +222,7 @@ fn more_than_10_findings_of_a_package_are_one_row_and_each_one_counts() {
     assert_eq!(openssl["findings"].as_array().unwrap().len(), 10);
     let second = &openssl["findings"][1];
     let expected = json!({"id": "CVE-2024-0001", "severity": "high", "score": null, "is_exploited": false, "fix": "held",
-        "state": "open", "since": SINCE, "came_back": false, "confirmation": null, "removed_packages": [], "packages": [{"name": "a", "version": "1-1", "architecture": "amd64"}],
+        "state": "open", "since": SINCE, "came_back": false, "confirmation": null, "closed_by": null, "removed_packages": [], "packages": [{"name": "a", "version": "1-1", "architecture": "amd64"}],
         "restart": null, "old_versions": []});
     assert_eq!(*second, expected);
 }

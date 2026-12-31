@@ -37,6 +37,10 @@ pub struct Entry {
     pub fix: Fix,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub came_back: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_closed_by_data: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lacks_answer: bool,
     /// The packages of the row that have it. Empty when each one has it, so that other names of packages change no list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub places: Vec<usize>,
@@ -51,6 +55,8 @@ impl Entry {
             is_exploited: finding.is_exploited,
             fix: finding.fix,
             came_back: finding.came_back,
+            is_closed_by_data: finding.is_closed_by_data,
+            lacks_answer: finding.lacks_answer,
             places: Vec::new(),
         }
     }

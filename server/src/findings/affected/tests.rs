@@ -72,6 +72,8 @@ fn known(findings: Vec<Found>, offered: &[(u128, &[&str])]) -> Known {
         is_exploited: false,
         fix,
         came_back: false,
+        is_closed_by_data: false,
+        lacks_answer: false,
         places,
     };
     let offered = offered.iter().map(|(id, versions)| {
@@ -128,7 +130,7 @@ fn a_machine_with_two_source_packages_is_one_row() {
     let named = |name: &str, version: &str| json!({"name": name, "version": version, "architecture": "amd64"});
     let expected = json!({"machines": [{
         "id": Uuid::from_u128(1), "name": "web-01", "system": "ubuntu", "release": "24.04", "state": "open",
-        "is_removed": false, "since": EARLY, "came_back": false, "confirmation": null, "removed_packages": [], "fix": "not_released", "offered_versions": ["6.9-2"],
+        "is_removed": false, "since": EARLY, "came_back": false, "confirmation": null, "closed_by": null, "removed_packages": [], "fix": "not_released", "offered_versions": ["6.9-2"],
         "installed": [named("linux-image-1", "6.8-1"), named("linux-image-aws", "6.9-1")],
         "restart": null, "old_versions": [],
     }]});

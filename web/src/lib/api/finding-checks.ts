@@ -45,7 +45,12 @@ type Confirmation = NonNullable<Finding['confirmation']>;
 const stops: Record<NonNullable<Confirmation['stopped_by']>, true> = {
 	not_reporting: true,
 	agent_revoked: true,
-	identity_conflict: true
+	identity_conflict: true,
+	not_assessed: true
+};
+const closers: Record<NonNullable<Schemas['ClosedBy']>, true> = {
+	new_data: true,
+	machine_removed: true
 };
 const needs: Record<Schemas['RestartNeeds'], true> = {
 	service_restart: true,
@@ -55,6 +60,14 @@ const needs: Record<Schemas['RestartNeeds'], true> = {
 };
 const fixes: Record<NonNullable<Finding['fix']>, true> = {
 	installed: true,
+	available: true,
+	held: true,
+	not_in_sources: true,
+	not_released: true,
+	refused: true
+};
+/** "Installed" is no other fix, because the state says it. */
+const changedFixes: Record<NonNullable<Schemas['ChangedFix']>, true> = {
 	available: true,
 	held: true,
 	not_in_sources: true,
@@ -122,13 +135,14 @@ const isConfirmation = (data: unknown) =>
 	isTime(data.waits_since) &&
 	(data.stopped_by === null || isWordOf(stops, data.stopped_by));
 
-/** A state with what belongs to it: a restart, a wait or no fix any more, each one only for the states that have it. */
+/** A state with what belongs to it: a restart, a wait, the reason of its end or no fix any more, each one only for the states that have it. */
 const hasState = (data: Record<string, unknown>) =>
 	isWordOf(states, data.state) &&
 	isTime(data.since) &&
 	typeof data.came_back === 'boolean' &&
 	(data.state === 'restart_needed' ? isRestart(data.restart) : data.restart === null) &&
 	(data.state === 'fixed' ? isConfirmation(data.confirmation) : data.confirmation === null) &&
+	(data.state === 'closed' ? isWordOf(closers, data.closed_by) : data.closed_by === null) &&
 	(data.state === 'open' || data.state === 'restart_needed'
 		? isWordOf(fixes, data.fix)
 		: data.fix === null) &&
@@ -155,7 +169,7 @@ const isOfPackage = (data: unknown) =>
 	isListOrNull(isFinding, data.findings);
 
 export const isMachineFindings = (data: unknown): data is Schemas['MachineFindings'] =>
-	hasCounts(data, 'fixed_count', 'confirmed_count') &&
+	hasCounts(data, 'fixed_count', 'confirmed_count', 'closed_count') &&
 	isListOf(
 		(one) =>
 			isObject(one) &&
@@ -271,6 +285,10 @@ export const isVulnerabilityMachines = (data: unknown): data is Schemas['Vulnera
 		data.machines
 	);
 
+/** The old and the new value of a change, or `null` for both. */
+const isPair = (isValue: (data: unknown) => boolean, old: unknown, now: unknown) =>
+	old === null ? now === null : isValue(old) && isValue(now);
+
 const isStateOrNull = (data: unknown) => data === null || isWordOf(states, data);
 
 export const isVulnerabilityChanges = (data: unknown): data is Schemas['VulnerabilityChanges'] =>
@@ -281,6 +299,9 @@ export const isVulnerabilityChanges = (data: unknown): data is Schemas['Vulnerab
 			typeof one.is_machine_removed === 'boolean' &&
 			isStateOrNull(one.old_state) &&
 			isStateOrNull(one.new_state) &&
+			isPair((fix) => isWordOf(changedFixes, fix), one.old_fix, one.new_fix) &&
+			isPair((word) => isWordOf(severities, word), one.old_severity, one.new_severity) &&
+			isPair((is) => typeof is === 'boolean', one.old_is_exploited, one.new_is_exploited) &&
 			isWordOf(causes, one.cause) &&
 			(one.data_published_at === null || isTime(one.data_published_at)) &&
 			isTime(one.changed_at),

@@ -24,6 +24,7 @@ const finding = {
 	since: '2026-12-23T08:14:00.000000Z',
 	came_back: false,
 	confirmation: null,
+	closed_by: null,
 	packages: [installed],
 	removed_packages: [],
 	restart: null,
@@ -63,9 +64,11 @@ const ofPackage = {
 	packages: [installed],
 	findings: [finding]
 };
+const counts = { fixed_count: 0, confirmed_count: 0, closed_count: 0 };
 const answerWith = (change: object) => ({
 	fixed_count: 0,
 	confirmed_count: 1,
+	closed_count: 0,
 	groups: [{ group: 'high', count: 1, packages: [{ ...ofPackage, ...change }] }]
 });
 const assessment = {
@@ -93,7 +96,7 @@ const updates = { updates: [update], missing: null, lists_from: null, are_lists_
 test('each good answer is taken', () => {
 	expect(isAssessment(assessment)).toBe(true);
 	expect(isAssessment({ ...assessment, system: null, release: null, restart })).toBe(true);
-	expect(isMachineFindings({ fixed_count: 0, confirmed_count: 0, groups: [] })).toBe(true);
+	expect(isMachineFindings({ ...counts, groups: [] })).toBe(true);
 	expect(isMachineFindings(answerWith({}))).toBe(true);
 	expect(isMachineFindings(answerWith({ findings: null, count: 11 }))).toBe(true);
 	expect(isFindingPage({ findings: [{ ...finding, score: null }], next_cursor: null })).toBe(true);
@@ -178,11 +181,17 @@ test('an ended Finding has no fix, and only a fixed one says what it waits for',
 	const isTaken = (change: object) =>
 		isFindingPage({ findings: [{ ...fixed, ...change }], next_cursor: null });
 	expect(isTaken({})).toBe(true);
-	for (const state of ['confirmed', 'closed']) {
-		expect(isTaken({ state, confirmation: null }), state).toBe(true);
-		expect(isTaken({ state }), state).toBe(false);
+	const ended = { state: 'confirmed', confirmation: null };
+	expect(isTaken(ended)).toBe(true);
+	expect(isTaken({ state: 'confirmed' })).toBe(false);
+	// A closed one says why, and no other one does.
+	for (const closed_by of ['new_data', 'machine_removed']) {
+		expect(isTaken({ ...ended, state: 'closed', closed_by }), closed_by).toBe(true);
+		expect(isTaken({ ...ended, closed_by }), closed_by).toBe(false);
 	}
-	for (const stopped_by of ['not_reporting', 'agent_revoked', 'identity_conflict'])
+	for (const closed_by of [null, 'later'])
+		expect(isTaken({ ...ended, state: 'closed', closed_by }), String(closed_by)).toBe(false);
+	for (const stopped_by of ['not_reporting', 'agent_revoked', 'identity_conflict', 'not_assessed'])
 		expect(isTaken({ confirmation: { ...fixed.confirmation, stopped_by } }), stopped_by).toBe(true);
 	for (const wrong of [
 		{ confirmation: null },
@@ -196,10 +205,10 @@ test('an ended Finding has no fix, and only a fixed one says what it waits for',
 });
 
 test('a wrong group, cursor or part of the updates is refused', () => {
-	const counts = { fixed_count: 0, confirmed_count: 0 };
 	const later = [{ group: 'later', count: 1, packages: [] }];
 	expect(isMachineFindings({ ...counts, groups: later })).toBe(false);
 	expect(isMachineFindings({ groups: [] })).toBe(false);
+	expect(isMachineFindings({ ...counts, closed_count: undefined, groups: [] })).toBe(false);
 	expect(isMachineFindings({})).toBe(false);
 	expect(isFindingPage({ findings: [] })).toBe(false);
 	for (const change of [
@@ -296,6 +305,7 @@ const affected = {
 	since: finding.since,
 	came_back: false,
 	confirmation: null,
+	closed_by: null,
 	fix: 'available',
 	installed: [installed],
 	removed_packages: [],
@@ -311,6 +321,12 @@ const change = {
 	source_package: 'openssl',
 	old_state: null,
 	new_state: 'open',
+	old_fix: null,
+	new_fix: null,
+	old_severity: null,
+	new_severity: null,
+	old_is_exploited: null,
+	new_is_exploited: null,
 	cause: 'new_data',
 	data_published_at: finding.since,
 	changed_at: finding.since
@@ -334,6 +350,17 @@ test('each good answer about one CVE is taken', () => {
 	expect(isVulnerabilityChanges({ changes: [closed], next_cursor: null })).toBe(true);
 	const gone = { ...change, old_state: 'open', new_state: null, data_published_at: null };
 	expect(isVulnerabilityChanges({ changes: [change, gone], next_cursor: 'b' })).toBe(true);
+	const values = {
+		old_state: 'open',
+		old_fix: 'refused',
+		new_fix: 'held',
+		old_severity: 'unknown',
+		new_severity: 'critical',
+		old_is_exploited: true,
+		new_is_exploited: false
+	};
+	const changed = [{ ...change, ...values }];
+	expect(isVulnerabilityChanges({ changes: changed, next_cursor: null })).toBe(true);
 	expect(isVulnerabilityChanges({ changes: [], next_cursor: null })).toBe(true);
 	for (const one of [description, { ...description, source: 'red_hat' }, null])
 		expect(isVulnerabilityDescription({ description: one })).toBe(true);
@@ -356,6 +383,13 @@ test('a wrong part of an answer about one CVE is refused', () => {
 		{ new_state: 'later' },
 		{ old_state: undefined },
 		{ cause: 'later' },
+		// Both values or none, and "installed" is a state.
+		{ old_fix: 'held' },
+		{ new_severity: 'high' },
+		{ old_severity: 'high', new_severity: 'red' },
+		{ new_is_exploited: true },
+		{ old_is_exploited: undefined },
+		{ old_fix: 'held', new_fix: 'installed' },
 		{ is_machine_removed: undefined },
 		{ data_published_at: 'no time' }
 	]) {

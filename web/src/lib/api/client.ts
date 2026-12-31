@@ -58,7 +58,7 @@ export type FindingQuestion = NonNullable<
 	paths['/api/v1/findings/by-vulnerability']['get']['parameters']['query']
 >;
 /** The states of the ended Findings that a Machine can have. */
-export type EndedOnMachine = 'fixed' | 'confirmed';
+export type EndedOnMachine = 'fixed' | 'confirmed' | 'closed';
 export type VulnerabilityData = components['schemas']['VulnerabilityData'];
 export type JoinProof = components['schemas']['JoinProof'];
 export type JoinProofList = components['schemas']['JoinProofList'];

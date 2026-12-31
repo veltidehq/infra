@@ -47,7 +47,7 @@ pub enum ListState {
     Closed,
 }
 
-/// Which Findings of one Machine a page shows. A closed one has no Machine any more.
+/// Which Findings of one Machine a page shows. The closed ones are only of new data, because a removed Machine has no page.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum OfMachine {
@@ -55,6 +55,7 @@ pub enum OfMachine {
     MainList,
     Fixed,
     Confirmed,
+    Closed,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -79,6 +80,7 @@ impl OfMachine {
             Self::MainList => NOW,
             Self::Fixed => &[FindingState::Fixed],
             Self::Confirmed => &[FindingState::Confirmed],
+            Self::Closed => &[FindingState::Closed],
         }
     }
 }

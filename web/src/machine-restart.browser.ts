@@ -161,5 +161,5 @@ test('a CVE shows the Machines that only need a restart', async ({ page, server 
 	const changes = detail(page).getByRole('listitem');
 	await expect(changes.first()).toContainText('Restart needed');
 	await expect(changes.last()).toContainText('Open');
-	await expect(detail(page).getByText(/does not say that it is fixed/)).toBeVisible();
+	await expect(detail(page).getByText(/“No longer found” says that it is fixed/)).toBeVisible();
 });

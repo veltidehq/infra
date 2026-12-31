@@ -17,16 +17,19 @@
 	/** An address opens one of them. A person can change it, and then the address changes too. */
 	let choice = $state(untrack(() => readChoice(page.url.searchParams)));
 	/** From the last answer to any choice, so that the buttons stay while another one loads. */
-	let counts = $state.raw<Pick<MachineFindings, 'fixed_count' | 'confirmed_count'>>();
+	let counts =
+		$state.raw<Pick<MachineFindings, 'fixed_count' | 'confirmed_count' | 'closed_count'>>();
 	const numberOf = (count: number | undefined) => (count === undefined ? '' : countInWords(count));
 	const options = $derived<{ value: Choice; label: string }[]>([
 		{ value: 'now', label: words.now },
 		{ value: 'fixed', label: words.fixed(numberOf(counts?.fixed_count)) },
-		{ value: 'confirmed', label: words.confirmed(numberOf(counts?.confirmed_count)) }
+		{ value: 'confirmed', label: words.confirmed(numberOf(counts?.confirmed_count)) },
+		{ value: 'closed', label: words.closed(numberOf(counts?.closed_count)) }
 	]);
 	/** Most new Machines have none that ended, and then there is nothing to choose. */
 	const hasChoice = $derived(
-		choice !== 'now' || Boolean(counts?.fixed_count || counts?.confirmed_count)
+		choice !== 'now' ||
+			Boolean(counts?.fixed_count || counts?.confirmed_count || counts?.closed_count)
 	);
 
 	function choose(next: Choice) {

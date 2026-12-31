@@ -29,6 +29,8 @@ pub struct Finding<'a> {
     came_back: bool,
     /// `None` for each Finding that is not Fixed.
     confirmation: Option<Confirmation>,
+    /// `None` for each Finding that is not Closed.
+    closed_by: Option<&'static str>,
     packages: Vec<&'a Named>,
     removed_packages: BTreeSet<&'a Named>,
     /// `None` for a Finding that is open.
@@ -41,6 +43,7 @@ pub struct Finding<'a> {
 pub struct Groups<'a> {
     fixed_count: usize,
     confirmed_count: usize,
+    closed_count: usize,
     groups: Vec<ShownGroup<'a>>,
 }
 
@@ -168,6 +171,7 @@ impl<'a> Finding<'a> {
             since: &finding.since,
             came_back: finding.came_back,
             confirmation: Confirmation::of(finding, wait),
+            closed_by: finding.state.closed_by(finding.is_closed_by_data),
             packages: packages.into_iter().collect(),
             removed_packages: of_source.removed_of(finding).collect(),
             restart: of_source.restart_of(finding),
@@ -222,6 +226,7 @@ pub fn groups_answer<'a>(
     Groups {
         fixed_count: count(FindingState::Fixed),
         confirmed_count: count(FindingState::Confirmed),
+        closed_count: count(FindingState::Closed),
         groups: groups.map(|one| ShownGroup::of(one, wait)).collect(),
     }
 }

@@ -14,6 +14,7 @@ const machine = (name: string, change: Partial<AffectedMachine> = {}): AffectedM
 	is_removed: false,
 	came_back: false,
 	confirmation: null,
+	closed_by: null,
 	fix: 'available',
 	installed: [installed('openssl', '1')],
 	removed_packages: [],

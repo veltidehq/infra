@@ -21,6 +21,20 @@ pub enum Fix {
     Refused,
 }
 
+impl Fix {
+    /// As the database and the contract have it.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Installed => "installed",
+            Self::Available => "available",
+            Self::Held => "held",
+            Self::NotInSources => "not_in_sources",
+            Self::NotReleased => "not_released",
+            Self::Refused => "refused",
+        }
+    }
+}
+
 /// An offered version, for all installed versions of one package.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Update {

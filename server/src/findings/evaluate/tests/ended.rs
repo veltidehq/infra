@@ -1,7 +1,8 @@
 //! The end of a Finding for each case: what proves a fix, what confirms it, a removed package, a conflict, and the way back.
 
 use super::*;
-use crate::findings::ended::{closed, fixed_dates};
+use crate::findings::closing::closed;
+use crate::findings::ended::fixed_dates;
 use crate::inventory::Kernel::{Next, Old, Unused};
 use crate::inventory::Needs;
 
@@ -42,7 +43,7 @@ fn an_update_and_a_restart_by_hand_fix_it() {
     // The next report changes nothing.
     assert_eq!(updated().evaluate_at(&found, LATER).findings, found);
     assert_eq!(fixed_dates(&found).into_iter().collect::<Vec<_>>(), [NOW]);
-    // Also from "Restart needed", and also when new data comes at the same time and does not have it any more.
+    // Also from "Restart needed".
     let waiting = updated().in_use("3.0-1", &["nginx.service"], assessed(&["CVE-1"]));
     let waiting = waiting.evaluate(&before()).findings;
     let after = updated().evaluate(&waiting);
@@ -219,7 +220,7 @@ fn only_a_whole_report_after_24_hours_confirms_it() {
         &Machine::software(None),
         &[],
         source_of,
-        &proof,
+        News::Report(&proof),
         LATER,
     );
     assert_eq!(nothing.findings, found);

@@ -1,6 +1,7 @@
 //! The Findings of a Machine for each case: packages of one source, a kernel, an answer that is missing, and the
 //! dates.
 
+mod data_changes;
 mod ended;
 mod kernel_names;
 mod kernels;
@@ -150,7 +151,7 @@ fn without_an_answer_the_earlier_findings_stay() {
         &Machine::software(None),
         &[],
         source_of,
-        &Proof::default(),
+        News::Report(&Proof::default()),
         NOW,
     );
     assert_eq!(

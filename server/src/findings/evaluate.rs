@@ -40,6 +40,15 @@ pub struct Evaluation {
     pub restart: Option<Restart>,
 }
 
+/// Why a Machine is evaluated. One evaluation has only one new input.
+#[derive(Clone, Copy)]
+pub enum News<'a> {
+    /// New Vulnerability Data, with the last evaluated Inventory. It proves no fix.
+    Data,
+    /// A report, with what it proves.
+    Report(&'a Proof),
+}
+
 /// `answers` belongs to `Software::of_vendor`, in the same order. `now` is the date of each new Finding and of each new state.
 /// NOTE: only an answer or the end of the package ends a Finding, so an earlier one stays while a package that had it has none.
 pub fn evaluate(
@@ -47,7 +56,7 @@ pub fn evaluate(
     software: &Software,
     answers: &[PackageAnswer],
     source_of: impl Fn(&Package) -> SourceInData,
-    proof: &Proof,
+    news: News,
     now: &str,
 ) -> Evaluation {
     let Some(installed) = &software.installed else {
@@ -109,7 +118,7 @@ pub fn evaluate(
         let still = earlier.without_ended();
         let mut found = of_source(&own, &still, now);
         found.keep_removed(&still, source, &known, software);
-        found.conclude(earlier, &own, &present, proof, now);
+        found.conclude(earlier, &own, &present, news, now);
         (source.to_owned(), found)
     });
     let findings: Findings = findings
@@ -178,6 +187,8 @@ fn of_source(known: &[&Known], earlier: &OfSource, now: &str) -> OfSource {
             state: fix.state(),
             since: earlier.since(id, now).to_owned(),
             came_back: false,
+            is_closed_by_data: false,
+            lacks_answer: false,
             places,
         };
         (id.to_owned(), finding)

@@ -51,6 +51,8 @@ export interface Known {
 	/** When the 24 hours began again, and why nothing confirms it now. Only for a fixed one. */
 	waits_since: string | undefined;
 	stopped_by: NonNullable<Schemas['FindingConfirmation']>['stopped_by'];
+	/** Without one, a closed one ended with its Machine. */
+	closed_by: Schemas['ClosedBy'];
 	/** What must restart, only with the fix `installed`. */
 	restart: Schemas['Restart'];
 	/** The old versions in use, only with the fix `installed`. */
@@ -73,6 +75,7 @@ export const known = (id: string, change: Partial<Known> = {}): Known => ({
 	came_back: false,
 	waits_since: undefined,
 	stopped_by: null,
+	closed_by: null,
 	restart: { needs: 'service_restart', services: ['nginx'], others: [], is_old_kernel: false },
 	old: ['3.0.13-0ubuntu3'],
 	...change

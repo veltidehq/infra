@@ -311,6 +311,8 @@ async fn container_the_same_answer_again_changes_nothing() -> TestResult {
             Decision::No
         };
         site.answer(&new, decision).await?;
+        // A Yes also moves the report, and Infra evaluates it again.
+        site.wait_for_evaluations().await?;
         let rows = site.infra.database.text(ROWS).await?;
         site.answer(&new, decision).await?;
         let is_same = site.infra.database.text(ROWS).await? == rows;

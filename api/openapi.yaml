@@ -1015,7 +1015,7 @@ components:
       description: >-
         `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the
         vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has
-        Machines that somebody removed. A Finding that ended never needs attention.
+        Machines that somebody removed, and Findings that new Vulnerability Data does not have any more. A Finding that ended never needs attention.
       schema:
         type: string
         enum: [main_list, needs_attention, restart_needed, fixed, confirmed, closed]
@@ -1026,7 +1026,7 @@ components:
       description: "`main_list`, also without this parameter: each Finding that is open or needs a restart. Else only the Findings in this state."
       schema:
         type: string
-        enum: [main_list, fixed, confirmed]
+        enum: [main_list, fixed, confirmed, closed]
     FindingSeverity:
       name: severity
       in: query
@@ -1350,7 +1350,7 @@ components:
             must.
     MachineFindings:
       type: object
-      required: [fixed_count, confirmed_count, groups]
+      required: [fixed_count, confirmed_count, closed_count, groups]
       properties:
         fixed_count:
           type: integer
@@ -1359,6 +1359,10 @@ components:
         confirmed_count:
           type: integer
           minimum: 0
+        closed_count:
+          type: integer
+          minimum: 0
+          description: The Findings that new Vulnerability Data does not have any more.
         groups:
           type: array
           description: In the order of the enum of `FindingGroup`.
@@ -1736,6 +1740,7 @@ components:
         - since
         - came_back
         - confirmation
+        - closed_by
         - fix
         - installed
         - removed_packages
@@ -1768,6 +1773,8 @@ components:
           $ref: "#/components/schemas/CameBack"
         confirmation:
           $ref: "#/components/schemas/FindingConfirmation"
+        closed_by:
+          $ref: "#/components/schemas/ClosedBy"
         fix:
           $ref: "#/components/schemas/FindingFix"
         installed:
@@ -1806,7 +1813,22 @@ components:
     VulnerabilityChange:
       type: object
       required:
-        [id, machine_id, machine_name, is_machine_removed, source_package, old_state, new_state, cause, data_published_at, changed_at]
+        - id
+        - machine_id
+        - machine_name
+        - is_machine_removed
+        - source_package
+        - old_state
+        - new_state
+        - old_fix
+        - new_fix
+        - old_severity
+        - new_severity
+        - old_is_exploited
+        - new_is_exploited
+        - cause
+        - data_published_at
+        - changed_at
       properties:
         id:
           type: string
@@ -1829,7 +1851,21 @@ components:
           type: [string, "null"]
           enum: [open, restart_needed, fixed, confirmed, closed, null]
           description: >-
-            `null` when a match did not find it any more, and the same version is still there. This does not say that it is fixed.
+            `null` when a report gave the same version another answer, for example after an upgrade of the system. This does not say that it is
+            fixed. The same word as `old_state` when only a value changed.
+        old_fix:
+          $ref: "#/components/schemas/ChangedFix"
+        new_fix:
+          $ref: "#/components/schemas/ChangedFix"
+        old_severity:
+          $ref: "#/components/schemas/ChangedSeverity"
+        new_severity:
+          $ref: "#/components/schemas/ChangedSeverity"
+        old_is_exploited:
+          type: [boolean, "null"]
+          description: "`null` for both when the mark did not change."
+        new_is_exploited:
+          type: [boolean, "null"]
         cause:
           type: string
           enum: [outside_infra, new_data, machine_removed]
@@ -1844,6 +1880,16 @@ components:
           type: string
           format: date-time
           description: In UTC with microseconds, by the clock of the database.
+    ChangedFix:
+      type: [string, "null"]
+      enum: [available, held, not_in_sources, not_released, refused, null]
+      description: >-
+        A word of `FindingFix`. The old and the new one are `null` when the fix did not change, and for each change that is not between two
+        `open` states.
+    ChangedSeverity:
+      type: [string, "null"]
+      enum: [critical, high, medium, low, negligible, unknown, null]
+      description: A word of `Severity`. The old and the new one are `null` when the severity did not change.
     InstalledPackage:
       type: object
       required: [name, version, architecture]
@@ -1866,6 +1912,7 @@ components:
         - since
         - came_back
         - confirmation
+        - closed_by
         - packages
         - removed_packages
         - restart
@@ -1895,6 +1942,8 @@ components:
           $ref: "#/components/schemas/CameBack"
         confirmation:
           $ref: "#/components/schemas/FindingConfirmation"
+        closed_by:
+          $ref: "#/components/schemas/ClosedBy"
         packages:
           type: array
           description: >-
@@ -1914,8 +1963,8 @@ components:
       description: >-
         `open`: an installed package has the vulnerability. `restart_needed`: only an old version has it, which a process still uses after
         an update or a removal, or the kernel that runs until the next reboot, or nobody knows if a process uses it. `fixed`: a report showed
-        that no version with it is installed or in use. `confirmed`: it stayed fixed for 24 hours of reports. `closed`: somebody removed the
-        Machine, which proves no fix.
+        that no version with it is installed or in use. `confirmed`: it stayed fixed for 24 hours of reports. `closed`: `closed_by` says
+        why, and neither reason proves a fix.
     CameBack:
       type: boolean
       description: The Finding ended before `since`, and then it opened again. `false` after an end.
@@ -1931,8 +1980,17 @@ components:
             When the 24 hours began. It is later than `since` when they began again, after a gap in the reports or with a new installation.
         stopped_by:
           type: [string, "null"]
-          enum: [not_reporting, agent_revoked, identity_conflict, null]
-          description: Why nothing confirms it now. `null` while the Machine reports.
+          enum: [not_reporting, agent_revoked, identity_conflict, not_assessed, null]
+          description: >-
+            Why nothing confirms it now. `not_assessed`: the Machine reports, and an installed package of the source has no answer. `null` while
+            the next reports can confirm it.
+    ClosedBy:
+      type: [string, "null"]
+      enum: [new_data, machine_removed, null]
+      description: >-
+        Why a `closed` Finding ended. `new_data`: the vulnerable version is still there, and new Vulnerability Data does not have the
+        vulnerability for it. This stays the reason when somebody removes the Machine later. `machine_removed`: somebody removed the Machine,
+        or another record continues it. `null` for each other state.
     RemovedPackages:
       type: array
       description: >-

@@ -261,7 +261,9 @@ fn a_machine_has_the_restarts_of_its_facts_and_of_its_findings() {
     let old = machine(&[("1", Old, assessed(&["CVE-1"])), ("2", Next, assessed(&[]))]);
     let earlier = old.evaluate(&Findings::new()).findings;
     let restart = |software: &Software, earlier: &Findings| {
-        evaluate(earlier, software, &[], source_of, &Proof::default(), NOW).restart
+        let proof = Proof::default();
+        let news = News::Report(&proof);
+        evaluate(earlier, software, &[], source_of, news, NOW).restart
     };
     assert_eq!(restart(&software, &Findings::new()), None);
     let of_findings = restart(&software, &earlier).unwrap();

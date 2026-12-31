@@ -584,6 +584,8 @@ export interface components {
             /** @description The Findings in the state `fixed`, also when the groups have other ones. */
             fixed_count: number;
             confirmed_count: number;
+            /** @description The Findings that new Vulnerability Data does not have any more. */
+            closed_count: number;
             /** @description In the order of the enum of `FindingGroup`. */
             groups: {
                 group: components["schemas"]["FindingGroup"];
@@ -784,6 +786,7 @@ export interface components {
             since: string;
             came_back: components["schemas"]["CameBack"];
             confirmation: components["schemas"]["FindingConfirmation"];
+            closed_by: components["schemas"]["ClosedBy"];
             fix: components["schemas"]["FindingFix"];
             /** @description The installed packages that have the vulnerability. For `restart_needed`, the ones whose old version has it. For each state after the end, the last packages that had it. */
             installed: components["schemas"]["InstalledPackage"][];
@@ -816,10 +819,17 @@ export interface components {
              */
             old_state: "open" | "restart_needed" | "fixed" | "confirmed" | "closed" | null;
             /**
-             * @description `null` when a match did not find it any more, and the same version is still there. This does not say that it is fixed.
+             * @description `null` when a report gave the same version another answer, for example after an upgrade of the system. This does not say that it is fixed. The same word as `old_state` when only a value changed.
              * @enum {string|null}
              */
             new_state: "open" | "restart_needed" | "fixed" | "confirmed" | "closed" | null;
+            old_fix: components["schemas"]["ChangedFix"];
+            new_fix: components["schemas"]["ChangedFix"];
+            old_severity: components["schemas"]["ChangedSeverity"];
+            new_severity: components["schemas"]["ChangedSeverity"];
+            /** @description `null` for both when the mark did not change. */
+            old_is_exploited: boolean | null;
+            new_is_exploited: boolean | null;
             /**
              * @description `outside_infra`: Infra did not start the change: the Machine joined, or somebody changed its packages or restarted a service. `new_data`: new Vulnerability Data. `machine_removed`: somebody removed the Machine, or another record continues it.
              * @enum {string}
@@ -836,6 +846,16 @@ export interface components {
              */
             changed_at: string;
         };
+        /**
+         * @description A word of `FindingFix`. The old and the new one are `null` when the fix did not change, and for each change that is not between two `open` states.
+         * @enum {string|null}
+         */
+        ChangedFix: "available" | "held" | "not_in_sources" | "not_released" | "refused" | null;
+        /**
+         * @description A word of `Severity`. The old and the new one are `null` when the severity did not change.
+         * @enum {string|null}
+         */
+        ChangedSeverity: "critical" | "high" | "medium" | "low" | "negligible" | "unknown" | null;
         InstalledPackage: {
             name: string;
             version: string;
@@ -857,6 +877,7 @@ export interface components {
             since: string;
             came_back: components["schemas"]["CameBack"];
             confirmation: components["schemas"]["FindingConfirmation"];
+            closed_by: components["schemas"]["ClosedBy"];
             /** @description The installed packages that have the vulnerability. For `restart_needed`, the ones whose old version has it. For each state after the end, the last packages that had it. */
             packages: components["schemas"]["InstalledPackage"][];
             removed_packages: components["schemas"]["RemovedPackages"];
@@ -864,7 +885,7 @@ export interface components {
             old_versions: components["schemas"]["OldVersionsInUse"];
         };
         /**
-         * @description `open`: an installed package has the vulnerability. `restart_needed`: only an old version has it, which a process still uses after an update or a removal, or the kernel that runs until the next reboot, or nobody knows if a process uses it. `fixed`: a report showed that no version with it is installed or in use. `confirmed`: it stayed fixed for 24 hours of reports. `closed`: somebody removed the Machine, which proves no fix.
+         * @description `open`: an installed package has the vulnerability. `restart_needed`: only an old version has it, which a process still uses after an update or a removal, or the kernel that runs until the next reboot, or nobody knows if a process uses it. `fixed`: a report showed that no version with it is installed or in use. `confirmed`: it stayed fixed for 24 hours of reports. `closed`: `closed_by` says why, and neither reason proves a fix.
          * @enum {string}
          */
         FindingState: "open" | "restart_needed" | "fixed" | "confirmed" | "closed";
@@ -878,11 +899,16 @@ export interface components {
              */
             waits_since: string;
             /**
-             * @description Why nothing confirms it now. `null` while the Machine reports.
+             * @description Why nothing confirms it now. `not_assessed`: the Machine reports, and an installed package of the source has no answer. `null` while the next reports can confirm it.
              * @enum {string|null}
              */
-            stopped_by: "not_reporting" | "agent_revoked" | "identity_conflict" | null;
+            stopped_by: "not_reporting" | "agent_revoked" | "identity_conflict" | "not_assessed" | null;
         } | null;
+        /**
+         * @description Why a `closed` Finding ended. `new_data`: the vulnerable version is still there, and new Vulnerability Data does not have the vulnerability for it. This stays the reason when somebody removes the Machine later. `machine_removed`: somebody removed the Machine, or another record continues it. `null` for each other state.
+         * @enum {string|null}
+         */
+        ClosedBy: "new_data" | "machine_removed" | null;
         /** @description Only for `restart_needed`: packages with the vulnerability that somebody removed, while a process still uses them or nobody knows if one does. Each one with the version that had it. */
         RemovedPackages: components["schemas"]["InstalledPackage"][];
         /** @description What must restart so that the Finding ends. `null` when it is open. The names come from the Machine, so show them only as text. */
@@ -1197,10 +1223,10 @@ export interface components {
         };
     };
     parameters: {
-        /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has Machines that somebody removed. A Finding that ended never needs attention. */
+        /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has Machines that somebody removed, and Findings that new Vulnerability Data does not have any more. A Finding that ended never needs attention. */
         FindingState: "main_list" | "needs_attention" | "restart_needed" | "fixed" | "confirmed" | "closed";
         /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. Else only the Findings in this state. */
-        StateOnMachine: "main_list" | "fixed" | "confirmed";
+        StateOnMachine: "main_list" | "fixed" | "confirmed" | "closed";
         /** @description Only Findings with this word of the vendor. */
         FindingSeverity: components["schemas"]["Severity"];
         FindingIsExploited: boolean;
@@ -1791,7 +1817,7 @@ export interface operations {
     listFindingsByVulnerability: {
         parameters: {
             query?: {
-                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has Machines that somebody removed. A Finding that ended never needs attention. */
+                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has Machines that somebody removed, and Findings that new Vulnerability Data does not have any more. A Finding that ended never needs attention. */
                 state?: components["parameters"]["FindingState"];
                 /** @description Only Findings with this word of the vendor. */
                 severity?: components["parameters"]["FindingSeverity"];
@@ -1832,7 +1858,7 @@ export interface operations {
     listFindingsByMachine: {
         parameters: {
             query?: {
-                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has Machines that somebody removed. A Finding that ended never needs attention. */
+                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has Machines that somebody removed, and Findings that new Vulnerability Data does not have any more. A Finding that ended never needs attention. */
                 state?: components["parameters"]["FindingState"];
                 /** @description Only Findings with this word of the vendor. */
                 severity?: components["parameters"]["FindingSeverity"];

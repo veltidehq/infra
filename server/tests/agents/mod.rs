@@ -56,7 +56,11 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(100);
 const AT_ONCE: Duration = Duration::from_secs(5);
 /// A computer that runs many tests together is slow.
 const EVALUATION_LIMIT: Duration = Duration::from_secs(20);
-const IS_EVALUATED: &str = "SELECT EXISTS (SELECT FROM findings.evaluations WHERE machine_id = $1)";
+/// The reports that no evaluation used yet. Nothing evaluates a Machine that somebody removed.
+const NOT_EVALUATED: &str = "SELECT count(*) FROM inventory.inventories AS report
+    JOIN machines.machines AS machine ON machine.id = report.machine_id AND machine.removed_at IS NULL
+    LEFT JOIN inventory.evaluated AS last ON last.machine_id = report.machine_id
+    WHERE last.reported_at IS DISTINCT FROM report.reported_at";
 const IDENTITY: &str = "SELECT id FROM machines.identities WHERE machine_id = $1";
 
 /// The rows of `crate::ROWS` without the sessions: a request that Infra refuses can still note its number there.
@@ -116,21 +120,18 @@ impl Site {
         let shown = agent.shown()?;
         let answer = self.ask(Some(&shown), ["POST", REPORT], &report).await?;
         assert_eq!((answer.status, answer.json()?), (200, json!({})));
-        self.wait_for_evaluation(agent.machine_id).await?;
+        self.wait_for_evaluations().await?;
         Ok(agent)
     }
 
-    /// The evaluation of a report comes after its answer. Without this, its row looks like a change by the next request.
-    async fn wait_for_evaluation(&self, machine: Uuid) -> TestResult {
+    /// The evaluation of a report comes after its answer. Without this, its rows look like a change by the next request.
+    async fn wait_for_evaluations(&self) -> TestResult {
         let begin = Instant::now();
-        loop {
-            let evaluated = sqlx::query_scalar(IS_EVALUATED).bind(machine);
-            if evaluated.fetch_one(&self.infra.database.pool).await? {
-                return Ok(());
-            }
+        while self.infra.database.number(NOT_EVALUATED).await? > 0 {
             assert!(begin.elapsed() < EVALUATION_LIMIT, "no evaluation");
             sleep(Duration::from_millis(10)).await;
         }
+        Ok(())
     }
 
     /// An Agent that joined and opened its session.

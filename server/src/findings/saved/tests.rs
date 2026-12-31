@@ -22,6 +22,8 @@ fn the_update_for_the_most_serious_finding_is_first() {
             state: FindingState::Open,
             since: String::new(),
             came_back: false,
+            is_closed_by_data: false,
+            lacks_answer: false,
             places: Vec::new(),
         };
         (id.to_owned(), finding)

@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The Findings of `waiting` after their end, one of each state.
+/// The Findings of `waiting` after their end, and one that new data closed.
 pub fn ended() -> Findings {
     let mut findings = waiting();
     let of_source = findings.get_mut("openssl").unwrap();
@@ -12,10 +12,17 @@ pub fn ended() -> Findings {
         architecture: "amd64".to_owned(),
     }));
     let last = of_source.packages.len() - 1;
-    let states = [FindingState::Fixed, FindingState::Confirmed];
+    let third = of_source.findings["CVE-2"].clone();
+    of_source.findings.insert("CVE-3".to_owned(), third);
+    let states = [
+        FindingState::Fixed,
+        FindingState::Confirmed,
+        FindingState::Closed,
+    ];
     for (finding, state) in of_source.findings.values_mut().zip(states) {
         (finding.state, finding.places) = (state, vec![last]);
         finding.since = SINCE.to_owned();
+        finding.is_closed_by_data = state == FindingState::Closed;
     }
     findings
 }
@@ -54,6 +61,13 @@ fn a_fixed_finding_says_what_it_waits_for() {
     assert_eq!(
         (&finding["id"], &finding["confirmation"]),
         (&json!("CVE-2"), &json!(null))
+    );
+    let closed = answer(&[FindingState::Closed]);
+    assert_eq!(closed["closed_count"], 1);
+    let finding = &closed["groups"][0]["packages"][0]["findings"][0];
+    assert_eq!(
+        (&finding["id"], &finding["closed_by"]),
+        (&json!("CVE-3"), &json!("new_data"))
     );
     let now = answer(NOW);
     assert_eq!(

@@ -1,4 +1,4 @@
-//! AC8: how much space the Findings of 1,000 Machines need, how long their evaluation takes, and how fast the answers are.
+//! How much space the Findings of 1,000 Machines need, how long their evaluation and new data take, and how fast the answers are.
 
 use std::time::{Duration, Instant};
 
@@ -6,6 +6,7 @@ use sqlx::Executor;
 use uuid::Uuid;
 
 use crate::TestResult;
+use crate::pretend_data::Data;
 use crate::vulnerability_data::Site;
 
 const COUNTS: &str = "SELECT format('%s Findings in %s rows with %s lists, %s changes',
@@ -32,7 +33,19 @@ const OTHER_FORMS: &str = "CREATE SCHEMA measured;
 const THEIR_SIZES: &str = "SELECT format('one row for each Finding %s kB, own lists %s kB, rows and shared lists %s kB',
     pg_total_relation_size('measured.one_row_each') / 1024, pg_total_relation_size('measured.own_lists') / 1024,
     (pg_total_relation_size('findings.findings') + pg_total_relation_size('findings.lists')) / 1024)";
-const LONGEST: Duration = Duration::from_secs(10 * 60);
+/// The Machines whose last evaluation had the data with this checksum.
+const EVALUATED_WITH: &str = "SELECT count(*) FROM findings.evaluations JOIN vulndata.data_versions AS data ON data.id = data_version_id
+    WHERE data.checksum = $1";
+/// Only of the last version, because the first one can also come after an evaluation without data.
+const CHANGES_OF_DATA: &str = "SELECT coalesce(string_agg(format('%s to %s: %s', old_state, new_state, number), ', '), 'none') FROM (
+    SELECT coalesce(old_state, 'nothing') AS old_state, new_state, count(*) AS number FROM findings.changes
+    JOIN vulndata.data_versions AS data ON data.id = data_version_id AND data.is_active WHERE cause = 'new_data' GROUP BY 1, 2 ORDER BY 1, 2) AS one";
+const FIXED_BY_DATA: &str =
+    "SELECT count(*) FROM findings.findings WHERE state IN ('fixed', 'confirmed')";
+const SPACE: &str = "SELECT string_agg(format('%s %s kB', name, pg_total_relation_size(name::regclass) / 1024), ', ')
+    FROM unnest(ARRAY['findings.findings', 'findings.lists', 'findings.changes', 'inventory.inventories', 'inventory.evaluated']) AS name";
+/// With all real data, the match alone needs up to 12 minutes.
+const LONGEST: Duration = Duration::from_secs(25 * 60);
 /// The limit of the Server for one answer.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
@@ -86,8 +99,42 @@ impl Site {
         Ok(())
     }
 
-    /// Call it after the first evaluation of all 1,000 Machines.
-    pub async fn measure_findings(&mut self, is_real: bool) -> TestResult {
+    /// The match of all packages with new data, and then the step of the data for each Machine.
+    async fn measure_new_data(&mut self, newer: &Data, is_real: bool) -> TestResult {
+        println!(
+            "before new data: {}",
+            self.infra.database.text(SPACE).await?
+        );
+        self.source.publish(newer);
+        self.infra.stop_program()?;
+        self.start_again_with(&[]).await?;
+        let begin = Instant::now();
+        let is_there = || async {
+            let there = sqlx::query_scalar(EVALUATED_WITH).bind(newer.checksum());
+            there.fetch_one(&self.infra.database.pool).await
+        };
+        let mut evaluated: i64 = 0;
+        while evaluated < 1000 {
+            assert!(begin.elapsed() < LONGEST, "{evaluated} evaluations");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            evaluated = is_there().await?;
+        }
+        println!(
+            "new data for all Machines with its check: {:?}",
+            begin.elapsed()
+        );
+        self.wait_for_jobs(LONGEST).await?;
+        println!("after new data: {}", self.infra.database.text(SPACE).await?);
+        let changes = self.infra.database.text(CHANGES_OF_DATA).await?;
+        println!("changes of the new data: {changes}");
+        // The real data comes a second time with the same content.
+        assert_eq!(changes == "none", is_real, "{changes}");
+        assert_eq!(self.infra.database.number(FIXED_BY_DATA).await?, 0);
+        Ok(())
+    }
+
+    /// Call it after the first evaluation of all 1,000 Machines. `newer` is the next version of the data.
+    pub async fn measure_findings(&mut self, is_real: bool, newer: &Data) -> TestResult {
         println!("{}", self.infra.database.text(COUNTS).await?);
         assert_eq!(self.infra.database.number(EVALUATED).await?, 1000);
         let rows = self.infra.database.text(ROWS).await?;
@@ -120,6 +167,7 @@ impl Site {
             assert!(time < ANSWER_LIMIT, "{path}: {time:?}");
         }
         self.measure_all_machines().await?;
+        self.measure_new_data(newer, is_real).await?;
         // The largest Machine goes last, because Remove closes each of its Findings.
         let begin = Instant::now();
         self.remove(machine).await?;

@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use infra_protocol::{Facts, Package, System, Update};
 use sqlx::PgPool;
-use sqlx::types::Json;
 use uuid::Uuid;
 
 use super::assessed::{Gap, gaps, is_of_vendor};
@@ -14,8 +13,6 @@ use super::old_versions::{OldInUse, in_use, package_of};
 use super::restart::Restart;
 use super::{Error, SAVE_LIMIT, in_time};
 
-const REPORT: &str =
-    "SELECT facts, reported_at::text FROM inventory.inventories WHERE machine_id = $1";
 const REPORTED: &str = "SELECT machine_id FROM inventory.inventories ORDER BY machine_id";
 
 pub struct Software {
@@ -92,13 +89,6 @@ impl Software {
             own.into_iter().flatten().chain(old)
         })
     }
-}
-
-/// The software with the time of its report, as PostgreSQL writes it. `None` for a Machine without a report.
-pub async fn software(pool: &PgPool, machine: Uuid) -> Result<Option<(Software, String)>, Error> {
-    let report = sqlx::query_as(REPORT).bind(machine).fetch_optional(pool);
-    let report: Option<(Json<Facts>, String)> = in_time(SAVE_LIMIT, report).await?;
-    Ok(report.map(|(Json(facts), reported_at)| (Software::from(facts), reported_at)))
 }
 
 /// Each Machine that has a report.

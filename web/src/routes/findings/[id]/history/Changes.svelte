@@ -101,10 +101,11 @@
 						<p class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
 							{#if row.new_state === null}
 								<StatusChip icon="minus" words={words.gone} />
-							{:else}
+							{:else if row.new_state !== row.old_state}
 								<StatusChip icon={stateIcons[row.new_state]} words={words.states[row.new_state]} />
 								{#if isBack(row)}<span>{cameBack}</span>{/if}
 							{/if}
+							{#if words.values(row)}<span class="wrap-anywhere">{words.values(row)}</span>{/if}
 							<span class="wrap-anywhere">{row.source_package}</span>
 							<span>{words.cause(row)}</span>
 						</p>

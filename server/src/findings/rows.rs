@@ -68,6 +68,8 @@ impl OfSource {
                 state,
                 since: since.to_owned(),
                 came_back: entry.came_back,
+                is_closed_by_data: entry.is_closed_by_data,
+                lacks_answer: entry.lacks_answer,
                 places: places.into_iter().map(|place| start + place).collect(),
             };
             self.findings.insert(entry.id, finding);

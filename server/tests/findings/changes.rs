@@ -33,7 +33,7 @@ async fn container_each_group_of_findings_has_its_date_and_one_change() -> TestR
     assert_eq!(site.short_assessment(machine).await?, "waiting null");
     assert_eq!(
         site.read(machine, "findings").await?,
-        json!({"fixed_count": 0, "confirmed_count": 0, "groups": []})
+        json!({"fixed_count": 0, "confirmed_count": 0, "closed_count": 0, "groups": []})
     );
 
     let bash = deb("bash", "5.2.21-2ubuntu4", "bash");
@@ -57,7 +57,7 @@ async fn container_each_group_of_findings_has_its_date_and_one_change() -> TestR
     let named = |name: &str| json!({"name": name, "version": VULNERABLE, "architecture": "amd64"});
     let mut expected = json!({"id": "CVE-2025-15467", "severity": "medium", "score": 9.8, "is_exploited": false,
         "fix": "not_in_sources", "state": "open", "packages": [named("libssl3t64"), named("openssl")],
-        "restart": null, "old_versions": [], "came_back": false, "confirmation": null, "removed_packages": []});
+        "restart": null, "old_versions": [], "came_back": false, "confirmation": null, "closed_by": null, "removed_packages": []});
     expected["since"] = finding["since"].clone();
     assert_eq!(*finding, expected);
     let first = "openssl: nothing to open, outside_infra, CVE-2025-15467";
@@ -161,7 +161,7 @@ async fn container_new_data_is_the_cause_of_its_changes() -> TestResult {
     assert_eq!(site.next_check().await?, "activated");
     site.wait_for_jobs(JOBS_LIMIT).await?;
     let expected = format!(
-        "{first}; linux: nothing to open, new_data, CVE-2099-27394; linux: open to nothing, new_data, CVE-2024-27394"
+        "{first}; linux: nothing to open, new_data, CVE-2099-27394; linux: open to closed, new_data, CVE-2024-27394"
     );
     for (id, date) in ids.iter().zip(dates) {
         assert_eq!(site.changes(*id).await?, expected);
@@ -176,7 +176,7 @@ async fn container_new_data_is_the_cause_of_its_changes() -> TestResult {
     }
     // The page of the CVE names the data that ended it, also when no Machine has it any more.
     let published = newer.published_at.strftime("%Y-%m-%dT%H:%M:%S.000000Z");
-    let ended = format!("planted linux: open to nothing, new_data of {published}");
+    let ended = format!("planted linux: open to closed, new_data of {published}");
     let came = "planted linux: nothing to open, outside_infra".to_owned();
     let expected = [ended.clone(), ended, came.clone(), came];
     assert_eq!(site.changes_of("CVE-2024-27394").await?, expected);

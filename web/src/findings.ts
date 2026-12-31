@@ -58,6 +58,7 @@ export const finding = (id: string, change: Partial<Finding> = {}): Finding => (
 	since: '2025-12-23T08:14:00.123456Z',
 	came_back: false,
 	confirmation: null,
+	closed_by: null,
 	packages: [{ name: 'openssl', version: '3.0.13-0ubuntu3', architecture: 'amd64' }],
 	removed_packages: [],
 	restart: null,
@@ -74,6 +75,10 @@ export const fixed = (id: string, change: Partial<Finding> = {}): Finding => {
 
 export const confirmed = (id: string, change: Partial<Finding> = {}): Finding =>
 	fixed(id, { state: 'confirmed', confirmation: null, ...change });
+
+/** One that new data closed on 24 December. */
+export const closed = (id: string, change: Partial<Finding> = {}): Finding =>
+	fixed(id, { state: 'closed', confirmation: null, closed_by: 'new_data', ...change });
 
 /** A Finding whose fix is installed, while these services and processes still use the old version. */
 export const waitingForRestart = (
@@ -167,7 +172,8 @@ export class PretendFindings {
 				}));
 				const counts = {
 					fixed_count: countOf(inState(all, 'fixed')),
-					confirmed_count: countOf(inState(all, 'confirmed'))
+					confirmed_count: countOf(inState(all, 'confirmed')),
+					closed_count: countOf(inState(all, 'closed'))
 				};
 				const json = { ...counts, groups } satisfies Schemas['MachineFindings'];
 				return good(done['GET /api/v1/machines/{id}/findings'], json);

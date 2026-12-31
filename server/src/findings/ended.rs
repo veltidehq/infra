@@ -1,8 +1,9 @@
 //! The end of a Finding and its way back. A Finding is Fixed only when the Machine shows that each version that had the vulnerability is
-//! gone, and Confirmed only after 24 hours of reports.
+//! gone, and Confirmed only after 24 hours of reports. New data alone can only close it.
 
 use std::collections::BTreeSet;
 
+use super::evaluate::News;
 use super::finding::{Finding, Findings, InUse, Named, OfSource, Place};
 use super::fix::{Fix, Known};
 use super::state::FindingState;
@@ -52,7 +53,7 @@ impl Place {
     }
 
     /// The package that had the vulnerability, for a Finding that ended.
-    fn last(&self) -> Option<Self> {
+    pub fn last(&self) -> Option<Self> {
         let version = self.had()?.to_owned();
         let installed = Named {
             version,
@@ -63,12 +64,26 @@ impl Place {
 }
 
 impl Finding {
-    fn ended(&self, state: FindingState, now: &str, places: Vec<usize>) -> Self {
+    /// The state that a report proves for one whose version is gone. `None` when it proves nothing new.
+    fn proven(&self, proof: &Proof, has_each_answer: bool) -> Option<FindingState> {
+        match self.state {
+            _ if proof.is_in_conflict => None,
+            FindingState::Open | FindingState::RestartNeeded => Some(FindingState::Fixed),
+            FindingState::Fixed if has_each_answer && proof.confirmed.contains(&self.since) => {
+                Some(FindingState::Confirmed)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn ended(&self, state: FindingState, now: &str, places: Vec<usize>) -> Self {
         Self {
             fix: Fix::Installed,
             state,
             since: now.to_owned(),
             came_back: false,
+            is_closed_by_data: false,
+            lacks_answer: false,
             places,
             ..self.clone()
         }
@@ -88,7 +103,7 @@ impl OfSource {
         }
     }
 
-    fn add_places(&mut self, places: impl IntoIterator<Item = Place>) -> Vec<usize> {
+    pub fn add_places(&mut self, places: impl IntoIterator<Item = Place>) -> Vec<usize> {
         let mut all = BTreeSet::new();
         for place in places {
             let known = self.packages.iter().position(|one| *one == place);
@@ -220,7 +235,7 @@ impl OfSource {
         earlier: &Self,
         known: &[&Known],
         present: &Present,
-        proof: &Proof,
+        news: News,
         now: &str,
     ) {
         self.remember(earlier);
@@ -228,34 +243,32 @@ impl OfSource {
             finding.state = finding.fix.state();
         }
         let has_each_answer = known.iter().all(|one| one.vulnerabilities.is_some());
-        let is_confirmed = |old: &Finding| {
-            has_each_answer && !proof.is_in_conflict && proof.confirmed.contains(&old.since)
-        };
         for (id, old) in &earlier.findings {
             if let Some(finding) = self.findings.get_mut(id) {
                 finding.came_back = old.came_back || old.state.has_ended();
                 continue;
             }
             let mut places = earlier.places_of(old);
-            // The version is still there, so only the answer changed, and that proves no fix.
-            if !old.state.has_ended() && places.any(|place| place.is_present(present)) {
-                continue;
-            }
+            let is_there = !old.state.has_ended() && places.any(|place| place.is_present(present));
+            let end = match news {
+                News::Data => is_there.then_some(FindingState::Closed),
+                // The version is still there, so only the answer changed, and that proves no fix.
+                News::Report(_) if is_there => continue,
+                News::Report(proof) => old.proven(proof, has_each_answer),
+            };
             let places = earlier.places_of(old);
-            let finding = match old.state {
-                FindingState::Open | FindingState::RestartNeeded if !proof.is_in_conflict => {
+            let mut finding = match end {
+                Some(state) => {
                     let places = self.add_places(places.filter_map(Place::last));
-                    old.ended(FindingState::Fixed, now, places)
+                    old.ended(state, now, places)
                 }
-                FindingState::Fixed if is_confirmed(old) => {
-                    let places = self.add_places(places.cloned());
-                    old.ended(FindingState::Confirmed, now, places)
-                }
-                _ => Finding {
+                None => Finding {
                     places: self.add_places(places.cloned()),
                     ..old.clone()
                 },
             };
+            finding.is_closed_by_data |= end == Some(FindingState::Closed);
+            finding.lacks_answer = finding.state == FindingState::Fixed && !has_each_answer;
             self.findings.insert(id.clone(), finding);
         }
     }
@@ -266,26 +279,4 @@ pub fn fixed_dates(findings: &Findings) -> BTreeSet<&str> {
     let all = findings.values().flat_map(|one| one.findings.values());
     let fixed = all.filter(|one| one.state == FindingState::Fixed);
     fixed.map(|one| one.since.as_str()).collect()
-}
-
-/// The Findings of a Machine after its end. Nothing proves a fix then, so an open one is never Fixed.
-pub fn closed(earlier: &Findings, now: &str) -> Findings {
-    let of_source = |(source, earlier): (&String, &OfSource)| {
-        let mut closed = OfSource::default();
-        for (id, old) in &earlier.findings {
-            let places = earlier.places_of(old).filter_map(Place::last);
-            let places = closed.add_places(places);
-            let finding = if old.state == FindingState::Closed {
-                Finding {
-                    places,
-                    ..old.clone()
-                }
-            } else {
-                old.ended(FindingState::Closed, now, places)
-            };
-            closed.findings.insert(id.clone(), finding);
-        }
-        (source.clone(), closed)
-    };
-    earlier.iter().map(of_source).collect()
 }

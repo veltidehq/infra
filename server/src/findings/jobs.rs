@@ -6,9 +6,10 @@ use riverqueue::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::saved::{Assessed, Steps};
 use super::turns::Turns;
 use super::{Error, lists, saved};
-use crate::inventory::{self, ReportSaved, Software};
+use crate::inventory::{self, ReportSaved, Reported, Software};
 use crate::machines;
 use crate::vulndata::{DataActivated, VulnerabilityData};
 
@@ -73,9 +74,8 @@ impl Jobs {
                 return Ok(());
             }
             // The report can have moved to another record since then.
-            if let Some((software, reported_at)) = inventory::software(&self.pool, machine).await? {
-                self.match_and_evaluate(machine, &software, &reported_at)
-                    .await?;
+            if let Some(report) = inventory::last_report(&self.pool, machine).await? {
+                self.match_and_evaluate(machine, &report).await?;
             } else {
                 saved::forget_evaluation(&self.pool, machine).await?;
             }
@@ -85,20 +85,49 @@ impl Jobs {
         }
     }
 
-    async fn match_and_evaluate(
-        &self,
-        machine: Uuid,
-        software: &Software,
-        reported_at: &str,
-    ) -> Result<(), Error> {
+    /// New data and a new report are two steps, and the data comes first with the last evaluated Inventory.
+    async fn match_and_evaluate(&self, machine: Uuid, report: &Reported) -> Result<(), Error> {
+        // Only the turn of this Machine changes it, so it is still the last one at the end.
+        let last_data = saved::last_data(&self.pool, machine).await?;
+        let Some(current) = self.assess(&report.software).await? else {
+            return Ok(());
+        };
+        let data = current.assessment.data_version;
+        // Without an evaluation, nobody knows which data the evaluated Inventory had.
+        let is_data_new =
+            last_data.map_or_else(|| report.evaluated.is_some(), |last_data| last_data != data);
+        let is_report_new = report.evaluated.is_none_or(|last| !last.is_this_report);
+        let has_older = report.evaluated.is_some_and(|last| !last.has_these_facts);
+        let older = if is_data_new && is_report_new && has_older {
+            inventory::evaluated_software(&self.pool, machine).await?
+        } else {
+            None
+        };
+        let older = match &older {
+            Some(software) => match self.assess(software).await? {
+                Some(older) if older.assessment.data_version == data => Some(older),
+                // Newer data came between the two matches, and its own job does both steps.
+                _ => return Ok(()),
+            },
+            None => None,
+        };
+        let steps = Steps {
+            data: is_data_new.then(|| older.as_ref().unwrap_or(&current)),
+            report: (is_report_new || !is_data_new).then_some(&current),
+        };
+        saved::save_evaluation(&self.pool, machine, report, &steps).await
+    }
+
+    /// `None` without each result. Then the last evaluation stays, and the activation of the data starts this again.
+    async fn assess<'a>(&self, software: &'a Software) -> Result<Option<Assessed<'a>>, Error> {
         let packages: Vec<_> = software.of_vendor().cloned().collect();
         let system = &software.system;
         self.data.match_packages(system, &packages).await?;
-        // Without each result, the last evaluation stays, and the activation of the data starts this again.
-        if let Some(assessment) = self.data.assessment(system, &packages).await? {
-            saved::save_evaluation(&self.pool, machine, software, reported_at, &assessment).await?;
-        }
-        Ok(())
+        let assessment = self.data.assessment(system, &packages).await?;
+        Ok(assessment.map(|assessment| Assessed {
+            software,
+            assessment,
+        }))
     }
 
     async fn match_each_machine(&self, context: &WorkContext) -> Result<(), Error> {

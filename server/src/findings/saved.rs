@@ -1,5 +1,5 @@
-//! An evaluation of a Machine in one transaction: its Findings, one change for each group that came or went, and what the lists of the
-//! pages need. An evaluation without news writes nothing.
+//! An evaluation of a Machine in one transaction, with a step for new data and one for a report: its Findings, the changes of each step,
+//! and what the lists of the pages need. An evaluation without news writes nothing.
 
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
@@ -9,17 +9,19 @@ use uuid::Uuid;
 use super::Error;
 use super::changed::changes;
 use super::ended::fixed_dates;
-use super::evaluate::{Evaluation, State, evaluate};
+use super::evaluate::{Evaluation, News, State, evaluate};
 use super::finding::Findings;
 use super::fix::Update;
 use super::lists::{Digest, Entry, Lists, id_in};
 use super::rows::{load, rows_of};
 use super::written::{Because, Cause, moment, save_changes, save_rows};
-use crate::inventory::{Software, SystemRelease, release_of};
+use crate::inventory::{self, Reported, Software, SystemRelease, release_of};
 use crate::machines;
 use crate::vulndata::{Assessment, Severity, source_in_data};
 
-const BEFORE: &str = "SELECT data_version_id, is_release_ended FROM findings.evaluations WHERE machine_id = $1 FOR UPDATE";
+const LAST_DATA: &str = "SELECT data_version_id FROM findings.evaluations WHERE machine_id = $1";
+const WAS_ENDED: &str =
+    "SELECT is_release_ended FROM findings.evaluations WHERE machine_id = $1 FOR UPDATE";
 const SAVE_EVALUATION: &str = "INSERT INTO findings.evaluations AS last (machine_id, data_version_id, state,
         is_release_ended, finding_count, no_data_count, match_failed_count, updates, update_count, system, release, restart)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
@@ -46,42 +48,75 @@ pub struct SavedUpdate {
     pub list_id: Option<i64>,
 }
 
-/// Evaluates a Machine and saves the result in one transaction. `reported_at` is the time of the report with this software.
+/// An Inventory with what the data says about its packages.
+pub struct Assessed<'a> {
+    pub software: &'a Software,
+    pub assessment: Assessment,
+}
+
+/// The steps of one evaluation, which run in this order. At least one is there.
+pub struct Steps<'a> {
+    /// New data, with the last evaluated Inventory.
+    pub data: Option<&'a Assessed<'a>>,
+    pub report: Option<&'a Assessed<'a>>,
+}
+
+impl Assessed<'_> {
+    fn evaluate(&self, earlier: &Findings, news: News, now: &str) -> Evaluation {
+        let source_of = |package: &_| source_in_data(&self.software.system, package);
+        let answers = &self.assessment.answers;
+        evaluate(earlier, self.software, answers, source_of, news, now)
+    }
+}
+
+/// The data of the last evaluation, which is `None` when Infra had none. The outer `None` is no evaluation.
+pub async fn last_data(pool: &PgPool, machine: Uuid) -> Result<Option<Option<Uuid>>, Error> {
+    let last = sqlx::query_scalar(LAST_DATA).bind(machine);
+    Ok(last.fetch_optional(pool).await?)
+}
+
+/// Evaluates a Machine and saves the result in one transaction, so that no page shows the time between the steps.
 /// NOTE: only in the turn of the Machine.
 pub async fn save_evaluation(
     pool: &PgPool,
     machine: Uuid,
-    software: &Software,
-    reported_at: &str,
-    assessment: &Assessment,
+    report: &Reported,
+    steps: &Steps<'_>,
 ) -> Result<(), Error> {
     let mut transaction = pool.begin().await?;
     // First the Machine, as in the transaction of its end. Then nobody can remove it before the commit.
     if !machines::hold(&mut transaction, machine).await? {
         return Ok(());
     }
-    let before = sqlx::query_as(BEFORE).bind(machine);
-    let before: Option<(Option<Uuid>, bool)> = before.fetch_optional(&mut *transaction).await?;
+    let was_ended = sqlx::query_scalar(WAS_ENDED).bind(machine);
+    let was_ended: Option<bool> = was_ended.fetch_optional(&mut *transaction).await?;
     let now = moment(&mut transaction).await?;
     let (earlier, rows) = load(&mut *transaction, machine).await?;
-    let fixed: Vec<_> = fixed_dates(&earlier).into_iter().collect();
-    let proof = machines::proof_of(&mut transaction, machine, reported_at, &fixed).await?;
-    let source_of = |package: &_| source_in_data(&software.system, package);
-    let answers = &assessment.answers;
-    let evaluation = evaluate(&earlier, software, answers, source_of, &proof, &now);
-    let has_new_data = before.is_some_and(|(version, _)| version != assessment.data_version);
-    // Without a package of the vendor, the last answer stays.
-    let was_ended = before.is_some_and(|(_, is_ended)| is_ended);
-    let is_ended = assessment.is_release_ended.unwrap_or(was_ended);
-    let cause = if has_new_data {
-        Cause::NewData
-    } else {
-        Cause::OutsideInfra
+    let of_data = steps
+        .data
+        .map(|one| one.evaluate(&earlier, News::Data, &now));
+    let after_data = of_data.as_ref().map_or(&earlier, |one| &one.findings);
+    let of_report = match steps.report {
+        Some(one) => {
+            let fixed: Vec<_> = fixed_dates(after_data).into_iter().collect();
+            let proof = machines::proof_of(&mut transaction, machine, &report.at, &fixed).await?;
+            Some(one.evaluate(after_data, News::Report(&proof), &now))
+        }
+        None => None,
     };
+    let last = steps.report.zip(of_report.as_ref());
+    let Some((last, evaluation)) = last.or(steps.data.zip(of_data.as_ref())) else {
+        return Ok(());
+    };
+    // Without a package of the vendor, the last answer stays.
+    let is_ended = [steps.data, steps.report].into_iter().flatten();
+    let mut is_ended = is_ended.filter_map(|one| one.assessment.is_release_ended);
+    let is_ended = is_ended.next_back().or(was_ended).unwrap_or(false);
 
     let mut lists = Lists::default();
     let new_rows = rows_of(&evaluation.findings, &mut lists)?;
-    let changes = changes(&earlier, &evaluation.findings, &mut lists)?;
+    let changes_of_data = changes(&earlier, after_data, &mut lists)?;
+    let changes_of_report = changes(after_data, &evaluation.findings, &mut lists)?;
     let updates = evaluation.updates.as_deref();
     let updates = updates.map(|updates| with_lists(updates, &evaluation.findings, &mut lists));
     let updates = updates.transpose()?;
@@ -89,11 +124,17 @@ pub async fn save_evaluation(
     let id_of = |digest: &Digest| id_in(&ids, digest);
 
     save_rows(&mut transaction, machine, &rows, &new_rows, id_of).await?;
-    let because = Because {
-        cause,
-        data_version: assessment.data_version,
-    };
-    save_changes(&mut transaction, machine, &changes, because, id_of).await?;
+    let data_version = last.assessment.data_version;
+    for (cause, changes) in [
+        (Cause::NewData, changes_of_data),
+        (Cause::OutsideInfra, changes_of_report),
+    ] {
+        let because = Because {
+            cause,
+            data_version,
+        };
+        save_changes(&mut transaction, machine, &changes, because, id_of).await?;
+    }
     let updates = updates.map(|updates| {
         let with_id = |(mut update, list): (SavedUpdate, Option<Digest>)| {
             update.list_id = list.as_ref().map(id_of).transpose()?;
@@ -105,12 +146,13 @@ pub async fn save_evaluation(
             .collect::<Result<Vec<_>, _>>()
     });
     let state = SavedState {
-        data_version: assessment.data_version,
+        data_version,
         is_release_ended: is_ended,
-        release: release_of(&software.system),
+        release: release_of(&last.software.system),
         updates: updates.transpose()?,
     };
-    save_state(&mut transaction, machine, &evaluation, state).await?;
+    save_state(&mut transaction, machine, evaluation, state).await?;
+    inventory::save_evaluated(&mut transaction, machine, report).await?;
     Ok(transaction.commit().await?)
 }
 

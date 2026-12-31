@@ -78,7 +78,7 @@ async fn container_an_update_by_hand_is_fixed() -> TestResult {
     let shown = site.read(machine, "findings").await?;
     assert_eq!(
         shown,
-        json!({"fixed_count": 1, "confirmed_count": 0, "groups": []})
+        json!({"fixed_count": 1, "confirmed_count": 0, "closed_count": 0, "groups": []})
     );
     let shown = site.read(machine, "findings?state=fixed").await?;
     let finding = &shown["groups"][0]["packages"][0]["findings"][0];
@@ -106,7 +106,7 @@ async fn container_an_update_by_hand_is_fixed() -> TestResult {
     ] {
         assert_eq!(site.counts(state).await?, expected, "{state}");
     }
-    let wrong = format!("/api/v1/machines/{machine}/findings?state=closed");
+    let wrong = format!("/api/v1/machines/{machine}/findings?state=restart_needed");
     assert_eq!(site.browser.get(&wrong).await?.status, 400);
     site.stop().await
 }

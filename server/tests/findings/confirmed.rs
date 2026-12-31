@@ -10,7 +10,7 @@ use crate::TestResult;
 use crate::pretend_data::{Data, ago, days};
 use crate::vulnerability_data::Site;
 use crate::vulnerability_data::matching::JOBS_LIMIT;
-use crate::vulnerability_data::reported::{Reporter, facts};
+use crate::vulnerability_data::reported::{Reporter, facts, with};
 
 const ID: &str = "CVE-2025-15467";
 const CONFLICT: &str = "UPDATE machines.identities SET conflict_at = now() WHERE machine_id = $1";
@@ -94,9 +94,9 @@ async fn container_24_hours_of_reports_confirm_it() -> TestResult {
     unknown["packages"] = json!({"state": "unknown", "value": "failed"});
     let mut wrong = of(FIXED);
     wrong["packages"]["value"][0]["version"] = json!("3; wrong");
-    for facts in [unknown, wrong] {
+    for (facts, state) in [(unknown, "fixed"), (wrong, "fixed, not_assessed")] {
         site.report_and_wait(&mut web, &facts).await?;
-        assert_eq!(site.state_on(ID, machine).await?, "fixed");
+        assert_eq!(site.state_on(ID, machine).await?, state);
     }
     assert_eq!(site.next(&mut web).await?, "confirmed");
     let row = site.row_on(ID, machine).await?;
@@ -159,6 +159,28 @@ async fn container_time_without_the_server_extends_the_wait() -> TestResult {
     site.let_pass(3 * HOUR, HOUR).await?;
     assert_eq!(site.next(&mut web).await?, "fixed");
     site.let_pass(2 * HOUR, HOUR).await?;
+    assert_eq!(site.next(&mut web).await?, "confirmed");
+    site.stop().await
+}
+
+/// Infra does not assess the package that somebody else built, so nobody knows if it has the vulnerability.
+#[tokio::test]
+async fn container_a_package_from_somebody_else_stops_the_wait() -> TestResult {
+    let (mut site, mut web, machine) = Site::start_with_a_fix("findings_foreign").await?;
+    let [openssl, libssl] = openssl(FIXED);
+    let foreign = with(openssl, "origins", json!(["Somebody"]));
+    let foreign = facts(["ubuntu", "24.04"], &[foreign, libssl], &[]);
+    site.report_and_wait(&mut web, &foreign).await?;
+    assert_eq!(site.state_on(ID, machine).await?, "fixed, not_assessed");
+    site.let_pass(25 * HOUR, HOUR).await?;
+    site.report_and_wait(&mut web, &foreign).await?;
+    assert_eq!(site.state_on(ID, machine).await?, "fixed, not_assessed");
+    assert!(!site.has_new_start(machine).await?);
+    // The reason of the Machine comes first.
+    site.let_pass(4 * HOUR, 4 * HOUR).await?;
+    assert_eq!(site.state_on(ID, machine).await?, "fixed, not_reporting");
+    site.report_and_wait(&mut web, &foreign).await?;
+    site.let_pass(25 * HOUR, HOUR).await?;
     assert_eq!(site.next(&mut web).await?, "confirmed");
     site.stop().await
 }

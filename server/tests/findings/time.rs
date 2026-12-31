@@ -15,8 +15,10 @@ const PASS: [&str; 3] = [
         ended_at = ended_at - make_interval(mins => $1)",
 ];
 /// As if the last report of each Machine came so many minutes ago.
-const LAST_REPORT: [&str; 2] = [
+const LAST_REPORT: [&str; 3] = [
     "UPDATE machines.machines SET last_reported_at = now() - make_interval(mins => $1)",
+    "UPDATE inventory.evaluated AS last SET reported_at = now() - make_interval(mins => $1)
+        FROM inventory.inventories AS report WHERE report.machine_id = last.machine_id AND report.reported_at = last.reported_at",
     "UPDATE inventory.inventories SET reported_at = now() - make_interval(mins => $1)",
 ];
 

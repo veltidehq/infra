@@ -76,7 +76,8 @@ export const findingWords = {
 		title: 'State of the Findings',
 		now: 'Now',
 		fixed: (count: string) => `Fixed ${count}`.trim(),
-		confirmed: (count: string) => `Confirmed ${count}`.trim()
+		confirmed: (count: string) => `Confirmed ${count}`.trim(),
+		closed: (count: string) => `Closed ${count}`.trim()
 	},
 
 	findings: {
@@ -89,14 +90,17 @@ export const findingWords = {
 		notAssessed: 'Without an answer, there is no list here.',
 		noneWith: {
 			fixed: 'No Finding of this Machine waits for its confirmation.',
-			confirmed: 'No Finding of this Machine is confirmed.'
+			confirmed: 'No Finding of this Machine is confirmed.',
+			closed: 'New Vulnerability Data closed no Finding of this Machine.'
 		},
 		/** Above the ended ones. */
 		about: {
 			fixed:
 				'A report showed that no vulnerable version is installed or in use. After 24 hours of reports, a Finding is Confirmed.',
 			confirmed:
-				'No vulnerable version came back in 24 hours of reports. After that, each report still looks for it.'
+				'No vulnerable version came back in 24 hours of reports. After that, each report still looks for it.',
+			closed:
+				'New Vulnerability Data says that these vulnerabilities do not apply to this Machine any more. This proves no fix.'
 		},
 		earlier: 'These Findings are from an earlier match. They stay until Infra has a new answer.',
 		waiting: 'The Findings come after the first match.',

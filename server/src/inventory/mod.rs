@@ -1,8 +1,9 @@
-//! The Inventory of each Machine: when a report is due, the last good report, its software of the vendor, and the answer for
-//! the page of the Machine.
+//! The Inventory of each Machine: when a report is due, the last good report, the last evaluated one, its software of the
+//! vendor, and the answer for the page of the Machine.
 
 mod answer;
 mod assessed;
+mod evaluated;
 mod kernels;
 mod old_versions;
 mod package_lists;
@@ -26,12 +27,13 @@ use crate::history::Reason;
 use crate::machines;
 
 pub use assessed::Gap;
+pub use evaluated::{Reported, evaluated_software, forget_evaluated, last_report, save_evaluated};
 pub use kernels::{Kernel, was_kernel};
 pub use old_versions::OldInUse;
 pub use package_lists::{PackageLists, package_lists};
 pub use reports::{ReportSaved, is_report_due, move_report, save};
 pub use restart::{Needs, Restart};
-pub use software::{Installed, Software, machines_with_report, software};
+pub use software::{Installed, Software, machines_with_report};
 pub use systems::{SystemRelease, release_of};
 
 // The web interface waits 5 s for an answer. The check of the session and the one of the Machine need time before this.

@@ -8,7 +8,7 @@ pub enum FindingState {
     Fixed,
     /// It stayed fixed for 24 hours of reports.
     Confirmed,
-    /// Somebody removed the Machine.
+    /// Somebody removed the Machine, or new Vulnerability Data does not have it any more. Neither proves a fix.
     Closed,
 }
 
@@ -37,6 +37,16 @@ impl FindingState {
 
     pub fn read(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|state| state.word() == word)
+    }
+
+    /// Why a Closed one ended, in the word of the contract. `None` for each other state.
+    pub fn closed_by(self, is_closed_by_data: bool) -> Option<&'static str> {
+        let word = if is_closed_by_data {
+            "new_data"
+        } else {
+            "machine_removed"
+        };
+        (self == Self::Closed).then_some(word)
     }
 
     pub const fn has_ended(self) -> bool {
