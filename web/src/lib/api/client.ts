@@ -8,6 +8,7 @@ import {
 	isFindingsByVulnerability,
 	isMachineFindings,
 	isMachineUpdates,
+	isRestart,
 	isVulnerabilityChanges,
 	isVulnerabilityDescription,
 	isVulnerabilityDetail,
@@ -170,7 +171,8 @@ const parts: Record<Report['gaps'][number]['part'], true> = {
 	services: true,
 	packages: true,
 	updates: true,
-	snaps: true
+	snaps: true,
+	old_versions: true
 };
 const partReasons: Record<Report['gaps'][number]['reason'], true> = {
 	failed: true,
@@ -210,6 +212,13 @@ const isReport = (data: unknown): data is Report =>
 	isListOrNull((one) => hasTexts(one, 'name', 'state', 'sub_state'), data.services) &&
 	isListOrNull(isPackage, data.packages) &&
 	isListOrNull((one) => hasTexts(one, 'name', 'version'), data.snaps) &&
+	isListOrNull(
+		(one) =>
+			hasTexts(one, 'package', 'architecture') &&
+			isTextOrNull(one.version) &&
+			isRestart(one.restart),
+		data.old_versions
+	) &&
 	Array.isArray(data.gaps) &&
 	data.gaps.every(
 		(gap) => isObject(gap) && isWordOf(parts, gap.part) && isWordOf(partReasons, gap.reason)

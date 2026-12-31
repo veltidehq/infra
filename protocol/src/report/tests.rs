@@ -35,6 +35,9 @@ fn report() -> Value {
                     "origins": ["Ubuntu"]}]},
             "package_lists_published_at": 1798000000,
             "snaps": {"state": "known", "value": [{"name": "core22", "version": "1"}]},
+            "old_versions": {"state": "known", "value": [
+                {"package": "libssl3t64", "architecture": "amd64", "version": "3.0.13-0ubuntu3", "process": "nginx",
+                    "service": "nginx.service", "runs_virtual_machines": false, "is_first_process": false}]},
         },
     })
 }
@@ -85,6 +88,14 @@ fn a_report_has_only_these_fields() {
         ".facts.managed_node",
         ".facts.next_kernel.state",
         ".facts.next_kernel.value",
+        ".facts.old_versions.state",
+        ".facts.old_versions.value[].architecture",
+        ".facts.old_versions.value[].is_first_process",
+        ".facts.old_versions.value[].package",
+        ".facts.old_versions.value[].process",
+        ".facts.old_versions.value[].runs_virtual_machines",
+        ".facts.old_versions.value[].service",
+        ".facts.old_versions.value[].version",
         ".facts.package_lists_published_at",
         ".facts.packages.state",
         ".facts.packages.value[].architecture",
@@ -198,6 +209,7 @@ fn a_report_of_an_older_agent_stays_readable() {
         ("/facts/system", "is_image_based"),
         ("/facts", "repository_version"),
         ("/facts", "package_lists_published_at"),
+        ("/facts", "old_versions"),
         ("/facts/packages/value/0", "module_stream"),
         ("/facts/packages/value/0", "source_version"),
         ("/facts/packages/value/0", "newer_origins"),
@@ -213,6 +225,8 @@ fn a_report_of_an_older_agent_stays_readable() {
     assert!(!read.facts.system.is_image_based);
     assert_eq!(read.facts.repository_version, None);
     assert_eq!(read.facts.package_lists_published_at, None);
+    // Not an empty list, which would say that no process uses an old version.
+    assert_eq!(read.facts.old_versions, Fact::Unknown(Reason::Other));
     let package = &read.facts.packages.known().unwrap()[0];
     assert_eq!(package.module_stream, None);
     assert_eq!(package.source_version, "");
@@ -245,6 +259,8 @@ fn each_text_and_each_list_has_its_limits() {
         "/facts/packages/value/0/other_origins/0",
         "/facts/packages/value/0/newer_origins/0",
         "/facts/updates/value/0/origins/0",
+        "/facts/old_versions/value/0/version",
+        "/facts/old_versions/value/0/service",
     ] {
         check(place);
     }
@@ -256,15 +272,19 @@ fn each_text_and_each_list_has_its_limits() {
         ("updates/value/0", &["name", "version", "architecture"]),
         ("updates/value/0", &["source", "source_version"]),
         ("snaps/value/0", &["name", "version"]),
+        (
+            "old_versions/value/0",
+            &["package", "architecture", "process"],
+        ),
     ] {
         for name in names {
             check(&format!("/facts/{place}/{name}"));
         }
     }
     // Each text of the closed list, without the words of an enum.
-    assert_eq!(texts, 30);
+    assert_eq!(texts, 35);
 
-    for part in ["services", "packages", "updates", "snaps"] {
+    for part in ["services", "packages", "updates", "snaps", "old_versions"] {
         let place = format!("/facts/{part}/value");
         let one = report().pointer(&place).unwrap()[0].clone();
         let list = |length| with(&place, json!(vec![one.clone(); length]));

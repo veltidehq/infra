@@ -40,7 +40,8 @@ test('each filter changes the rows, their numbers, the summary and the address',
 	await expect(rows(page)).toHaveText([/CVE-2/, /CVE-3/, /CVE-1 .* 3 Machines$/]);
 	await expect(field(page, 'State').getByRole('option')).toHaveText([
 		'Main List',
-		'Needs attention'
+		'Needs attention',
+		'Restart needed'
 	]);
 	await expect(field(page, 'System').getByRole('option')).toHaveText([
 		'All',

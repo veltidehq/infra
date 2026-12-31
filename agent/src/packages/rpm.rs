@@ -5,12 +5,12 @@ use std::fs;
 
 use infra_protocol::{Fact, Package, Reason, Update, clean};
 
-use super::Known;
 use super::dnf::{self, Offers};
 use super::version_lock::{Names, VersionLock};
+use super::{Known, PackageSystem};
 use crate::program::read_from;
 
-const RPM: &str = "/usr/bin/rpm";
+pub const RPM: &str = "/usr/bin/rpm";
 /// NOTE: the vendor is the last column, because it is a free text.
 const QUERY: [&str; 3] = [
     "--query",
@@ -62,6 +62,7 @@ pub async fn installed() -> Result<Known, Reason> {
     let has_dnf = !matches!(said, Err(Reason::UnsupportedSystem));
     let newest = offers.as_ref().ok();
     Ok(Known {
+        system: Some(PackageSystem::Rpm),
         packages: Fact::of_list(packages(&installed, newest, &lock)),
         updates: match &offers {
             Err(reason) => Fact::Unknown(**reason),

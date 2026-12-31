@@ -43,7 +43,7 @@ const VENDORS: Record<string, Vendor['vendor']> = {
 };
 /** What each parameter can be. The real server refuses each other one. */
 const PERMITTED: Record<Parameters, RegExp> = {
-	state: /^(main_list|needs_attention)$/,
+	state: /^(main_list|needs_attention|restart_needed)$/,
 	severity: new RegExp(`^(${SEVERITIES.join('|')})$`),
 	is_exploited: /^(true|false)$/,
 	system: new RegExp(`^(${Object.keys(VENDORS).join('|')})-\\d+(\\.\\d+)*$`),
@@ -146,6 +146,7 @@ export class PretendAllFindings {
 			.filter(
 				(one) =>
 					one.on.length > 0 &&
+					(query.get('state') !== 'restart_needed' || one.fix === 'installed') &&
 					(!severity || one.severity === severity) &&
 					(!isExploited || `${one.is_exploited}` === isExploited) &&
 					(fitsId(one.id) ||

@@ -36,8 +36,25 @@ export const finding = (id: string, change: Partial<Finding> = {}): Finding => (
 	state: 'open',
 	open_since: '2025-12-23T08:14:00.123456Z',
 	packages: [{ name: 'openssl', version: '3.0.13-0ubuntu3', architecture: 'amd64' }],
+	restart: null,
+	old_versions: [],
 	...change
 });
+
+/** A Finding whose fix is installed, while these services and processes still use the old version. */
+export const waitingForRestart = (
+	id: string,
+	restart: Partial<NonNullable<Finding['restart']>> = {},
+	change: Partial<Finding> = {}
+): Finding =>
+	finding(id, {
+		fix: 'installed',
+		state: 'restart_needed',
+		packages: [{ name: 'openssl', version: '3.0.13-0ubuntu3.7', architecture: 'amd64' }],
+		restart: { needs: 'service_restart', services: ['nginx'], others: [], ...restart },
+		old_versions: ['3.0.13-0ubuntu3'],
+		...change
+	});
 
 /** So many Findings with IDs in their order. */
 export const findings = (count: number, change: Partial<Finding> = {}): Finding[] =>
@@ -61,7 +78,14 @@ export const update = (name: string, change: Partial<OfferedUpdate> = {}): Offer
 export type OfMachine = Partial<Record<Group, Record<string, Finding[]>>>;
 
 function ofPackage(source_package: string, all: Finding[]): PackageFindings {
-	const fixes = { available: 0, held: 0, not_in_sources: 0, not_released: 0, refused: 0 };
+	const fixes = {
+		installed: 0,
+		available: 0,
+		held: 0,
+		not_in_sources: 0,
+		not_released: 0,
+		refused: 0
+	};
 	for (const { fix } of all) fixes[fix] += 1;
 	return {
 		source_package,

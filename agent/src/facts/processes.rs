@@ -1,4 +1,4 @@
-//! How many virtual machines run on this Machine.
+//! The processes of this Machine, and how many of them are virtual machines.
 //! NOTE: only the name of the program of a process. Its command line and its environment can have a secret.
 
 use procfs::ProcError;
@@ -24,14 +24,18 @@ const KERNEL_TASK: u32 = 0x0020_0000;
 
 /// Also the ones in containers, because the Agent sees each process of the Machine.
 pub fn virtual_machines() -> Result<u32, Error> {
+    let count = all()?.filter(is_virtual_machine).count();
+    Ok(u32::try_from(count).unwrap_or(u32::MAX))
+}
+
+/// Each process of the Machine.
+pub fn all() -> Result<impl Iterator<Item = Stat>, Error> {
     let processes = all_processes().map_err(|error| Error {
         path: "/proc",
         cause: cause(&error),
     })?;
     // A process can end while this reads.
-    let processes = processes.filter_map(|process| process.and_then(|one| one.stat()).ok());
-    let count = processes.filter(is_virtual_machine).count();
-    Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    Ok(processes.filter_map(|process| process.and_then(|one| one.stat()).ok()))
 }
 
 fn cause(error: &ProcError) -> std::io::ErrorKind {
@@ -42,9 +46,13 @@ fn cause(error: &ProcError) -> std::io::ErrorKind {
     }
 }
 
-fn is_virtual_machine(process: &Stat) -> bool {
-    let has_ended = matches!(process.state, 'Z' | 'X');
-    !has_ended && process.flags & KERNEL_TASK == 0 && is_program(&process.comm)
+/// Whether it is a program that did not end. A task of the kernel is none.
+pub fn runs(process: &Stat) -> bool {
+    !matches!(process.state, 'Z' | 'X') && process.flags & KERNEL_TASK == 0
+}
+
+pub fn is_virtual_machine(process: &Stat) -> bool {
+    runs(process) && is_program(&process.comm)
 }
 
 fn is_program(name: &str) -> bool {

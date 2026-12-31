@@ -1,7 +1,7 @@
 //! The forms of the answers, as the contract has them, and how the Findings and the updates get them.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
@@ -10,7 +10,7 @@ use super::fix::Fix;
 use super::groups::{Cursor, Group, MOST_ROWS, OfGroup, Shown, groups, page};
 use super::lists::Entry;
 use super::saved::SavedUpdate;
-use crate::inventory::PackageLists;
+use crate::inventory::{PackageLists, Restart};
 use crate::vulndata::Severity;
 
 #[derive(Serialize)]
@@ -23,6 +23,10 @@ pub struct Finding<'a> {
     state: &'static str,
     open_since: &'a str,
     packages: Vec<&'a Named>,
+    /// `None` for a Finding that is open.
+    restart: Option<Restart>,
+    /// The ones that somebody knows.
+    old_versions: BTreeSet<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -47,9 +51,10 @@ pub struct OfPackage<'a> {
     findings: Option<Vec<Finding<'a>>>,
 }
 
-/// How many Findings have each of the five words.
+/// How many Findings have each of the six words.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Fixes {
+    installed: usize,
     available: usize,
     held: usize,
     not_in_sources: usize,
@@ -95,6 +100,7 @@ impl Fixes {
 
     pub fn add(&mut self, fix: Fix, number: usize) {
         *match fix {
+            Fix::Installed => &mut self.installed,
             Fix::Available => &mut self.available,
             Fix::Held => &mut self.held,
             Fix::NotInSources => &mut self.not_in_sources,
@@ -103,9 +109,10 @@ impl Fixes {
         } += number;
     }
 
-    /// The most frequent word. The first of the five decides a tie.
+    /// The most frequent word. The first of the six decides a tie.
     pub fn most_frequent(&self) -> Fix {
         let all = [
+            (self.installed, Fix::Installed),
             (self.available, Fix::Available),
             (self.held, Fix::Held),
             (self.not_in_sources, Fix::NotInSources),
@@ -138,18 +145,19 @@ impl<'a> From<Shown<'a>> for Finding<'a> {
             of_source,
         }: Shown<'a>,
     ) -> Self {
-        let packages = finding.places.iter();
+        // A package with two old versions in use is there two times.
+        let packages: BTreeSet<_> = of_source.installed_of(finding).collect();
         Self {
             id,
             severity: word_of(finding.severity),
             score: finding.score,
             is_exploited: finding.is_exploited,
             fix: finding.fix,
-            state: "open",
+            state: finding.fix.state().word(),
             open_since: &finding.open_since,
-            packages: packages
-                .filter_map(|place| of_source.packages.get(*place))
-                .collect(),
+            packages: packages.into_iter().collect(),
+            restart: of_source.restart_of(finding),
+            old_versions: of_source.old_versions_of(finding).collect(),
         }
     }
 }
@@ -165,9 +173,7 @@ impl<'a> From<OfGroup<'a>> for ShownGroup<'a> {
         let of_package = |(source_package, shown): (&'a str, Vec<Shown<'a>>)| {
             let mut packages: Vec<&Named> = Vec::new();
             for one in &shown {
-                let own = one.finding.places.iter();
-                let own = own.filter_map(|place| one.of_source.packages.get(*place));
-                packages.extend(own);
+                packages.extend(one.of_source.installed_of(one.finding));
             }
             packages.sort();
             packages.dedup();

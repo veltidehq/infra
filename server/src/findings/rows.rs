@@ -1,4 +1,4 @@
-//! The form of the Findings in the database: one row for each source package and date, with its packages and a shared list.
+//! The form of the Findings in the database: one row for each source package, state and date, with its packages and a shared list.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -7,39 +7,51 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use super::Error;
-use super::evaluate::{Finding, Findings, Named, OfSource};
+use super::evaluate::{Finding, Findings, OfSource, Place};
 use super::lists::{Digest, Entry, Lists};
+use super::restarts::FindingState;
 
-const FINDINGS: &str = "SELECT finding.source_package,
+const FINDINGS: &str = "SELECT finding.source_package, finding.state,
         to_char(finding.open_since AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
         finding.packages, list.digest, list.findings
     FROM findings.findings AS finding JOIN findings.lists AS list ON list.id = finding.list_id
     WHERE finding.machine_id = $1 ORDER BY finding.source_package, finding.open_since";
 
-/// A row by its source package and its date.
-pub type Rows = BTreeMap<(String, String), (Vec<Named>, Digest)>;
+/// The source package of a row, its state in the word of the database, and its date.
+pub type Key = (String, String, String);
+pub type Rows = BTreeMap<Key, (Vec<Place>, Digest)>;
+
+/// The rows of one source package by their state and their date.
+type OwnRows<'a> = BTreeMap<(FindingState, &'a str), (Vec<Place>, Vec<Entry>)>;
 
 /// The Findings of a Machine, and the rows from which they come.
 pub async fn load(database: impl PgExecutor<'_>, machine: Uuid) -> Result<(Findings, Rows), Error> {
-    type Row = (String, String, Json<Vec<Named>>, Digest, Json<Vec<Entry>>);
+    type Row = (
+        String,
+        String,
+        String,
+        Json<Vec<Place>>,
+        Digest,
+        Json<Vec<Entry>>,
+    );
     let saved: Vec<Row> = sqlx::query_as(FINDINGS)
         .bind(machine)
         .fetch_all(database)
         .await?;
     let (mut findings, mut rows) = (Findings::new(), Rows::new());
-    for (source, since, Json(packages), digest, Json(entries)) in saved {
+    for (source, state, since, Json(packages), digest, Json(entries)) in saved {
         findings
             .entry(source.clone())
             .or_default()
             .add(&since, &packages, entries);
-        rows.insert((source, since), (packages, digest));
+        rows.insert((source, state, since), (packages, digest));
     }
     Ok((findings, rows))
 }
 
 impl OfSource {
     /// Adds the Findings of one row.
-    fn add(&mut self, since: &str, packages: &[Named], entries: Vec<Entry>) {
+    fn add(&mut self, since: &str, packages: &[Place], entries: Vec<Entry>) {
         let start = self.packages.len();
         self.packages.extend_from_slice(packages);
         for entry in entries {
@@ -60,16 +72,16 @@ impl OfSource {
         }
     }
 
-    /// The rows with their packages and their entries, by the date.
-    fn rows(&self) -> BTreeMap<&str, (Vec<Named>, Vec<Entry>)> {
-        let mut of_dates: BTreeMap<&str, Vec<(&String, &Finding)>> = BTreeMap::new();
+    /// The rows with their packages and their entries, by the state and the date.
+    fn rows(&self) -> OwnRows<'_> {
+        let mut of_dates: BTreeMap<_, Vec<(&String, &Finding)>> = BTreeMap::new();
         for (id, finding) in &self.findings {
             of_dates
-                .entry(&finding.open_since)
+                .entry((finding.fix.state(), finding.open_since.as_str()))
                 .or_default()
                 .push((id, finding));
         }
-        let row = |(since, findings): (_, Vec<(&String, &Finding)>)| {
+        let row = |(key, findings): (_, Vec<(&String, &Finding)>)| {
             let packages_of = |finding: &Finding| -> BTreeSet<_> {
                 let places = finding.places.iter();
                 places
@@ -95,7 +107,7 @@ impl OfSource {
                 }
             };
             let entries = findings.into_iter().map(entry).collect();
-            (since, (used.into_iter().cloned().collect(), entries))
+            (key, (used.into_iter().cloned().collect(), entries))
         };
         of_dates.into_iter().map(row).collect()
     }
@@ -104,9 +116,10 @@ impl OfSource {
 pub fn rows_of(findings: &Findings, lists: &mut Lists) -> Result<Rows, Error> {
     let mut rows = Rows::new();
     for (source, of_source) in findings {
-        for (since, (packages, entries)) in of_source.rows() {
+        for ((state, since), (packages, entries)) in of_source.rows() {
             let digest = lists.add(&entries)?;
-            rows.insert((source.clone(), since.to_owned()), (packages, digest));
+            let key = (source.clone(), state.word().to_owned(), since.to_owned());
+            rows.insert(key, (packages, digest));
         }
     }
     Ok(rows)
@@ -116,6 +129,40 @@ pub fn rows_of(findings: &Findings, lists: &mut Lists) -> Result<Rows, Error> {
 mod tests {
     use super::super::evaluate::tests::planted::{BEFORE, LIBSSL, Machine, OPENSSL, assessed};
     use super::*;
+
+    #[test]
+    fn a_finding_that_needs_a_restart_has_a_row_of_its_own() {
+        let machine = Machine::default()
+            .with(["libssl3t64", "3.0-2", "openssl"], assessed(&["CVE-1"]))
+            .in_use("3.0-1", &["nginx.service"], assessed(&["CVE-1", "CVE-2"]));
+        let findings = machine.before();
+        let rows = findings["openssl"].rows();
+        let keys: Vec<_> = rows.keys().copied().collect();
+        let states = [FindingState::Open, FindingState::RestartNeeded];
+        assert_eq!(keys, states.map(|state| (state, BEFORE)));
+        let mut again = OfSource::default();
+        for ((_, since), (packages, entries)) in &rows {
+            let packages = serde_json::to_string(packages).unwrap();
+            again.add(
+                since,
+                &serde_json::from_str::<Vec<Place>>(&packages).unwrap(),
+                entries.clone(),
+            );
+        }
+        assert_eq!(
+            again.findings.keys().collect::<Vec<_>>(),
+            ["CVE-1", "CVE-2"]
+        );
+        let waiting = &again.findings["CVE-2"];
+        assert_eq!(waiting.fix, super::super::fix::Fix::Installed);
+        let restart = again.restart_of(waiting).unwrap();
+        assert_eq!(restart.services.iter().collect::<Vec<_>>(), ["nginx"]);
+        assert_eq!(
+            again.old_versions_of(waiting).collect::<Vec<_>>(),
+            ["3.0-1"]
+        );
+        assert_eq!(again.restart_of(&again.findings["CVE-1"]), None);
+    }
 
     #[test]
     fn each_finding_has_its_own_packages_again_after_the_database() {
@@ -132,16 +179,16 @@ mod tests {
         let rows = findings["openssl"].rows();
         assert_eq!(rows.len(), 2);
         let mut again = OfSource::default();
-        for (since, (packages, entries)) in &rows {
+        for ((_, since), (packages, entries)) in &rows {
             // As the database keeps it.
             let entries = serde_json::to_string(entries).unwrap();
             again.add(since, packages, serde_json::from_str(&entries).unwrap());
         }
-        assert_eq!(rows.keys().next(), Some(&BEFORE));
+        assert_eq!(rows.keys().next(), Some(&(FindingState::Open, BEFORE)));
         let named = |of_source: &OfSource, id: &str| -> Vec<String> {
             let places = of_source.findings[id].places.iter();
             let mut names: Vec<_> = places
-                .map(|&place| of_source.packages[place].name.clone())
+                .map(|&place| of_source.packages[place].installed.name.clone())
                 .collect();
             names.sort();
             names

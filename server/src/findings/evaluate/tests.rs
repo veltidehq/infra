@@ -2,17 +2,29 @@
 //! dates.
 
 pub mod planted;
+mod restarts;
 
 use super::*;
 use planted::*;
 
 /// Each Finding as `source ID date fix: packages`.
-fn short(findings: &Findings) -> Vec<String> {
+pub fn short(findings: &Findings) -> Vec<String> {
     let of_source = |(source, one): (&String, &OfSource)| -> Vec<String> {
         let finding = |(id, finding): (&String, &Finding)| {
             let packages = finding.places.iter().map(|&place| {
                 let package = &one.packages[place];
-                format!("{} {}", package.name, package.version)
+                let version = &package.installed.version;
+                let old = package.in_use.as_ref().map(|one| {
+                    let names = one.restart.services.iter().chain(&one.restart.others);
+                    let names: Vec<_> = names.map(String::as_str).collect();
+                    let old = one.version.as_deref().unwrap_or("?");
+                    format!(" (old {old}: {})", names.join(" "))
+                });
+                format!(
+                    "{} {version}{}",
+                    package.installed.name,
+                    old.unwrap_or_default()
+                )
             });
             let day = &finding.open_since[8..10];
             let packages: Vec<_> = packages.collect();

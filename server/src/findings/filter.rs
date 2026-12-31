@@ -1,5 +1,5 @@
-//! The parameters of the page Findings. System, severity, exploited and the search select Findings, and then the state and the
-//! group select rows.
+//! The parameters of the page Findings. System, severity, exploited, the search and "Restart needed" select Findings, and then
+//! "Needs attention" and the group select rows.
 
 use axum::extract::Query;
 use axum::extract::rejection::QueryRejection;
@@ -8,6 +8,7 @@ use serde::Deserialize;
 use super::Error;
 use super::forms::word_of;
 use super::groups::Group;
+use super::restarts::FindingState;
 use crate::vulndata::{Severity, Vendor};
 
 const SEARCH_LIMIT: usize = 100;
@@ -40,6 +41,7 @@ pub enum ListState {
     #[default]
     MainList,
     NeedsAttention,
+    RestartNeeded,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -56,6 +58,13 @@ pub struct Filter {
     pub source_package: Option<String>,
     /// From 1.
     pub page: usize,
+}
+
+impl ListState {
+    /// The state that a Finding must have. NOTE: `NeedsAttention` is about the whole vulnerability, so it selects rows.
+    pub fn of_findings(self) -> Option<FindingState> {
+        (self == Self::RestartNeeded).then_some(FindingState::RestartNeeded)
+    }
 }
 
 impl Filter {
@@ -143,6 +152,11 @@ mod tests {
             page: 3,
         };
         assert_eq!(read(query).unwrap(), expected);
+        let state = read("state=restart_needed").unwrap().state;
+        assert_eq!(state.of_findings(), Some(FindingState::RestartNeeded));
+        for other in [ListState::MainList, ListState::NeedsAttention] {
+            assert_eq!(other.of_findings(), None);
+        }
         // Signs count, not bytes.
         assert!(read(&format!("search={}", "%C3%BC".repeat(100))).is_ok());
     }

@@ -29,7 +29,8 @@ export const partsInWords: Record<MissingPart | 'onlyUpdates', string> = {
 	updates: 'Infra does not know the offered versions and the repositories',
 	/** An `rpm` says itself where it comes from. */
 	onlyUpdates: 'Infra does not know the offered versions and the excluded packages',
-	snaps: 'Infra does not know the snaps'
+	snaps: 'Infra does not know the snaps',
+	old_versions: 'Infra does not know which processes use an old version'
 };
 export const missingInWords: Record<MissingReason, string> = {
 	failed: 'a program on this Machine failed',
@@ -40,4 +41,15 @@ export const missingInWords: Record<MissingReason, string> = {
 	own_choice: 'somebody chose another entry of the boot menu',
 	no_boot_menu: 'the Agent found no boot menu',
 	other: 'a newer Agent gave a reason that this version of Infra does not know'
+};
+/** Why this part is missing. NOTE: an older Agent does not look for old versions, and then the Server has no other reason. */
+export const missingPartInWords = (
+	part: MissingPart | 'onlyUpdates',
+	reason: MissingReason
+): string => {
+	const why =
+		part === 'old_versions' && reason === 'other'
+			? 'the Agent on this Machine is too old for it, or it gave a reason that this version of Infra does not know'
+			: missingInWords[reason];
+	return `${partsInWords[part]}: ${why}.`;
 };

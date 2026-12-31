@@ -1,17 +1,19 @@
-//! Where the fix of a Finding is, in one of five words, and which Findings each offered update closes.
+//! Where the fix of a Finding is, in one of six words, and which Findings each offered update closes.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use super::evaluate::Findings;
-use crate::inventory::Installed;
+use crate::inventory::{Installed, OldInUse};
 use crate::vulndata::{FixState, SourceInData, Vulnerability};
 
 /// Where the fix is, for all packages of the Finding together.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Fix {
+    /// Only a process still uses the old version. The first word, because each other one is worse.
+    Installed,
     Available,
     Held,
     NotInSources,
@@ -40,6 +42,14 @@ pub struct Known<'a> {
     /// `None` without an answer.
     pub vulnerabilities: Option<&'a [Vulnerability]>,
     pub offered: Option<&'a [Vulnerability]>,
+    pub old_versions: Vec<OldVersion<'a>>,
+}
+
+/// An old version that a process still uses, with what the data says about it.
+pub struct OldVersion<'a> {
+    pub in_use: &'a OldInUse,
+    /// `None` without an answer, for example when nobody knows the version.
+    pub vulnerabilities: Option<&'a [Vulnerability]>,
 }
 
 impl Known<'_> {
@@ -98,6 +108,7 @@ pub fn updates(known: &[Known], findings: &Findings) -> Vec<Update> {
         let closes = of_source.into_iter().flat_map(|of_source| {
             let is_same = |place: &usize| {
                 let package = of_source.packages.get(*place);
+                let package = package.map(|has| &has.installed);
                 package.is_some_and(|has| has.name == *name && has.architecture == *architecture)
             };
             let closed = of_source.findings.iter().filter(move |(id, finding)| {

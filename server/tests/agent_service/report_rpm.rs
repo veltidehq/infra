@@ -252,6 +252,7 @@ async fn container_an_agent_reports_the_packages_of_rpm() -> TestResult {
             {"part": "services", "reason": "no_systemd"},
             {"part": "packages", "reason": "failed"},
             {"part": "updates", "reason": "failed"},
+            {"part": "old_versions", "reason": "failed"},
         ]);
         assert_eq!(report["gaps"], gaps, "{id}: without rpm");
         infra

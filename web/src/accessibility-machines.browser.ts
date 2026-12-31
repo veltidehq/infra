@@ -40,7 +40,8 @@ const allGaps: Report['gaps'] = [
 	{ part: 'services', reason: 'no_systemd' },
 	{ part: 'packages', reason: 'unsupported_system' },
 	{ part: 'updates', reason: 'unsupported_system' },
-	{ part: 'snaps', reason: 'failed' }
+	{ part: 'snaps', reason: 'failed' },
+	{ part: 'old_versions', reason: 'other' }
 ];
 
 const list = (page: Page) => page.locator('section#list');
@@ -153,7 +154,15 @@ for (const theme of ['light', 'dark']) {
 					)
 				];
 				const not_assessed: Report['not_assessed'] = [{ reason: 'unknown_source', count: 1 }];
-				server.machines.reports.set(first.id, report({ packages, not_assessed }));
+				const old_versions: Report['old_versions'] = [
+					{
+						package: longest,
+						architecture: 'amd64',
+						version: '1.0-0',
+						restart: { needs: 'reboot', services: ['systemd'], others: [longest] }
+					}
+				];
+				server.machines.reports.set(first.id, report({ packages, not_assessed, old_versions }));
 				server.machines.reports.set(
 					second.id,
 					report({
@@ -161,6 +170,7 @@ for (const theme of ['light', 'dark']) {
 						services: null,
 						packages: null,
 						snaps: null,
+						old_versions: null,
 						gaps: allGaps,
 						cannot_update: 'image_based',
 						repository_version: '2023.12.20261219'
@@ -168,10 +178,10 @@ for (const theme of ['light', 'dark']) {
 				);
 				await page.goto(`/machines/${first.id}`);
 				const tables = page.locator('main').getByRole('region');
-				await expect(tables).toHaveCount(2);
+				await expect(tables).toHaveCount(3);
 				await expectState(page, 'a Machine with a report', 0);
-				// The keyboard reaches both boxes, and their ring is there.
-				await tables.first().focus();
+				// The keyboard reaches each box, and its ring is there.
+				await tables.nth(1).focus();
 				await tables.last().scrollIntoViewIfNeeded();
 				expect(await tabThrough(page)).toEqual([expect.stringMatching(/^PackageVersion/)]);
 				await expectState(page, 'the packages', 0);

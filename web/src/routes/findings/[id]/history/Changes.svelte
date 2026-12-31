@@ -98,7 +98,10 @@
 							{#if row.new_state === null}
 								<StatusChip icon="minus" words={words.gone} />
 							{:else}
-								<StatusChip icon="open" words={words.open} />
+								<StatusChip
+									icon={row.new_state === 'open' ? 'open' : 'restart'}
+									words={words.states[row.new_state]}
+								/>
 							{/if}
 							<span class="wrap-anywhere">{row.source_package}</span>
 							<span>{words.cause(row)}</span>

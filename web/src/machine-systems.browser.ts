@@ -1,5 +1,5 @@
 // Browser tests: the page of a Machine with an rpm system, and why Infra cannot update a system.
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { type Server, expect, expectSeen, test } from './built-interface';
 import { type Report, installed, machine, report } from './machines';
 
@@ -83,6 +83,12 @@ test('a system that Infra cannot update has the reason', async ({ page, server }
 	await expect(detail(page).getByText(CANNOT_UPDATE)).toHaveCount(0);
 });
 
+/** The tables before it can fill the window, so a person scrolls to it. */
+async function seeBelow(sentence: Locator) {
+	await sentence.evaluate((one) => one.scrollIntoView({ block: 'center' }));
+	await expectSeen(sentence);
+}
+
 test('without package lists, only the offered versions of an rpm are unknown', async ({
 	page,
 	server
@@ -91,7 +97,7 @@ test('without package lists, only the offered versions of an rpm are unknown', a
 	await open(page, server, report({ system, gaps, packages: [installed('bash', { origins })] }));
 	const sentence =
 		'Infra does not know the offered versions and the excluded packages: this Machine does not have all package lists, so run apt-get update or dnf makecache on it.';
-	await expectSeen(detail(page).getByText(sentence, { exact: true }));
+	await seeBelow(detail(page).getByText(sentence, { exact: true }));
 
 	// The Agent reads the packages of Fedora, and not its version of dnf.
 	const fedora: Report['gaps'] = [{ part: 'updates', reason: 'unsupported_system' }];
@@ -99,5 +105,5 @@ test('without package lists, only the offered versions of an rpm are unknown', a
 	await open(page, server, report({ system, gaps: fedora, packages }));
 	const other =
 		'Infra does not know the offered versions and the excluded packages: the Agent cannot read them on this system.';
-	await expectSeen(detail(page).getByText(other, { exact: true }));
+	await seeBelow(detail(page).getByText(other, { exact: true }));
 });

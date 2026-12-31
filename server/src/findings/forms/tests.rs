@@ -2,7 +2,8 @@
 
 use serde_json::{Value, json};
 
-use super::super::evaluate::{Finding as Evaluated, OfSource};
+use super::super::evaluate::tests::planted;
+use super::super::evaluate::{Finding as Evaluated, OfSource, Place};
 use super::super::fix::Fix;
 use super::*;
 
@@ -10,10 +11,13 @@ const SINCE: &str = "2026-12-23T00:00:00.000000Z";
 
 /// `number` Findings of one source with two packages, of which each second Finding has only the first.
 fn of_source(number: usize, severity: Severity) -> OfSource {
-    let named = |name: &str| Named {
-        name: name.to_owned(),
-        version: "1-1".to_owned(),
-        architecture: "amd64".to_owned(),
+    let named = |name: &str| Place {
+        installed: Named {
+            name: name.to_owned(),
+            version: "1-1".to_owned(),
+            architecture: "amd64".to_owned(),
+        },
+        in_use: None,
     };
     let fixes = [
         Fix::Available,
@@ -58,6 +62,15 @@ fn machine() -> Findings {
         ("vim".to_owned(), of_source(1, Severity::Medium)),
         ("xz".to_owned(), of_source(1, Severity::Critical)),
     ])
+}
+
+/// Two old versions of one package are in use.
+fn waiting() -> Findings {
+    let package = ["libssl3t64", "3.0-3", "openssl"];
+    let machine = planted::Machine::default().with(package, planted::assessed(&[]));
+    let machine = machine.in_use("3.0-1", &["nginx.service"], planted::assessed(&["CVE-1"]));
+    let machine = machine.in_use("3.0-2", &["tool"], planted::assessed(&["CVE-1", "CVE-2"]));
+    machine.before()
 }
 
 fn update(name: &str, finding_count: usize, list_id: Option<i64>) -> SavedUpdate {
@@ -115,6 +128,7 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
     vec![
         ("MachineFindings", json!(groups_answer(&findings))),
         ("MachineFindings", json!(groups_answer(&Findings::new()))),
+        ("MachineFindings", json!(groups_answer(&waiting()))),
         ("FindingPage", json!(page_answer(shown(), None))),
         ("FindingPage", json!(page_answer(large.shown(), None))),
         ("MachineUpdates", updates(known())),
@@ -161,8 +175,7 @@ fn more_than_10_findings_of_a_package_are_one_row_and_each_one_counts() {
         (&json!("linux"), &json!(11))
     );
     assert_eq!(linux["findings"], json!(null));
-    let fixes =
-        json!({"available": 3, "held": 2, "not_in_sources": 2, "not_released": 2, "refused": 2});
+    let fixes = json!({"installed": 0, "available": 3, "held": 2, "not_in_sources": 2, "not_released": 2, "refused": 2});
     assert_eq!(linux["fixes"], fixes);
     // Each package one time, in the order of the names.
     let names: Vec<_> = linux["packages"]
@@ -176,7 +189,8 @@ fn more_than_10_findings_of_a_package_are_one_row_and_each_one_counts() {
     assert_eq!(openssl["findings"].as_array().unwrap().len(), 10);
     let second = &openssl["findings"][1];
     let expected = json!({"id": "CVE-2024-0001", "severity": "high", "score": null, "is_exploited": false, "fix": "held",
-        "state": "open", "open_since": SINCE, "packages": [{"name": "a", "version": "1-1", "architecture": "amd64"}]});
+        "state": "open", "open_since": SINCE, "packages": [{"name": "a", "version": "1-1", "architecture": "amd64"}],
+        "restart": null, "old_versions": []});
     assert_eq!(*second, expected);
 }
 
@@ -208,4 +222,25 @@ fn an_update_shows_the_findings_that_it_closes() {
         .map(|one| one.id.to_owned())
         .collect();
     assert_eq!(ids, ["CVE-2024-0003", "CVE-2024-0004"]);
+}
+
+#[test]
+fn a_finding_that_needs_a_restart_says_what_to_restart() {
+    let answer = json!(groups_answer(&waiting()));
+    let package = &answer["groups"][0]["packages"][0];
+    assert_eq!(package["fixes"]["installed"], 2);
+    let first = &package["findings"][0];
+    assert_eq!(
+        (&first["state"], &first["fix"]),
+        (&json!("restart_needed"), &json!("installed"))
+    );
+    // The package is there one time, with the version that is installed.
+    let installed = json!([{"name": "libssl3t64", "version": "3.0-3", "architecture": "amd64"}]);
+    assert_eq!(first["packages"], installed);
+    assert_eq!(package["packages"], installed);
+    assert_eq!(first["old_versions"], json!(["3.0-1", "3.0-2"]));
+    let both = json!({"needs": "no_safe_restart", "services": ["nginx"], "others": ["tool"]});
+    assert_eq!(first["restart"], both);
+    let second = &package["findings"][1];
+    assert_eq!(second["old_versions"], json!(["3.0-2"]));
 }

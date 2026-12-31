@@ -233,7 +233,10 @@ test('a missing part has its reason in its place, and never an empty table', asy
 	// Snaps can be known, here that there is none, when the packages are not.
 	const other: Report['gaps'] = [{ part: 'packages', reason: 'unsupported_system' }];
 	await open(page, server, report({ packages: null, snaps: [], gaps: other }));
-	await expectSeen(detail(page).getByText(/^Infra does not know the packages: /));
+	const noPackages = detail(page).getByText(/^Infra does not know the packages: /);
+	// The tables before it can fill the window.
+	await noPackages.evaluate((one) => one.scrollIntoView({ block: 'center' }));
+	await expectSeen(noPackages);
 	await expect(detail(page).getByText('This Machine has no packages.')).toHaveCount(0);
 
 	// Without package lists, the packages are there, and no empty cell looks like "no update".

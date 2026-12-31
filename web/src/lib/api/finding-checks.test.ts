@@ -22,9 +22,26 @@ const finding = {
 	fix: 'available',
 	state: 'open',
 	open_since: '2026-12-23T08:14:00.000000Z',
-	packages: [installed]
+	packages: [installed],
+	restart: null,
+	old_versions: []
 };
-const fixes = { available: 1, held: 0, not_in_sources: 0, not_released: 0, refused: 0 };
+const restart = { needs: 'service_restart', services: ['nginx'], others: [] };
+const waiting = {
+	...finding,
+	fix: 'installed',
+	state: 'restart_needed',
+	restart,
+	old_versions: ['3.0-0']
+};
+const fixes = {
+	installed: 0,
+	available: 1,
+	held: 0,
+	not_in_sources: 0,
+	not_released: 0,
+	refused: 0
+};
 const ofPackage = {
 	source_package: 'openssl',
 	count: 1,
@@ -85,6 +102,11 @@ test.each([
 	['is_exploited', undefined],
 	['fix', 'later'],
 	['state', 'fixed'],
+	// An open one has no restart, and the other one always has it.
+	['state', 'restart_needed'],
+	['restart', restart],
+	['restart', undefined],
+	['old_versions', null],
 	['open_since', 'no time'],
 	['packages', [{ name: 'openssl' }]]
 ])('a Finding with a wrong %s is refused on each page', (field, value) => {
@@ -103,6 +125,20 @@ test.each([
 	['findings', undefined]
 ])('a package with a wrong %s is refused', (field, value) => {
 	expect(isMachineFindings(answerWith({ [field]: value }))).toBe(false);
+});
+
+test('a Finding that needs a restart says which one', () => {
+	const isTaken = (change: object) =>
+		isFindingPage({ findings: [{ ...waiting, ...change }], next_cursor: null });
+	expect(isTaken({})).toBe(true);
+	expect(isTaken({ restart: { ...restart, needs: 'unknown', services: [] } })).toBe(true);
+	for (const wrong of [
+		null,
+		{ ...restart, needs: 'later' },
+		{ ...restart, services: null },
+		{ ...restart, others: [7] }
+	])
+		expect(isTaken({ restart: wrong }), JSON.stringify(wrong)).toBe(false);
 });
 
 test('a wrong group, cursor or part of the updates is refused', () => {
@@ -197,7 +233,9 @@ const affected = {
 	open_since: finding.open_since,
 	fix: 'available',
 	installed: [installed],
-	offered_versions: ['3.0-2']
+	offered_versions: ['3.0-2'],
+	restart: null,
+	old_versions: []
 };
 const change = {
 	id: 'b',
@@ -216,6 +254,10 @@ const description = { text: 'A flaw', source: 'nvd', is_shortened: false };
 test('each good answer about one CVE is taken', () => {
 	for (const machine of [affected, { ...affected, system: null, offered_versions: null }])
 		expect(isVulnerabilityMachines({ machines: [machine] })).toBe(true);
+	const restarts = { state: 'restart_needed', fix: 'installed', restart, old_versions: ['3.0-0'] };
+	expect(isVulnerabilityMachines({ machines: [{ ...affected, ...restarts }] })).toBe(true);
+	const waits = { ...change, old_state: 'open', new_state: 'restart_needed' };
+	expect(isVulnerabilityChanges({ changes: [waits], next_cursor: null })).toBe(true);
 	const gone = { ...change, old_state: 'open', new_state: null, data_published_at: null };
 	expect(isVulnerabilityChanges({ changes: [change, gone], next_cursor: 'b' })).toBe(true);
 	expect(isVulnerabilityChanges({ changes: [], next_cursor: null })).toBe(true);
@@ -226,6 +268,7 @@ test('each good answer about one CVE is taken', () => {
 test('a wrong part of an answer about one CVE is refused', () => {
 	for (const wrong of [
 		{ state: 'fixed' },
+		{ state: 'restart_needed' },
 		{ open_since: 'no time' },
 		{ fix: 'later' },
 		{ installed: [{}] },

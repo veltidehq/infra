@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use infra_protocol::{Package, System};
+use infra_protocol::{OldVersion, Package, System};
 
 use super::super::*;
-use crate::inventory::{Gap, Installed, Offer};
+use crate::inventory::{Gap, Installed, Offer, OldInUse, Restart};
 use crate::vulndata::FixState;
 
 pub const BEFORE: &str = "2026-12-01T00:00:00.000000Z";
@@ -57,6 +57,20 @@ fn vulnerability(text: &str) -> Vulnerability {
     one
 }
 
+/// `nginx.service` is a service, and each other name is a process without one.
+fn restart(by: &[&str]) -> Restart {
+    let uses = by.iter().map(|&name| OldVersion {
+        package: String::new(),
+        architecture: String::new(),
+        version: None,
+        process: name.to_owned(),
+        service: name.ends_with(".service").then(|| name.to_owned()),
+        runs_virtual_machines: false,
+        is_first_process: false,
+    });
+    Restart::of("a package", &uses.collect::<Vec<_>>())
+}
+
 pub fn assessed(ids: &[&str]) -> PackageAnswer {
     PackageAnswer::Assessed(Arc::new(ids.iter().map(|id| vulnerability(id)).collect()))
 }
@@ -67,6 +81,7 @@ impl Machine {
             package: package(name, version, source),
             gap: None,
             offer: None,
+            old_versions: Vec::new(),
         });
         self.answers.push(answer);
         self
@@ -87,6 +102,35 @@ impl Machine {
             is_of_vendor: true,
         });
         self.answers.push(answer);
+        self
+    }
+
+    /// These services and processes use an old version of the last package.
+    pub fn in_use(self, version: &str, by: &[&str], answer: PackageAnswer) -> Self {
+        let mut machine = self.with_use(Some(version), restart(by));
+        machine.answers.push(answer);
+        machine
+    }
+
+    /// The same, but nobody knows the version.
+    pub fn unknown_in_use(self, by: &[&str]) -> Self {
+        self.with_use(None, restart(by))
+    }
+
+    /// The Agent does not know what is in use.
+    pub fn with_unknown_uses(self) -> Self {
+        self.with_use(None, Restart::unknown())
+    }
+
+    fn with_use(mut self, version: Option<&str>, restart: Restart) -> Self {
+        let mut last = self.installed.pop().unwrap();
+        let mut old = std::mem::take(&mut last.old_versions);
+        old.push(OldInUse {
+            version: version.map(str::to_owned),
+            restart,
+            package: None,
+        });
+        self.installed.push(last.with_old_versions(old));
         self
     }
 

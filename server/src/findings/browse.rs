@@ -104,8 +104,8 @@ impl Row<'_> {
 /// Whether the state permits it. The filter of the Findings is done already.
 pub fn has_state(one: &Vulnerability, state: ListState) -> bool {
     match state {
-        // Each Finding that Infra has now is open.
-        ListState::MainList => true,
+        // The choice of the Findings is done.
+        ListState::MainList | ListState::RestartNeeded => true,
         ListState::NeedsAttention => one.needs_attention(),
     }
 }

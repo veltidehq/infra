@@ -200,6 +200,14 @@ const report = {
 	services: [service],
 	packages: [software],
 	snaps: [{ name: 'lxd', version: '5' }],
+	old_versions: [
+		{
+			package: 'libssl3t64',
+			architecture: 'amd64',
+			version: null,
+			restart: { needs: 'service_restart', services: ['nginx'], others: [] }
+		}
+	],
 	gaps: [{ part: 'updates', reason: 'no_package_lists' }],
 	not_assessed: [{ reason: 'snap', count: 1 }]
 };
@@ -207,7 +215,10 @@ const report = {
 test.each([
 	['a report', {}],
 	['a managed node', { managed_node: 'eks', virtual_machines: 2 }],
-	['no part', { next_kernel: null, services: null, packages: null, snaps: null }],
+	[
+		'no part',
+		{ next_kernel: null, services: null, packages: null, snaps: null, old_versions: null }
+	],
 	['a repository version', { repository_version: 'latest', cannot_update: 'image_based' }],
 	['a module', { packages: [{ ...software, module_stream: 'nginx:1.24' }] }],
 	[
@@ -247,6 +258,8 @@ test.each([
 	['packages', [{ ...software, offered_version: undefined }]],
 	['packages', [{ ...software, not_assessed: 'later' }]],
 	['snaps', [{ name: 'lxd' }]],
+	['old_versions', undefined],
+	['old_versions', [{ package: 'a', architecture: 'amd64', version: null, restart: null }]],
 	['gaps', [{ part: 'later', reason: 'failed' }]],
 	['gaps', [{ part: 'snaps', reason: 'later' }]],
 	['not_assessed', [{ reason: 'snap', count: '1' }]],

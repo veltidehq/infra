@@ -1,10 +1,5 @@
 // All text of the interface, in one place for a later translation.
-import {
-	type MissingPart,
-	type MissingReason,
-	missingInWords,
-	partsInWords
-} from './report-words.js';
+import { missingPartInWords } from './report-words.js';
 
 export const text = {
 	product: 'infra',
@@ -236,8 +231,7 @@ export const text = {
 			unsupported_system: 'Not assessed: Infra does not support this system'
 		},
 		/** A part that the Agent could not read, with its reason. */
-		missing: (part: MissingPart | 'onlyUpdates', reason: MissingReason) =>
-			`${partsInWords[part]}: ${missingInWords[reason]}.`
+		missing: missingPartInWords
 	},
 	history: {
 		title: 'History',

@@ -136,7 +136,6 @@ pub fn page<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::super::evaluate::Named;
     use super::super::fix::Fix;
     use super::*;
 
@@ -147,19 +146,14 @@ mod tests {
             is_exploited,
             fix: Fix::NotReleased,
             open_since: "2026-12-23T00:00:00.000000Z".to_owned(),
-            places: vec![0],
+            places: Vec::new(),
         }
     }
 
     fn of_source(all: &[(&str, Severity, bool)]) -> OfSource {
-        let named = Named {
-            name: "a".to_owned(),
-            version: "1".to_owned(),
-            architecture: "amd64".to_owned(),
-        };
         let findings = all.iter();
         OfSource {
-            packages: vec![named],
+            packages: Vec::new(),
             findings: findings
                 .map(|&(id, severity, is_exploited)| {
                     (id.to_owned(), finding(severity, is_exploited))

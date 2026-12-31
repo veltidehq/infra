@@ -9,11 +9,12 @@ export interface Order {
 }
 
 const FIXES: Record<AffectedMachine['fix'], number> = {
-	available: 0,
-	held: 1,
-	not_in_sources: 2,
-	not_released: 3,
-	refused: 4
+	installed: 0,
+	available: 1,
+	held: 2,
+	not_in_sources: 3,
+	not_released: 4,
+	refused: 5
 };
 const { compare } = new Intl.Collator('en', { numeric: true });
 
@@ -32,7 +33,8 @@ export function versionsOf(
 /** What a column compares. `undefined` for a cell without a value. */
 const values: Record<Column, (one: AffectedMachine) => string | number | undefined> = {
 	name: ({ name }) => name,
-	state: ({ open_since }) => Date.parse(open_since),
+	// Only an open one shows its date.
+	state: ({ state, open_since }) => (state === 'open' ? Date.parse(open_since) : undefined),
 	installed: ({ installed }) => textOf(versionsOf(installed).map(({ version }) => version)),
 	offered: ({ offered_versions }) => textOf(offered_versions ?? []),
 	fix: ({ fix }) => FIXES[fix]

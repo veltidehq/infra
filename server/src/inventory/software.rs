@@ -1,7 +1,7 @@
 //! The software of a Machine: each installed package with its offered version, and which of them Infra compares with the
 //! data of the vendor.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use infra_protocol::{Facts, Package, System, Update};
 use sqlx::PgPool;
@@ -9,6 +9,8 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use super::assessed::{Gap, gaps, is_of_vendor};
+use super::old_versions::{OldInUse, in_use, package_of};
+use super::restart::Restart;
 use super::{Error, SAVE_LIMIT, in_time};
 
 const FACTS: &str = "SELECT facts FROM inventory.inventories WHERE machine_id = $1";
@@ -26,6 +28,8 @@ pub struct Installed {
     /// Why Infra will not assess it. `None` for a package of the vendor.
     pub gap: Option<Gap>,
     pub offer: Option<Offer>,
+    /// Only the first installed package with a name and an architecture has them.
+    pub old_versions: Vec<OldInUse>,
 }
 
 /// A higher version that the Machine can install, as a package of its own.
@@ -41,17 +45,36 @@ impl Installed {
         let offer = offer.filter(|_| self.gap.is_none());
         offer.map(|offer| &offer.package)
     }
+
+    /// Gives the package its old versions. Infra compares no old version of a package that is not from the vendor.
+    pub fn with_old_versions(mut self, old_versions: Vec<OldInUse>) -> Self {
+        let is_of_vendor = self.gap.is_none();
+        let old_versions = old_versions.into_iter().map(|one| OldInUse {
+            package: one
+                .version
+                .as_deref()
+                .filter(|_| is_of_vendor)
+                .and_then(|version| package_of(&self.package, version)),
+            ..one
+        });
+        self.old_versions = old_versions.collect();
+        self
+    }
 }
 
 impl Software {
-    /// What Infra compares with the data: each installed package of the vendor, directly followed by its offer of the vendor.
+    /// What Infra compares with the data: each installed package of the vendor, directly followed by its offer of the vendor
+    /// and by its old versions that a process uses.
     pub fn of_vendor(&self) -> impl Iterator<Item = &Package> {
         let installed = self.installed.iter().flatten();
         let of_vendor = installed.filter(|one| one.gap.is_none());
         of_vendor.flat_map(|one| {
-            [Some(&one.package), one.offer_of_vendor()]
-                .into_iter()
-                .flatten()
+            let old = one
+                .old_versions
+                .iter()
+                .filter_map(|old| old.package.as_ref());
+            let own = [Some(&one.package), one.offer_of_vendor()];
+            own.into_iter().flatten().chain(old)
         })
     }
 }
@@ -79,14 +102,29 @@ impl From<Facts> for Software {
             .collect();
         let installed = facts.packages.known().map(|packages| {
             let gaps = gaps(&system, packages);
+            let mut old_versions = in_use(&facts.old_versions, packages);
+            let mut seen = BTreeSet::new();
             let all = packages.iter().zip(gaps);
             all.map(|(package, gap)| {
                 let update = updates.get(&(&package.name, &package.architecture));
-                Installed {
+                let key = (package.name.as_str(), package.architecture.as_str());
+                let old = match &mut old_versions {
+                    Some(old) => old.remove(&key).unwrap_or_default(),
+                    // Each package can have one, and nobody knows it.
+                    None if seen.insert(key) => vec![OldInUse {
+                        version: None,
+                        restart: Restart::unknown(),
+                        package: None,
+                    }],
+                    None => Vec::new(),
+                };
+                let installed = Installed {
                     offer: update.map(|update| Offer::of(&system, package, update)),
                     package: package.clone(),
                     gap,
-                }
+                    old_versions: Vec::new(),
+                };
+                installed.with_old_versions(old)
             })
             .collect()
         });
@@ -130,6 +168,10 @@ mod tests {
             json!({"name": name, "architecture": architecture, "version": "2", "source": "t", "source_version": "3",
                 "origins": origins})
         };
+        let old = |name: &str, version: Option<&str>| {
+            json!({"package": name, "architecture": "amd64", "version": version, "process": "a", "service": "a.service",
+                "runs_virtual_machines": false, "is_first_process": false})
+        };
         let facts = json!({
             "system": {"id": "ubuntu", "version": "24.04", "name": "Ubuntu", "architecture": "x86_64"},
             "boot_id": "", "running_kernel": "", "next_kernel": {"state": "unknown", "value": "failed"},
@@ -142,6 +184,8 @@ mod tests {
                 update("both", "amd64", &["Docker", "Ubuntu"]), update("foreign", "amd64", &["Ubuntu"]),
                 update("foreign-update", "amd64", &["Docker"]), update("older-agent", "amd64", &[]),
                 update("other-architecture", "i386", &["Ubuntu"])]},
+            "old_versions": {"state": "known", "value": [
+                old("both", Some("0")), old("both", None), old("foreign", Some("0")), old("both", Some("1"))]},
         });
         let software = |facts| Software::from(serde_json::from_value::<Facts>(facts).unwrap());
         let found = software(facts.clone());
@@ -157,6 +201,7 @@ mod tests {
         let expected = [
             ("both", "1", "s 1"),
             ("both", "2", "t 3"),
+            ("both", "0", "s 0"),
             ("foreign-update", "1", "s 1"),
             ("older-agent", "1", "s 1"),
             ("other-architecture", "1", "s 1"),
@@ -174,12 +219,33 @@ mod tests {
         assert_eq!(installed[1].gap, Some(Gap::OtherSource));
         assert!(installed[1].offer_of_vendor().is_none());
         assert!(found.are_updates_known);
+        // The one without a version and the one of somebody else have no match, but they are still in use.
+        let old: Vec<_> = installed.iter().map(|one| one.old_versions.len()).collect();
+        assert_eq!(old, [2, 1, 0, 0, 0]);
+
+        // Of two installed versions, only the first one has them. An older Agent says nothing, and each package can have one.
+        let mut older = facts.clone();
+        older["old_versions"] = json!({"state": "unknown", "value": "failed"});
+        let again = older["packages"]["value"][0].clone();
+        older["packages"]["value"]
+            .as_array_mut()
+            .unwrap()
+            .push(again);
+        let older = software(older);
+        let installed = older.installed.as_ref().unwrap().iter();
+        let old: Vec<_> = installed.map(|one| one.old_versions.len()).collect();
+        assert_eq!(old, [1, 1, 1, 1, 1, 0]);
+        let first = &older.installed.as_ref().unwrap()[0].old_versions[0];
+        assert_eq!(
+            (&first.version, &first.restart),
+            (&None, &Restart::unknown())
+        );
 
         // Without the list of the updates, the installed packages are still there. And no other system has any.
         let mut without_updates = facts.clone();
         without_updates["updates"] = json!({"state": "unknown", "value": "no_package_lists"});
         let without_updates = software(without_updates);
-        assert_eq!(without_updates.of_vendor().count(), 4);
+        assert_eq!(without_updates.of_vendor().count(), 5);
         assert!(!without_updates.are_updates_known);
         for (part, value) in [
             ("packages", json!({"state": "unknown", "value": "failed"})),

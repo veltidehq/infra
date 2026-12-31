@@ -1,7 +1,7 @@
 // The filter of the page Findings: its address, and the question to the Server for it.
 import type { Finding, FindingGroup, FindingQuestion } from '#lib/api/client.js';
 
-export const LIST_STATES = ['main-list', 'needs-attention'] as const;
+export const LIST_STATES = ['main-list', 'needs-attention', 'restart-needed'] as const;
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'negligible', 'unknown'] as const;
 export const EXPLOITED = ['all', 'yes', 'no'] as const;
 const GROUPS = ['exploited', ...SEVERITIES] as const;
@@ -23,6 +23,13 @@ export interface Filter {
 	group: FindingGroup | undefined;
 	page: number;
 }
+
+/** As the Server names them. */
+const STATES = {
+	'main-list': 'main_list',
+	'needs-attention': 'needs_attention',
+	'restart-needed': 'restart_needed'
+} as const satisfies Record<Filter['state'], FindingQuestion['state']>;
 
 export const NO_FILTER: Omit<Filter, 'by'> = {
 	state: 'main-list',
@@ -79,7 +86,7 @@ export function queryOf(filter: Filter): string {
 export function questionOf(filter: Filter): FindingQuestion {
 	const search = searchOf(filter.search);
 	return {
-		...(filter.state === 'needs-attention' && { state: 'needs_attention' as const }),
+		...(filter.state !== NO_FILTER.state && { state: STATES[filter.state] }),
 		...(filter.severity !== ALL && { severity: filter.severity }),
 		...(filter.exploited !== ALL && { is_exploited: filter.exploited === 'yes' }),
 		...(filter.system !== ALL && { system: filter.system }),
@@ -89,7 +96,7 @@ export function questionOf(filter: Filter): FindingQuestion {
 	};
 }
 
-/** Whether the list has all open Findings, on each page and in both orders. */
+/** Whether the list has all Findings, on each page and in both orders. */
 export const isWhole = (filter: Filter): boolean => !queryOf({ ...filter, by: 'cve', page: 1 });
 
 /** A person who changes a filter starts again: the first page, and all groups. */

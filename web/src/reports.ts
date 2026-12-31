@@ -44,6 +44,7 @@ export function report(change: Partial<Report> = {}): Report {
 		],
 		packages: [installed('bash')],
 		snaps: [],
+		old_versions: [],
 		gaps: [],
 		not_assessed: [],
 		...change

@@ -15,7 +15,7 @@ type Schemas = components['schemas'];
 type Finding = Schemas['Finding'];
 
 // Records, so that the types of the contract refuse a word that is missing here.
-const states: Record<Schemas['Assessment']['state'], true> = {
+const assessments: Record<Schemas['Assessment']['state'], true> = {
 	waiting: true,
 	assessed: true,
 	no_data: true,
@@ -34,7 +34,15 @@ const severities: Record<Finding['severity'], true> = {
 	unknown: true
 };
 const groups: Record<Schemas['FindingGroup'], true> = { exploited: true, ...severities };
+const states: Record<Finding['state'], true> = { open: true, restart_needed: true };
+const needs: Record<Schemas['RestartNeeds'], true> = {
+	service_restart: true,
+	no_safe_restart: true,
+	reboot: true,
+	unknown: true
+};
 const fixes: Record<Finding['fix'], true> = {
+	installed: true,
 	available: true,
 	held: true,
 	not_in_sources: true,
@@ -71,7 +79,7 @@ const isCountOrNull = (data: unknown) => data === null || isCount(data);
 
 export const isAssessment = (data: unknown): data is Schemas['Assessment'] =>
 	isObject(data) &&
-	isWordOf(states, data.state) &&
+	isWordOf(assessments, data.state) &&
 	typeof data.is_release_ended === 'boolean' &&
 	isCountOrNull(data.finding_count) &&
 	isCountOrNull(data.update_count) &&
@@ -84,13 +92,27 @@ const isInstalled = (data: unknown) => hasTexts(data, 'name', 'version', 'archit
 
 const isScoreOrNull = (data: unknown) => data === null || typeof data === 'number';
 
+const isText = (data: unknown) => typeof data === 'string';
+
+export const isRestart = (data: unknown): data is Schemas['Restart'] =>
+	isObject(data) &&
+	isWordOf(needs, data.needs) &&
+	isListOf(isText, data.services) &&
+	isListOf(isText, data.others);
+
+/** A state, and what must restart only for the one that needs it. */
+const hasState = (data: Record<string, unknown>) =>
+	isWordOf(states, data.state) &&
+	(data.state === 'open' ? data.restart === null : isRestart(data.restart)) &&
+	isListOf(isText, data.old_versions);
+
 const isFinding = (data: unknown) =>
 	hasTexts(data, 'id') &&
 	isWordOf(severities, data.severity) &&
 	isScoreOrNull(data.score) &&
 	typeof data.is_exploited === 'boolean' &&
 	isWordOf(fixes, data.fix) &&
-	data.state === 'open' &&
+	hasState(data) &&
 	isTime(data.open_since) &&
 	isListOf(isInstalled, data.packages);
 
@@ -196,8 +218,6 @@ export const isVulnerabilityDetail = (data: unknown): data is Schemas['Vulnerabi
 		data.vendors
 	);
 
-const isText = (data: unknown) => typeof data === 'string';
-
 export const isVulnerabilityDescription = (
 	data: unknown
 ): data is Schemas['VulnerabilityDescription'] =>
@@ -214,7 +234,7 @@ export const isVulnerabilityMachines = (data: unknown): data is Schemas['Vulnera
 			hasTexts(one, 'id', 'name') &&
 			isTextOrNull(one.system) &&
 			isTextOrNull(one.release) &&
-			one.state === 'open' &&
+			hasState(one) &&
 			isTime(one.open_since) &&
 			isWordOf(fixes, one.fix) &&
 			isListOf(isInstalled, one.installed) &&
@@ -222,7 +242,7 @@ export const isVulnerabilityMachines = (data: unknown): data is Schemas['Vulnera
 		data.machines
 	);
 
-const isStateOrNull = (data: unknown) => data === null || data === 'open';
+const isStateOrNull = (data: unknown) => data === null || isWordOf(states, data);
 
 export const isVulnerabilityChanges = (data: unknown): data is Schemas['VulnerabilityChanges'] =>
 	isObject(data) &&

@@ -1,8 +1,9 @@
 // Tests of the words that Infra makes from numbers on the page Findings.
 import { expect, test } from 'vitest';
-import { browseWords, stepsInWords, systemInWords } from './finding-words';
+import { browseWords, findingWords, stepsInWords, systemInWords } from './finding-words';
 
 const fixes = (change: object) => ({
+	installed: 0,
 	available: 0,
 	held: 0,
 	not_in_sources: 0,
@@ -19,7 +20,11 @@ test('the next step of most Machines is first, and then each exception with its 
 			'The vendor will not fix this · 2 with an update · 1 blocked by a hold'
 		],
 		[{ not_released: 1 }, 'Not released yet'],
-		// The first of the five words decides a tie.
+		[{ installed: 3 }, 'Restart needed'],
+		[{ available: 5, installed: 3 }, 'Update available · 3 need a restart'],
+		[{ held: 2, installed: 1 }, 'Blocked by a hold on the Machine · 1 needs a restart'],
+		// The first of the six words decides a tie.
+		[{ available: 2, installed: 2 }, 'Restart needed · 2 with an update'],
 		[
 			{ not_in_sources: 5, not_released: 5 },
 			"Not in the Machine's package sources · 5 not released yet"
@@ -55,6 +60,12 @@ test('one thing has its own word, and a large number has a comma', () => {
 	);
 	expect(browseWords.collapsed(11, fixes({ available: 11 }))).toContain('an update fixes all');
 	expect(browseWords.collapsed(11, fixes({ held: 11 }))).toBe('11 vulnerabilities');
+	expect(browseWords.collapsed(12, fixes({ installed: 12 }))).toBe(
+		'12 vulnerabilities · 12 need a restart'
+	);
+	expect(findingWords.collapsed(15, fixes({ available: 3, installed: 12 }))).toBe(
+		'15 Findings · an update fixes 3 · 12 need a restart'
+	);
 	expect(browseWords.notAssessed(2)).toContain('2 Machines are not assessed. Their');
 });
 

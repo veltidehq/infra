@@ -13,6 +13,7 @@ import {
 	missingInWords,
 	notAssessedInWords
 } from './report-words.js';
+import { needRestart, restartWords } from './restart-words.js';
 
 const ofFindings = (count: number) =>
 	count === 1 ? '1 Finding' : `${countInWords(count)} Findings`;
@@ -23,7 +24,11 @@ const ofMachines = (count: number) =>
 const fixedInWords = ({ available }: Fixes, count: number) =>
 	available === count ? 'an update fixes all' : `an update fixes ${countInWords(available)}`;
 const separated = (count: string, fixes: Fixes, all: number) =>
-	fixes.available ? `${count} · ${fixedInWords(fixes, all)}` : count;
+	[
+		count,
+		...(fixes.available ? [fixedInWords(fixes, all)] : []),
+		...(fixes.installed ? [needRestart(fixes.installed)] : [])
+	].join(' · ');
 
 export const findingWords = {
 	tabs: {
@@ -51,7 +56,9 @@ export const findingWords = {
 	} satisfies Record<FindingGroup, string>,
 	exploited: 'Actively exploited',
 	score: (score: number) => `CVSS ${score.toFixed(1)}`,
+	/** The next step. */
 	fixes: {
+		installed: restartWords.state,
 		available: 'Update available',
 		held: 'Blocked by a hold on the Machine',
 		not_in_sources: "Not in the Machine's package sources",
@@ -129,7 +136,11 @@ export const browseWords = {
 	},
 	filters: {
 		state: 'State',
-		states: { 'main-list': 'Main List', 'needs-attention': 'Needs attention' },
+		states: {
+			'main-list': 'Main List',
+			'needs-attention': 'Needs attention',
+			'restart-needed': restartWords.state
+		},
 		severity: 'Severity',
 		exploited: 'Actively exploited',
 		exploitedOnes: { all: 'All', yes: 'Yes', no: 'No' },
@@ -206,12 +217,14 @@ const systems: Record<string, string> = {
 export const systemInWords = (system: string, release: string): string =>
 	`${systems[system] ?? system} ${release}`;
 
-const exceptions: Record<Finding['fix'], string> = {
-	available: 'with an update',
-	held: 'blocked by a hold',
-	not_in_sources: 'not in the package sources',
-	not_released: 'not released yet',
-	refused: 'that the vendor will not fix'
+const exception = (words: string) => (count: number) => `${countInWords(count)} ${words}`;
+const exceptions: Record<Finding['fix'], (count: number) => string> = {
+	installed: needRestart,
+	available: exception('with an update'),
+	held: exception('blocked by a hold'),
+	not_in_sources: exception('not in the package sources'),
+	not_released: exception('not released yet'),
+	refused: exception('that the vendor will not fix')
 };
 /** The next step for most Machines, and then each exception with its number: "Update available · 3 blocked by a hold". */
 export function stepsInWords(fixes: Fixes): string {
@@ -219,7 +232,7 @@ export function stepsInWords(fixes: Fixes): string {
 	// The order of the words decides a tie, because the sort keeps it.
 	const found = words.filter((fix) => fixes[fix]).sort((one, other) => fixes[other] - fixes[one]);
 	const steps = found.map((fix, place) =>
-		place ? `${countInWords(fixes[fix])} ${exceptions[fix]}` : findingWords.fixes[fix]
+		place ? exceptions[fix](fixes[fix]) : findingWords.fixes[fix]
 	);
 	return steps.join(' · ');
 }

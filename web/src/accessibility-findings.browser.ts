@@ -1,7 +1,7 @@
 // Browser tests: WCAG rules and the Tab order on the tabs of a Machine, in both themes and at each width.
 import { expectNoFailure, tabThrough, useTheme, windows } from './accessibility';
 import { answers, countLimeButtons, expect, test } from './built-interface';
-import { type OfMachine, assessment, findings, update } from './findings';
+import { type OfMachine, assessment, findings, update, waitingForRestart } from './findings';
 import { NOW } from './join-proofs';
 import { machine, report } from './machines';
 
@@ -9,7 +9,16 @@ const all: OfMachine = {
 	exploited: { sudo: findings(1, { is_exploited: true, severity: 'critical' }) },
 	critical: { xz: findings(1, { severity: 'critical', fix: 'held' }) },
 	high: { linux: findings(30), openssl: findings(2) },
-	medium: { curl: findings(1, { severity: 'medium' }) },
+	medium: {
+		glibc: [
+			waitingForRestart('CVE-2024-77777', {
+				needs: 'no_safe_restart',
+				services: ['cron', 'nginx', 'php-fpm', 'x'],
+				others: ['a'.repeat(200)]
+			})
+		],
+		curl: findings(1, { severity: 'medium' })
+	},
 	low: { tar: findings(1, { severity: 'low' }) },
 	negligible: { bash: findings(1, { severity: 'negligible' }) },
 	unknown: { vim: findings(1, { severity: 'unknown', score: null }) }

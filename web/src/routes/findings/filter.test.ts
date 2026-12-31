@@ -30,6 +30,7 @@ test('an address and its filter say the same', () => {
 		page: 2
 	});
 	expect(questionOf(none)).toEqual({});
+	expect(questionOf(read('state=restart-needed'))).toEqual({ state: 'restart_needed' });
 	expect(questionOf(read('exploited=no'))).toEqual({ is_exploited: false });
 });
 

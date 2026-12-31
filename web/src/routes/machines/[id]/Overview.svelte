@@ -4,6 +4,7 @@
 	import { type Inventory, type Report, getInventory, refusalOf } from '#lib/api/client.js';
 	import { notAssessedSentence } from '#lib/finding-words.js';
 	import { getMachineStatus } from '#lib/machines.svelte.js';
+	import { hasSystemd, restartInWords, restartWords } from '#lib/restart-words.js';
 	import { getSessionStatus } from '#lib/session.svelte.js';
 	import StaleText from '#lib/shell/StaleText.svelte';
 	import { DETAIL_TITLE, focusTitle } from '#lib/shell/titles.js';
@@ -110,6 +111,13 @@
 		...(report?.not_assessed ?? []),
 		...(machine?.assessment.not_assessed ?? [])
 	]);
+	const oldVersions = $derived(
+		report?.old_versions?.map(({ package: name, version, restart }) => [
+			name,
+			version ?? restartWords.table.unknownVersion,
+			restartInWords(restart)
+		])
+	);
 	const services = $derived(
 		report?.services?.map(({ name, state, sub_state }) => [name, `${state} (${sub_state})`])
 	);
@@ -195,6 +203,16 @@
 		{#if notAssessed.length}
 			<p class="mt-5 max-w-[58ch]">{notAssessedSentence(notAssessed)}</p>
 		{/if}
+		<FactTable
+			title={restartWords.table.title}
+			notes={[
+				missing(report, 'old_versions'),
+				hasSystemd(report.old_versions ?? []) ? restartWords.table.systemd : undefined
+			]}
+			columns={restartWords.table.columns}
+			rows={oldVersions}
+			none={restartWords.table.none}
+		/>
 		<FactTable
 			title={words.services}
 			notes={[missing(report, 'services')]}

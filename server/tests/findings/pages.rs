@@ -77,7 +77,7 @@ async fn container_a_kernel_is_one_row_that_opens_pages() -> TestResult {
         let medium = &answer["groups"][1];
         assert_eq!(medium["count"], 27);
         let row = &medium["packages"][0];
-        let expected = json!({"available": fixes[0], "held": 0, "not_in_sources": fixes[1], "not_released": 0, "refused": 0});
+        let expected = json!({"installed": 0, "available": fixes[0], "held": 0, "not_in_sources": fixes[1], "not_released": 0, "refused": 0});
         assert_eq!(row["fixes"], expected);
         assert_eq!(row["packages"].as_array().map(Vec::len), Some(3));
         assert_eq!(site.short_assessment(id).await?, "assessed 28");

@@ -291,7 +291,7 @@ impl Site {
         let expected = json!({
             "id": "CVE-2024-53104", "severity": "high", "score": 7.8, "is_exploited": true,
             "source_packages": ["linux", "kernel"], "machine_count": 4,
-            "fixes": {"available": 0, "held": 0, "not_in_sources": 4, "not_released": 0, "refused": 0},
+            "fixes": {"installed": 0, "available": 0, "held": 0, "not_in_sources": 4, "not_released": 0, "refused": 0},
             "vendors": [
                 {"vendor": "debian", "severity": "high", "score": 7.8, "machine_count": 2},
                 {"vendor": "ubuntu", "severity": "high", "score": 7.8, "machine_count": 1},

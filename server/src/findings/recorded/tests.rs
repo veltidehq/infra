@@ -36,7 +36,9 @@ fn page(mut all: Vec<Saved>, is_removed: bool) -> Page {
 pub fn answer_examples() -> Vec<(&'static str, Value)> {
     let mut gone = saved(NEW_DATA);
     (gone.old_state, gone.new_state) = (gone.new_state, None);
-    let few = page(vec![gone, saved("outside_infra")], true);
+    let mut waiting = saved("outside_infra");
+    waiting.old_state = waiting.new_state.replace("restart_needed".to_owned());
+    let few = page(vec![gone, waiting, saved("outside_infra")], true);
     let many = page(vec![saved(NEW_DATA); PAGE_SIZE + 1], false);
     [few, many, page(Vec::new(), false)]
         .map(|page| ("VulnerabilityChanges", json!(page)))

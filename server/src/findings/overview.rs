@@ -7,6 +7,7 @@ use super::fix::Fix;
 use super::forms::Fixes;
 use super::groups::Group;
 use super::machine_set::MachineSet;
+use super::restarts::FindingState;
 use super::short_lists::{List, Score};
 use crate::vulndata::Severity;
 
@@ -26,6 +27,8 @@ pub struct Pair {
 pub struct Choice {
     pub severity: Option<Severity>,
     pub is_exploited: Option<bool>,
+    /// `None` for both states.
+    pub state: Option<FindingState>,
     /// Whether the ID with each number fits the search. It has a use only without `is_found`.
     pub fits: Vec<bool>,
     pub machines: Option<MachineSet>,
@@ -101,6 +104,7 @@ pub fn overview(pairs: &[Pair], choice: &Choice) -> Overview {
                 let is_found = || choice.fits.get(one.vulnerability as usize) == Some(&true);
                 choice.only.is_none_or(|only| only == one.vulnerability)
                     && choice.severity.is_none_or(|asked| asked == one.severity)
+                    && choice.state.is_none_or(|asked| asked == one.fix.state())
                     && choice
                         .is_exploited
                         .is_none_or(|asked| asked == one.is_exploited)

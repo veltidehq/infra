@@ -2,6 +2,7 @@
 <script lang="ts">
 	import type { Finding } from '#lib/api/client.js';
 	import { findingWords as words } from '#lib/finding-words.js';
+	import { restartInWords, restartWords } from '#lib/restart-words.js';
 	import ExploitedText from '#lib/shell/ExploitedText.svelte';
 	import Severity from '#lib/shell/Severity.svelte';
 	import StatusChip from '#lib/shell/StatusChip.svelte';
@@ -26,8 +27,13 @@
 		{#if finding.score !== null}<span>{words.score(finding.score)}</span>{/if}
 		{#if finding.is_exploited}<ExploitedText />{/if}
 		{#if source !== undefined}
-			<span>{words.fixes[finding.fix]}</span>
-			<StatusChip icon="open" words={words.openSince(shortDayInWords(finding.open_since))} />
+			{#if finding.restart}
+				<StatusChip icon="restart" words={restartWords.state} />
+				<span class="min-w-0">{restartInWords(finding.restart)}</span>
+			{:else}
+				<span>{words.fixes[finding.fix]}</span>
+				<StatusChip icon="open" words={words.openSince(shortDayInWords(finding.open_since))} />
+			{/if}
 		{/if}
 	</p>
 	{#if source !== undefined}
@@ -36,5 +42,11 @@
 			{#each finding.packages as { name, version }, place (place)}
 				{place ? ', ' : ''}{name} <span class="font-mono text-mono-small">{version}</span>{/each}
 		</p>
+		{#if finding.old_versions.length}
+			<p class="mt-1.5 text-meta text-text-2">
+				{restartWords.stillInUse}
+				<span class="font-mono text-mono-small">{finding.old_versions.join(', ')}</span>
+			</p>
+		{/if}
 	{/if}
 </li>

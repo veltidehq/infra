@@ -4,6 +4,7 @@
 	import { resolve } from '$app/paths';
 	import type { AffectedMachine } from '#lib/api/client.js';
 	import { findingWords, systemInWords } from '#lib/finding-words.js';
+	import { restartInWords, restartWords } from '#lib/restart-words.js';
 	import Icon from '#lib/shell/Icon.svelte';
 	import StatusChip from '#lib/shell/StatusChip.svelte';
 	import { DETAIL_TITLE, focusTitle } from '#lib/shell/titles.js';
@@ -74,7 +75,12 @@
 			<tr>
 				{#each COLUMNS as column (column)}
 					{const direction = $derived(directionOf(column))}
-					<th scope="col" aria-sort={direction} class="p-0 font-medium">
+					<!-- What must restart needs more room than the other cells. -->
+					<th
+						scope="col"
+						aria-sort={direction}
+						class={['p-0 font-medium', column === 'state' && 'w-[30%]']}
+					>
 						<button
 							type="button"
 							onclick={() => sortBy(column)}
@@ -109,10 +115,15 @@
 						{/if}
 					</th>
 					<td class="px-3 py-table-cell-y">
-						<StatusChip
-							icon="open"
-							words={findingWords.openSince(shortDayInWords(row.open_since))}
-						/>
+						{#if row.restart}
+							<StatusChip icon="restart" words={restartWords.state} />
+							<span class="mt-1.5 block text-meta text-text-2">{restartInWords(row.restart)}</span>
+						{:else}
+							<StatusChip
+								icon="open"
+								words={findingWords.openSince(shortDayInWords(row.open_since))}
+							/>
+						{/if}
 					</td>
 					<td class="px-3 py-table-cell-y">
 						{#each versions as { version, packages } (version)}
@@ -123,15 +134,23 @@
 								{/if}
 							</span>
 						{/each}
+						{#if row.old_versions.length}
+							<span class="mt-2 block text-meta text-text-2">
+								{restartWords.stillInUse}
+								<span class="font-mono text-mono-small">{row.old_versions.join(', ')}</span>
+							</span>
+						{/if}
 					</td>
 					<td class="px-3 py-table-cell-y">
 						{#each row.offered_versions ?? [] as version (version)}
 							<span class="block font-mono text-mono-small">{version}</span>
 						{:else}
-							<span class="text-text-2">{offeredInWords(row.offered_versions)}</span>
+							<span class="text-text-2">{offeredInWords(row)}</span>
 						{/each}
 					</td>
-					<td class="px-3 py-table-cell-y">{findingWords.fixes[row.fix]}</td>
+					<td class="px-3 py-table-cell-y">
+						{row.restart ? words.installedFix : findingWords.fixes[row.fix]}
+					</td>
 				</tr>
 			{/each}
 		</tbody>

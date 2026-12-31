@@ -20,6 +20,18 @@ fn package(name: &str, architecture: &str, origins: &[&str]) -> infra_protocol::
     }
 }
 
+fn old(package: &str, version: Option<&str>, service: Option<&str>) -> infra_protocol::OldVersion {
+    infra_protocol::OldVersion {
+        package: package.to_owned(),
+        architecture: "amd64".to_owned(),
+        version: version.map(str::to_owned),
+        process: "a process".to_owned(),
+        service: service.map(str::to_owned),
+        runs_virtual_machines: false,
+        is_first_process: false,
+    }
+}
+
 fn facts() -> Facts {
     let update = |name: &str, architecture: &str| Update {
         name: name.to_owned(),
@@ -63,6 +75,15 @@ fn facts() -> Facts {
         updates: Fact::Known(vec![update("held", "amd64"), update("libc6", "i386")]),
         package_lists_published_at: Some(1_798_000_000),
         snaps: Fact::Known(vec![snap("core22"), snap("lxd"), snap("snapd")]),
+        old_versions: Fact::Known(vec![
+            old("libc6", Some("0"), Some("cron.service")),
+            old("libc6", Some("0"), None),
+            old("nginx", None, Some("nginx.service")),
+            old("docker", None, None),
+            // The installed version, and a package that is gone.
+            old("held", Some("1"), None),
+            old("gone", Some("1"), None),
+        ]),
     }
 }
 
@@ -85,6 +106,7 @@ fn without_a_part() -> Facts {
         packages: Fact::Unknown(Reason::UnsupportedSystem),
         updates: Fact::Unknown(Reason::NoPackageLists),
         snaps: Fact::Unknown(Reason::Failed),
+        old_versions: Fact::Unknown(Reason::Other),
         ..facts()
     }
 }
@@ -182,7 +204,13 @@ fn a_system_that_infra_cannot_update_has_the_reason() {
 fn a_missing_part_is_null_and_has_its_reason() {
     let answer = answer(without_a_part());
     let report = &answer["report"];
-    for part in ["next_kernel", "services", "packages", "snaps"] {
+    for part in [
+        "next_kernel",
+        "services",
+        "packages",
+        "snaps",
+        "old_versions",
+    ] {
         assert_eq!(report[part], Value::Null, "{part}");
     }
     let expected = json!([
@@ -191,8 +219,33 @@ fn a_missing_part_is_null_and_has_its_reason() {
         {"part": "packages", "reason": "unsupported_system"},
         {"part": "updates", "reason": "no_package_lists"},
         {"part": "snaps", "reason": "failed"},
+        {"part": "old_versions", "reason": "other"},
     ]);
     assert_eq!(report["gaps"], expected);
     assert_eq!(report["not_assessed"], json!([]));
     assert_eq!(report["running_kernel"], "6.8.0-1");
+}
+
+#[test]
+fn each_old_version_has_what_it_needs() {
+    let answer = answer(facts());
+    let row = |package: &str, version: Option<&str>, restart: Value| json!({"package": package, "architecture": "amd64", "version": version, "restart": restart});
+    let expected = json!([
+        row(
+            "docker",
+            None,
+            json!({"needs": "no_safe_restart", "services": [], "others": ["a process"]})
+        ),
+        row(
+            "libc6",
+            Some("0"),
+            json!({"needs": "reboot", "services": ["cron"], "others": ["a process"]})
+        ),
+        row(
+            "nginx",
+            None,
+            json!({"needs": "service_restart", "services": ["nginx"], "others": []})
+        ),
+    ]);
+    assert_eq!(answer["report"]["old_versions"], expected);
 }

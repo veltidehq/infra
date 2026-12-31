@@ -7,10 +7,12 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::Error;
+use super::changed::changes;
 use super::evaluate::{Evaluation, Findings, State, evaluate};
 use super::fix::Update;
 use super::lists::{Digest, Entry, Lists};
-use super::rows::{Rows, load, rows_of};
+use super::restarts::FindingState;
+use super::rows::{Key, Rows, load, rows_of};
 use crate::inventory::{Software, SystemRelease, release_of};
 use crate::machines;
 use crate::vulndata::{Assessment, Severity, source_in_data};
@@ -19,18 +21,20 @@ const BEFORE: &str = "SELECT data_version_id, is_release_ended FROM findings.eva
 const NOW: &str = "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')";
 const SAVE_FINDINGS: &str = "INSERT INTO findings.findings
         (machine_id, source_package, state, open_since, packages, list_id)
-    SELECT $1, source_package, 'open', open_since::timestamptz, packages, list_id
-    FROM unnest($2::text[], $3::text[], $4::jsonb[], $5::bigint[]) AS new (source_package, open_since, packages, list_id)
+    SELECT $1, source_package, state, open_since::timestamptz, packages, list_id
+    FROM unnest($2::text[], $3::text[], $4::text[], $5::jsonb[], $6::bigint[])
+        AS new (source_package, state, open_since, packages, list_id)
     ON CONFLICT (machine_id, source_package, state, open_since)
         DO UPDATE SET packages = excluded.packages, list_id = excluded.list_id";
 const END_FINDINGS: &str = "DELETE FROM findings.findings AS finding
-    USING unnest($2::text[], $3::text[]) AS gone (source_package, open_since)
-    WHERE finding.machine_id = $1 AND finding.source_package = gone.source_package
+    USING unnest($2::text[], $3::text[], $4::text[]) AS gone (source_package, state, open_since)
+    WHERE finding.machine_id = $1 AND finding.source_package = gone.source_package AND finding.state = gone.state
         AND finding.open_since = gone.open_since::timestamptz";
 const SAVE_CHANGES: &str = "INSERT INTO findings.changes
         (id, machine_id, source_package, old_state, new_state, cause, data_version_id, list_id)
-    SELECT id, $1, source_package, CASE WHEN is_new THEN NULL ELSE 'open' END, CASE WHEN is_new THEN 'open' END, $2, $3, list_id
-    FROM unnest($4::uuid[], $5::text[], $6::boolean[], $7::bigint[]) AS new (id, source_package, is_new, list_id)";
+    SELECT id, $1, source_package, old_state, new_state, $2, $3, list_id
+    FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[], $8::bigint[])
+        AS new (id, source_package, old_state, new_state, list_id)";
 const SAVE_EVALUATION: &str = "INSERT INTO findings.evaluations AS last (machine_id, data_version_id, state,
         is_release_ended, finding_count, no_data_count, match_failed_count, updates, update_count, system, release)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
@@ -100,7 +104,9 @@ pub async fn save_evaluation(
     if !changes.is_empty() {
         let new_ids: Vec<_> = changes.iter().map(|_| Uuid::now_v7()).collect();
         let sources: Vec<_> = changes.iter().map(|one| one.source).collect();
-        let are_new: Vec<_> = changes.iter().map(|one| one.is_new).collect();
+        let word = |state: Option<FindingState>| state.map(FindingState::word);
+        let old_states: Vec<_> = changes.iter().map(|one| word(one.old_state)).collect();
+        let new_states: Vec<_> = changes.iter().map(|one| word(one.new_state)).collect();
         let list_ids = changes.iter().map(|one| id_of(&one.list));
         sqlx::query(SAVE_CHANGES)
             .bind(machine)
@@ -108,7 +114,8 @@ pub async fn save_evaluation(
             .bind(assessment.data_version)
             .bind(new_ids)
             .bind(sources)
-            .bind(are_new)
+            .bind(old_states)
+            .bind(new_states)
             .bind(list_ids.collect::<Result<Vec<_>, _>>()?)
             .execute(&mut *transaction)
             .await?;
@@ -145,10 +152,7 @@ async fn save_rows(
         .filter(|(key, row)| before.get(*key) != Some(row))
         .collect();
     if !changed.is_empty() {
-        let (sources, dates): (Vec<_>, Vec<_>) = changed
-            .iter()
-            .map(|((source, since), _)| (source.as_str(), since.as_str()))
-            .unzip();
+        let (sources, states, dates) = columns(changed.iter().map(|(key, _)| *key));
         let packages: Vec<_> = changed
             .iter()
             .map(|(_, (packages, _))| Json(packages))
@@ -157,6 +161,7 @@ async fn save_rows(
         sqlx::query(SAVE_FINDINGS)
             .bind(machine)
             .bind(sources)
+            .bind(states)
             .bind(dates)
             .bind(packages)
             .bind(list_ids.collect::<Result<Vec<_>, _>>()?)
@@ -164,49 +169,22 @@ async fn save_rows(
             .await?;
     }
     let gone = before.keys().filter(|key| !now.contains_key(*key));
-    let (sources, dates): (Vec<_>, Vec<_>) = gone
-        .map(|(source, since)| (source.as_str(), since.as_str()))
-        .unzip();
+    let (sources, states, dates) = columns(gone);
     if !sources.is_empty() {
         let end = sqlx::query(END_FINDINGS)
             .bind(machine)
             .bind(sources)
+            .bind(states)
             .bind(dates);
         end.execute(connection).await?;
     }
     Ok(())
 }
 
-/// The Findings of one source package that came or went together.
-struct Change<'a> {
-    source: &'a str,
-    is_new: bool,
-    list: Digest,
-}
-
-fn changes<'a>(
-    earlier: &'a Findings,
-    now: &'a Findings,
-    lists: &mut Lists,
-) -> Result<Vec<Change<'a>>, Error> {
-    let mut changes = Vec::new();
-    for (is_new, from, to) in [(true, earlier, now), (false, now, earlier)] {
-        for (source, of_source) in to {
-            let others = from.get(source).map(|one| &one.findings);
-            let is_other = |id: &String| others.is_none_or(|others| !others.contains_key(id));
-            let entries = of_source.findings.iter().filter(|(id, _)| is_other(id));
-            let entries: Vec<_> = entries.map(|(id, one)| Entry::of(id, one)).collect();
-            if !entries.is_empty() {
-                let list = lists.add(&entries)?;
-                changes.push(Change {
-                    source,
-                    is_new,
-                    list,
-                });
-            }
-        }
-    }
-    Ok(changes)
+/// The source packages, the states and the dates of these rows.
+fn columns<'a>(keys: impl Iterator<Item = &'a Key>) -> (Vec<&'a str>, Vec<&'a str>, Vec<&'a str>) {
+    keys.map(|(source, state, since)| (source.as_str(), state.as_str(), since.as_str()))
+        .collect()
 }
 
 fn with_lists(

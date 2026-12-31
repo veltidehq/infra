@@ -4,13 +4,16 @@ mod kernel;
 mod processes;
 mod services;
 mod system;
+mod used_files;
 
 use std::fmt;
 use std::io;
 
-use infra_protocol::{Facts, clean};
+use infra_protocol::{Fact, Facts, Reason, clean};
 
 use crate::packages;
+
+pub use used_files::UsedFile;
 
 const RUNNING_KERNEL: &str = "/proc/sys/kernel/osrelease";
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
@@ -33,6 +36,10 @@ impl std::error::Error for Error {}
 
 pub async fn collect() -> Result<Facts, Error> {
     let known = packages::installed().await;
+    let old_versions = match used_files::replaced() {
+        Ok(files) => packages::old_versions(&files, &known).await,
+        Err(_) => Fact::Unknown(Reason::Failed),
+    };
     Ok(Facts {
         system: system::read(),
         boot_id: read(BOOT_ID)?,
@@ -46,6 +53,7 @@ pub async fn collect() -> Result<Facts, Error> {
         updates: known.updates,
         package_lists_published_at: known.lists_published_at,
         snaps: packages::snaps().await,
+        old_versions,
     })
 }
 
@@ -59,7 +67,7 @@ fn read(path: &'static str) -> Result<String, Error> {
 
 #[cfg(test)]
 mod tests {
-    use infra_protocol::{Fact, PROTOCOL_VERSION, Reason, Report};
+    use infra_protocol::{PROTOCOL_VERSION, Report};
 
     use super::*;
 

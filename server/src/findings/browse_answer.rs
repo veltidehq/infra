@@ -71,6 +71,7 @@ impl Moment {
         let choice = Choice {
             severity: filter.severity,
             is_exploited: filter.is_exploited,
+            state: filter.state.of_findings(),
             fits: search.map_or_else(Vec::new, |search| self.fitting_ids(search)),
             machines: filter.system.as_deref().map(|id| self.with_system(id)),
             only: None,

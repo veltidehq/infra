@@ -15,6 +15,7 @@ mod not_assessed;
 mod offers;
 mod one;
 mod pages;
+mod restart;
 mod updates;
 
 const FOLLOWS: &str = "next_cursor";

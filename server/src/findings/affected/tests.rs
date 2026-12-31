@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::inventory::SystemRelease;
+use crate::inventory::{Needs, SystemRelease};
 use crate::vulndata::Severity;
 
 const EARLY: &str = "2026-12-02T00:00:00.000000Z";
@@ -13,6 +13,7 @@ const ALL: i64 = 1;
 /// Only the second package has it, and somebody held it.
 const SECOND: i64 = 2;
 const NO_FIX: i64 = 3;
+const INSTALLED: i64 = 4;
 
 fn machine(id: u128, name: &str) -> Machine {
     Machine {
@@ -26,10 +27,21 @@ fn machine(id: u128, name: &str) -> Machine {
 }
 
 fn found(machine: u128, since: &str, packages: &[[&str; 2]], list: i64) -> Found {
-    let named = |[name, version]: &[&str; 2]| Named {
-        name: (*name).to_owned(),
-        version: (*version).to_owned(),
-        architecture: "amd64".to_owned(),
+    let named = |[name, version]: &[&str; 2]| Place {
+        installed: Named {
+            name: (*name).to_owned(),
+            version: (*version).to_owned(),
+            architecture: "amd64".to_owned(),
+        },
+        // Only a row with this list needs a restart.
+        in_use: (list == INSTALLED).then(|| InUse {
+            version: Some("3.0-0".to_owned()),
+            restart: Restart {
+                services: ["nginx".to_owned()].into(),
+                needs: Needs::ServiceRestart,
+                others: BTreeSet::new(),
+            },
+        }),
     };
     Found {
         machine: Uuid::from_u128(machine),
@@ -59,6 +71,7 @@ fn known(findings: Vec<Found>, offered: &[(u128, &[&str])]) -> Known {
             (ALL, entry(Fix::Available, Vec::new())),
             (SECOND, entry(Fix::Held, vec![1])),
             (NO_FIX, entry(Fix::NotReleased, Vec::new())),
+            (INSTALLED, entry(Fix::Installed, Vec::new())),
         ]),
         offered: offered.collect(),
     }
@@ -73,9 +86,14 @@ fn shown(machines: &[Machine], known: &Known) -> Value {
 const OPENSSL: [[&str; 2]; 2] = [["openssl", "3.0-1"], ["libssl3t64", "3.0-1"]];
 
 pub fn answer_examples() -> Vec<(&'static str, Value)> {
-    let machines = [machine(1, "web-01"), machine(9, "web-09")];
+    let machines = [
+        machine(1, "web-01"),
+        machine(2, "web-02"),
+        machine(9, "web-09"),
+    ];
     let findings = vec![
         found(1, EARLY, &OPENSSL, ALL),
+        found(2, LATE, &OPENSSL, INSTALLED),
         found(9, LATE, &OPENSSL, NO_FIX),
     ];
     let known = known(findings, &[(1, &["3.0-7"])]);
@@ -95,6 +113,7 @@ fn a_machine_with_two_source_packages_is_one_row() {
         "id": Uuid::from_u128(1), "name": "web-01", "system": "ubuntu", "release": "24.04", "state": "open",
         "open_since": EARLY, "fix": "not_released", "offered_versions": ["6.9-2"],
         "installed": [named("linux-image-1", "6.8-1"), named("linux-image-aws", "6.9-1")],
+        "restart": null, "old_versions": [],
     }]});
     assert_eq!(answer, expected);
 }
@@ -164,4 +183,38 @@ fn the_name_and_then_the_id_decide_the_order() {
         .collect();
     // The Machine `app` does not have it.
     assert_eq!(ids, [2, 1, 3]);
+}
+
+#[test]
+fn a_machine_that_only_needs_a_restart_has_no_other_step() {
+    let machines = [machine(1, "web-01")];
+    let row = |findings, offered: &[(u128, &[&str])]| {
+        shown(&machines, &known(findings, offered))["machines"][0].clone()
+    };
+    let waiting = || found(1, EARLY, &OPENSSL, INSTALLED);
+    // Also when nobody knows the updates.
+    for offered in [&[][..], &[(1, &["3.0-7"][..])]] {
+        let row = row(vec![waiting()], offered);
+        assert_eq!(
+            (&row["state"], &row["fix"]),
+            (&json!("restart_needed"), &json!("installed"))
+        );
+        assert_eq!(row["offered_versions"], json!([]));
+        let restart = json!({"needs": "service_restart", "services": ["nginx"], "others": []});
+        assert_eq!(row["restart"], restart);
+        assert_eq!(row["old_versions"], json!(["3.0-0"]));
+    }
+    // Another source package is open, so a restart alone changes nothing.
+    let kernel = found(1, LATE, &[["linux-image-1", "6.8-1"]], NO_FIX);
+    let row = row(vec![waiting(), kernel], &[(1, &[])]);
+    assert_eq!(
+        (&row["state"], &row["fix"]),
+        (&json!("open"), &json!("not_released"))
+    );
+    assert_eq!(
+        (&row["restart"], &row["old_versions"]),
+        (&json!(null), &json!([]))
+    );
+    assert_eq!(row["installed"].as_array().unwrap().len(), 1);
+    assert_eq!(row["open_since"], EARLY);
 }

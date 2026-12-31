@@ -73,7 +73,7 @@ test('each Machine is one row with its state, its versions and its fix', async (
 	// Two source packages: both versions with their packages, the worst word and the earliest date.
 	await expect(cells('web-10')).toHaveText([
 		'Open since 2 Dec',
-		/^6\.8\.0-31\.31\s+linux-image-6\.8\.0-31-generic\s*6\.9\s+linux-image-aws$/,
+		/^6\.8\.0-31\.31\s+linux-image-6\.8\.0-31-generic\s*6\.9\s+linux-image-aws\s*$/,
 		'3.0.13-0ubuntu3.7',
 		'Not released yet'
 	]);

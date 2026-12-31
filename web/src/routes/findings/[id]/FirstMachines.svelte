@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import type { VulnerabilityMachines } from '#lib/api/client.js';
 	import { findingWords, systemInWords } from '#lib/finding-words.js';
+	import { restartInWords } from '#lib/restart-words.js';
 	import Segmented from '#lib/shell/Segmented.svelte';
 	import { vulnerabilityWords } from '#lib/vulnerability-words.js';
 	import { queryOf, readFilter } from '../filter';
@@ -27,6 +28,7 @@
 		answer.latest && sorted(answer.latest.machines, { column: 'name', isDescending: false })
 	);
 	const available = $derived(machines?.filter(({ fix }) => fix === 'available') ?? []);
+	const restarts = $derived(machines?.filter(({ restart }) => restart).length ?? 0);
 	const chosen = $derived.by(() => {
 		if (segment === 'available') return available;
 		return machines?.filter(({ fix }) => segment === 'all' || fix !== 'available') ?? [];
@@ -48,19 +50,19 @@
 		/>
 	</div>
 	<p class="mt-3 text-second-line text-text-2">
-		{words.summary(machines.length, available.length)}
+		{words.summary(machines.length, available.length, restarts)}
 	</p>
 	{#if chosen.length}
 		<!-- Safari takes the list role from a list without markers, and a screen reader then names no list. -->
 		<ul role="list" aria-labelledby="first-machines" class="mt-2">
-			{#each chosen.slice(0, MOST_ROWS) as { id, name, system, release, fix } (id)}
+			{#each chosen.slice(0, MOST_ROWS) as { id, name, system, release, fix, restart } (id)}
 				<li class="border-t border-rule py-row-y-summary first:border-t-0">
 					<p class="text-row-title wrap-anywhere">
 						<a href={resolve(`machines/${id}/findings`)} class={linkClass}>{name}</a>
 					</p>
 					<p class="mt-1 text-second-line text-text-2">
 						{#if system !== null && release !== null}{systemInWords(system, release)} ·{/if}
-						{findingWords.fixes[fix]}
+						{findingWords.fixes[fix]}{restart ? ` · ${restartInWords(restart)}` : ''}
 					</p>
 				</li>
 			{/each}

@@ -11,6 +11,8 @@ use sqlx::types::Json as Stored;
 use sqlx::{FromRow, PgPool};
 
 use super::assessed::{Gap, gaps};
+use super::old_versions::{OldInUse, in_use};
+use super::restart::Restart;
 use super::systems::{CannotUpdate, cannot_update};
 use super::{ANSWER_LIMIT, Error, in_time};
 use crate::history::Scope;
@@ -49,6 +51,7 @@ struct LastReport {
     services: Option<Vec<Service>>,
     packages: Option<Vec<Package>>,
     snaps: Option<Vec<Snap>>,
+    old_versions: Option<Vec<OldVersion>>,
     /// Why a part above is missing.
     gaps: Vec<MissingPart>,
     not_assessed: Vec<NotAssessed>,
@@ -65,6 +68,15 @@ struct Package {
     is_held: bool,
     offered_version: Option<String>,
     not_assessed: Option<Gap>,
+}
+
+/// An old version that at least one process still uses.
+#[derive(Serialize)]
+struct OldVersion {
+    package: String,
+    architecture: String,
+    version: Option<String>,
+    restart: Restart,
 }
 
 #[derive(Serialize)]
@@ -105,6 +117,7 @@ impl From<Row> for LastReport {
             ("packages", facts.packages.reason()),
             ("updates", facts.updates.reason()),
             ("snaps", facts.snaps.reason()),
+            ("old_versions", facts.old_versions.reason()),
         ];
         let missing = missing.into_iter().filter_map(|(part, reason)| {
             let reason = reason?;
@@ -112,6 +125,8 @@ impl From<Row> for LastReport {
         });
         let gaps = missing.collect();
         let snaps = value_of(facts.snaps);
+        let installed = facts.packages.known().map_or(&[][..], Vec::as_slice);
+        let old_versions = old_versions(&facts.old_versions, installed);
         let packages = value_of(facts.packages)
             .map(|packages| with_updates(&facts.system, packages, value_of(facts.updates)));
         let not_assessed = count(packages.as_deref(), snaps.as_ref().map_or(0, Vec::len));
@@ -129,6 +144,7 @@ impl From<Row> for LastReport {
             services: value_of(facts.services),
             packages,
             snaps,
+            old_versions,
             gaps,
             not_assessed,
         }
@@ -170,6 +186,24 @@ fn with_updates(
         }
     });
     packages.collect()
+}
+
+fn old_versions(
+    known: &Fact<Vec<infra_protocol::OldVersion>>,
+    installed: &[infra_protocol::Package],
+) -> Option<Vec<OldVersion>> {
+    let of_package = |((package, architecture), versions): ((&str, &str), Vec<_>)| {
+        let (package, architecture) = (package.to_owned(), architecture.to_owned());
+        let version = move |one: OldInUse| OldVersion {
+            package: package.clone(),
+            architecture: architecture.clone(),
+            version: one.version,
+            restart: one.restart,
+        };
+        versions.into_iter().map(version)
+    };
+    let found = in_use(known, installed)?;
+    Some(found.into_iter().flat_map(of_package).collect())
 }
 
 /// Each reason that at least one package or snap has.

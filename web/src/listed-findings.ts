@@ -9,7 +9,14 @@ export const PAGE_SIZE = 25;
 export const MOST_ROWS = 10;
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'negligible', 'unknown'] as const;
 export const GROUPS = ['exploited', ...SEVERITIES] as const;
-export const FIXES = ['available', 'held', 'not_in_sources', 'not_released', 'refused'] as const;
+export const FIXES = [
+	'installed',
+	'available',
+	'held',
+	'not_in_sources',
+	'not_released',
+	'refused'
+] as const;
 
 export interface AssessedMachine {
 	id: string;
@@ -35,6 +42,10 @@ export interface Known {
 	/** The versions that close it. `null` when nobody knows the updates. */
 	offered: string[] | null;
 	since: string;
+	/** What must restart, only with the fix `installed`. */
+	restart: Schemas['Restart'];
+	/** The old versions in use, only with the fix `installed`. */
+	old: string[];
 }
 
 export const known = (id: string, change: Partial<Known> = {}): Known => ({
@@ -49,6 +60,8 @@ export const known = (id: string, change: Partial<Known> = {}): Known => ({
 	version: '3.0.13-0ubuntu3',
 	offered: ['available', 'held'].includes(change.fix ?? 'available') ? ['3.0.13-0ubuntu3.7'] : [],
 	since: '2026-12-23T08:14:00.000000Z',
+	restart: { needs: 'service_restart', services: ['nginx'], others: [] },
+	old: ['3.0.13-0ubuntu3'],
 	...change
 });
 
@@ -74,7 +87,14 @@ export const groupOf = (one: { is_exploited: boolean; severity: Severity }) =>
 	one.is_exploited ? 'exploited' : one.severity;
 export const needsAttention = (one: { is_exploited: boolean; severity: Severity }) =>
 	['exploited', 'critical'].includes(groupOf(one));
-const noFixes = () => ({ available: 0, held: 0, not_in_sources: 0, not_released: 0, refused: 0 });
+const noFixes = () => ({
+	installed: 0,
+	available: 0,
+	held: 0,
+	not_in_sources: 0,
+	not_released: 0,
+	refused: 0
+});
 
 /** One row for each vulnerability, in the order of the list. */
 export function rowsOf(findings: Known[]): Vulnerability[] {

@@ -9,8 +9,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub use report::{
-    Fact, Facts, LIST_LIMIT, ManagedNode, ORIGINS_LIMIT, Package, Reason, Report, ReportAnswer,
-    Service, Snap, System, TEXT_LIMIT, Update, clean,
+    Fact, Facts, LIST_LIMIT, ManagedNode, ORIGINS_LIMIT, OldVersion, Package, Reason, Report,
+    ReportAnswer, Service, Snap, System, TEXT_LIMIT, Update, clean,
 };
 
 /// The version of the messages here. The answer to a newer Agent has the fields of this version too.

@@ -3,8 +3,10 @@
 
 mod answer;
 mod assessed;
+mod old_versions;
 mod package_lists;
 mod reports;
+mod restart;
 mod software;
 mod systems;
 
@@ -23,8 +25,10 @@ use crate::history::Reason;
 use crate::machines;
 
 pub use assessed::Gap;
+pub use old_versions::OldInUse;
 pub use package_lists::{PackageLists, package_lists};
 pub use reports::{ReportSaved, is_report_due, move_report, save};
+pub use restart::{Needs, Restart};
 pub use software::{Installed, Software, machines_with_report, software};
 pub use systems::{SystemRelease, release_of};
 

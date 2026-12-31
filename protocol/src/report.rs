@@ -51,6 +51,9 @@ pub struct Facts {
     #[serde(default)]
     pub package_lists_published_at: Option<u64>,
     pub snaps: Fact<Vec<Snap>>,
+    /// The replaced files of packages that a process still runs. An older Agent does not look for them.
+    #[serde(default = "Fact::not_said")]
+    pub old_versions: Fact<Vec<OldVersion>>,
 }
 
 /// A part of a report that can be missing, and then has its reason.
@@ -164,6 +167,23 @@ pub struct Snap {
     pub version: String,
 }
 
+/// An old version of an installed package that a process still uses after an update.
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct OldVersion {
+    pub package: String,
+    pub architecture: String,
+    /// As `version` of a package. `None` when the Agent cannot find it out.
+    pub version: Option<String>,
+    /// Linux keeps only the first 15 bytes of its name.
+    pub process: String,
+    /// For example `nginx.service`. `None` for a process without one.
+    pub service: Option<String>,
+    /// A process of this service is a virtual machine.
+    pub runs_virtual_machines: bool,
+    /// Process 1, which is systemd on a Machine.
+    pub is_first_process: bool,
+}
+
 /// The answer to a report. The Agent only needs to know that it arrived.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -188,6 +208,11 @@ impl<T> Fact<Vec<T>> {
 }
 
 impl<T> Fact<T> {
+    /// For an older Agent.
+    fn not_said() -> Self {
+        Self::Unknown(Reason::Other)
+    }
+
     pub fn known(&self) -> Option<&T> {
         match self {
             Self::Known(value) => Some(value),
@@ -219,11 +244,13 @@ impl Report {
             &facts.running_kernel,
         ];
         let packages = || facts.packages.known().into_iter().flatten();
+        let old_versions = || facts.old_versions.known().into_iter().flatten();
         let mut texts = own
             .into_iter()
             .chain(facts.next_kernel.known())
             .chain(&facts.repository_version)
-            .chain(packages().filter_map(|one| one.module_stream.as_ref()));
+            .chain(packages().filter_map(|one| one.module_stream.as_ref()))
+            .chain(old_versions().flat_map(|one| one.version.iter().chain(&one.service)));
         let updates = facts.updates.known().into_iter().flatten();
         let mut origins = packages()
             .flat_map(|one| [&one.origins, &one.other_origins, &one.newer_origins])
@@ -255,6 +282,9 @@ impl Report {
                 ]
             })
             && facts.snaps.permits(|one| [&one.name, &one.version])
+            && facts
+                .old_versions
+                .permits(|one| [&one.package, &one.architecture, &one.process])
     }
 }
 

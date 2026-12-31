@@ -14,6 +14,8 @@ const machine = (name: string, change: Partial<AffectedMachine> = {}): AffectedM
 	fix: 'available',
 	installed: [installed('openssl', '1')],
 	offered_versions: ['2'],
+	restart: null,
+	old_versions: [],
 	...change
 });
 const names = (machines: AffectedMachine[]) => machines.map(({ name }) => name).join(' ');
@@ -44,7 +46,7 @@ test('each column sorts in both directions', () => {
 		// By the numbers, and not by the signs.
 		installed: 'web-9 web-10 web-100',
 		offered: 'web-100 web-9 web-10',
-		// In the order of the five words.
+		// In the order of the six words.
 		fix: 'web-100 web-9 web-10'
 	};
 	for (const column of COLUMNS) {
@@ -66,6 +68,17 @@ test('a row without a value is last in both directions, and the names decide a t
 		names(sorted(machines, { column: 'offered', isDescending }));
 	expect(of(false)).toBe('c d e a b');
 	expect(of(true)).toBe('e c d a b');
+});
+
+test('a Machine that needs a restart has no date, and the first fix', () => {
+	const machines = [
+		machine('a', { state: 'restart_needed', fix: 'installed' }),
+		machine('b'),
+		machine('c', { fix: 'held' })
+	];
+	expect(names(sorted(machines, { column: 'state', isDescending: false }))).toBe('b c a');
+	expect(names(sorted(machines, { column: 'state', isDescending: true }))).toBe('b c a');
+	expect(names(sorted(machines, { column: 'fix', isDescending: false }))).toBe('a b c');
 });
 
 test('packages with the same version are one version', () => {

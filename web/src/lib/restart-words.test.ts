@@ -1,0 +1,57 @@
+// Tests of the sentences about what must restart.
+import { expect, test } from 'vitest';
+import { missingPartInWords } from './report-words';
+import { type Restart, hasSystemd, restartInWords } from './restart-words';
+
+const restart = (
+	needs: Restart['needs'],
+	services: string[] = [],
+	others: string[] = []
+): Restart => ({ needs, services, others });
+
+test('each need has its sentence with the names', () => {
+	for (const [one, words] of [
+		[restart('service_restart', ['nginx']), 'Restart nginx'],
+		[restart('service_restart', ['nginx', 'php-fpm']), 'Restart nginx and php-fpm'],
+		[restart('service_restart', ['a', 'b', 'c']), 'Restart a, b and c'],
+		[
+			restart('service_restart', ['cron', 'nginx', 'php-fpm', 'sshd', 'zed']),
+			'Restart cron, nginx, php-fpm and 2 more'
+		],
+		[
+			restart('no_safe_restart', ['nginx'], ['qemu-kvm']),
+			'Restart nginx. Infra cannot restart qemu-kvm safely. Reboot, or restart it yourself'
+		],
+		[
+			restart('no_safe_restart', [], ['libvirtd']),
+			'Infra cannot restart libvirtd safely. Reboot, or restart it yourself'
+		],
+		[
+			restart('no_safe_restart', [], ['dbus', 'docker']),
+			'Infra cannot restart dbus and docker safely. Reboot, or restart them yourself'
+		],
+		[
+			restart('reboot', ['cron', 'sshd', 'udev'], ['dbus', 'user@0']),
+			'Reboot: cron, dbus, sshd and 2 more still use the old version'
+		],
+		[restart('reboot', [], ['dbus']), 'Reboot: dbus still uses the old version'],
+		[restart('unknown'), 'Infra does not know which processes still use the old version']
+	] as const)
+		expect(restartInWords(one)).toBe(words);
+});
+
+test('only systemd itself has a command of its own', () => {
+	expect(hasSystemd([{ restart: restart('service_restart', ['nginx', 'systemd']) }])).toBe(true);
+	expect(
+		hasSystemd([{ restart: restart('no_safe_restart', ['systemd-logind'], ['systemd']) }])
+	).toBe(false);
+	expect(hasSystemd([])).toBe(false);
+});
+
+test('an older Agent is a reason of its own only for the old versions', () => {
+	expect(missingPartInWords('old_versions', 'other')).toContain('is too old for it');
+	expect(missingPartInWords('old_versions', 'failed')).toBe(
+		'Infra does not know which processes use an old version: a program on this Machine failed.'
+	);
+	expect(missingPartInWords('snaps', 'other')).toContain('a newer Agent gave a reason');
+});

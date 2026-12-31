@@ -636,9 +636,10 @@ paths:
       operationId: listFindingsByVulnerability
       summary: The vulnerabilities of all Machines in groups
       description: >-
-        `severity`, `is_exploited`, `system` and `search` select Findings. Then the Findings of one vulnerability are one row, and `state` and
-        `group` select rows. So each number counts only the Machines whose Finding fits. Each vulnerability is only in its first group and
-        below one source package. The rows are in the order of their group, then the higher severity, more Machines, the source package and the ID.
+        `severity`, `is_exploited`, `system`, `search` and the state `restart_needed` select Findings. Then the Findings of one
+        vulnerability are one row, and the state `needs_attention` and `group` select rows. So each number counts only the Machines whose
+        Finding fits. Each vulnerability is only in its first group and below one source package. The rows are in the order of their group,
+        then the higher severity, more Machines, the source package and the ID.
       x-access:
         permission: view
         limited_to_machines: true
@@ -1008,11 +1009,12 @@ components:
       in: query
       required: false
       description: >-
-        `main_list`, also without this parameter: each open Finding. `needs_attention`: only the vulnerabilities that are critical or
-        actively exploited. Each new state of a Finding gets its own value.
+        `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the
+        vulnerabilities that are critical or actively exploited. `restart_needed`: only the Findings in this state. Each new state of a
+        Finding gets its own value.
       schema:
         type: string
-        enum: [main_list, needs_attention]
+        enum: [main_list, needs_attention, restart_needed]
     FindingSeverity:
       name: severity
       in: query
@@ -1378,8 +1380,11 @@ components:
       description: >-
         How many have each word of `FindingFix`. For a row of one Machine and for `many`, they are Findings and vulnerabilities, each one of
         `many` with its most frequent word. For one vulnerability, they are Machines, each one with its worst word.
-      required: [available, held, not_in_sources, not_released, refused]
+      required: [installed, available, held, not_in_sources, not_released, refused]
       properties:
+        installed:
+          type: integer
+          minimum: 0
         available:
           type: integer
           minimum: 0
@@ -1660,7 +1665,7 @@ components:
     AffectedMachine:
       type: object
       description: One Machine with all its Findings of the vulnerability, also when it has it in several source packages.
-      required: [id, name, system, release, state, open_since, fix, installed, offered_versions]
+      required: [id, name, system, release, state, open_since, fix, installed, offered_versions, restart, old_versions]
       properties:
         id:
           type: string
@@ -1674,8 +1679,7 @@ components:
         release:
           type: [string, "null"]
         state:
-          type: string
-          enum: [open]
+          $ref: "#/components/schemas/FindingState"
         open_since:
           type: string
           format: date-time
@@ -1684,7 +1688,8 @@ components:
           $ref: "#/components/schemas/FindingFix"
         installed:
           type: array
-          description: The installed packages that have the vulnerability.
+          description: >-
+            The installed packages that have the vulnerability. For `restart_needed`, the ones whose old version has it.
           items:
             $ref: "#/components/schemas/InstalledPackage"
         offered_versions:
@@ -1692,9 +1697,13 @@ components:
           description: >-
             Each version of an offered update that closes a Finding of the vulnerability. Empty when no update closes one. `null` when nobody
             knows it: the Agent does not know the updates, or the fix is `available` without an update, for example because a newer kernel is
-            installed.
+            installed. Empty for `restart_needed`, because the fix is installed.
           items:
             type: string
+        restart:
+          $ref: "#/components/schemas/FindingRestart"
+        old_versions:
+          $ref: "#/components/schemas/OldVersionsInUse"
     VulnerabilityChanges:
       type: object
       required: [changes, next_cursor]
@@ -1727,17 +1736,17 @@ components:
           type: string
         old_state:
           type: [string, "null"]
-          enum: [open, null]
+          enum: [open, restart_needed, null]
           description: "`null` for a Finding that is new."
         new_state:
           type: [string, "null"]
-          enum: [open, null]
+          enum: [open, restart_needed, null]
           description: "`null` when a match did not find it any more. This does not say that it is fixed."
         cause:
           type: string
           enum: [outside_infra, new_data]
           description: >-
-            `outside_infra`: Infra did not start the change: the Machine joined, or somebody changed its packages. `new_data`: new
+            `outside_infra`: Infra did not start the change: the Machine joined, or somebody changed its packages or restarted a service. `new_data`: new
             Vulnerability Data.
         data_published_at:
           type: [string, "null"]
@@ -1759,7 +1768,7 @@ components:
           type: string
     Finding:
       type: object
-      required: [id, severity, score, is_exploited, fix, state, open_since, packages]
+      required: [id, severity, score, is_exploited, fix, state, open_since, packages, restart, old_versions]
       properties:
         id:
           type: string
@@ -1774,22 +1783,78 @@ components:
         fix:
           $ref: "#/components/schemas/FindingFix"
         state:
-          type: string
-          enum: [open]
+          $ref: "#/components/schemas/FindingState"
         open_since:
           type: string
           format: date-time
           description: When Infra found it first, in UTC with microseconds, by the clock of the database.
         packages:
           type: array
-          description: The installed packages that have the vulnerability.
+          description: >-
+            The installed packages that have the vulnerability. For `restart_needed`, the ones whose old version has it.
           items:
             $ref: "#/components/schemas/InstalledPackage"
+        restart:
+          $ref: "#/components/schemas/FindingRestart"
+        old_versions:
+          $ref: "#/components/schemas/OldVersionsInUse"
+    FindingState:
+      type: string
+      enum: [open, restart_needed]
+      description: >-
+        `open`: an installed package has the vulnerability. `restart_needed`: only an old version has it, which a process still uses after
+        an update, or nobody knows if a process uses it.
+    FindingRestart:
+      type: [object, "null"]
+      description: What must restart so that the Finding ends. `null` when it is open. The names come from the Machine, so show them only as text.
+      required: [needs, services, others]
+      properties:
+        needs:
+          $ref: "#/components/schemas/RestartNeeds"
+        services:
+          type: array
+          description: The names of the services that can restart, without `.service`.
+          items:
+            type: string
+        others:
+          type: array
+          description: The names of the services and the processes that Infra cannot restart safely.
+          items:
+            type: string
+    OldVersionsInUse:
+      type: array
+      description: The old versions that a process still uses. Empty when the Finding is open, and also when nobody knows the version.
+      items:
+        type: string
+    Restart:
+      type: object
+      description: What must restart so that no process uses an old version. The names come from the Machine, so show them only as text.
+      required: [needs, services, others]
+      properties:
+        needs:
+          $ref: "#/components/schemas/RestartNeeds"
+        services:
+          type: array
+          description: The names of the services that can restart, without `.service`.
+          items:
+            type: string
+        others:
+          type: array
+          description: The names of the services and the processes that Infra cannot restart safely.
+          items:
+            type: string
+    RestartNeeds:
+      type: string
+      enum: [service_restart, no_safe_restart, reboot, unknown]
+      description: >-
+        `service_restart`: a restart of the services is sufficient. `no_safe_restart`: Infra cannot restart each one of the processes safely.
+        `reboot`: only a reboot ends each use, for example of the C library. `unknown`: the Agent does not know which processes use an old
+        version.
     FindingFix:
       type: string
-      enum: [available, held, not_in_sources, not_released, refused]
+      enum: [installed, available, held, not_in_sources, not_released, refused]
       description: >-
-        `available`: an offered version of each package does not have the vulnerability. For a kernel, one version is sufficient, also
+        `installed`: only a process still uses the old version, so the state is `restart_needed`. `available`: an offered version of each package does not have the vulnerability. For a kernel, one version is sufficient, also
         an installed one. `held`: so it is, but somebody held a package. `not_in_sources`: the vendor has a fix, and the package
         sources of the Machine do not offer it. `not_released`: the vendor has no fix. `refused`: the vendor will not fix it.
     FindingPage:
@@ -1878,7 +1943,7 @@ components:
           type: [object, "null"]
           description: >-
             The last good report. `null` before the first one. Each text in it comes from the Machine: show it only as text.
-          required: [reported_at, agent_version, system, boot_id, running_kernel, next_kernel, virtual_machines, managed_node, repository_version, cannot_update, services, packages, snaps, gaps, not_assessed]
+          required: [reported_at, agent_version, system, boot_id, running_kernel, next_kernel, virtual_machines, managed_node, repository_version, cannot_update, services, packages, snaps, old_versions, gaps, not_assessed]
           properties:
             reported_at:
               type: string
@@ -1941,6 +2006,11 @@ components:
               type: [array, "null"]
               items:
                 $ref: "#/components/schemas/Snap"
+            old_versions:
+              type: [array, "null"]
+              description: Each old version of an installed package that a process still used at the time of the report.
+              items:
+                $ref: "#/components/schemas/OldVersion"
             gaps:
               type: array
               description: Each part that the Agent could not read.
@@ -2007,13 +2077,26 @@ components:
           type: string
         version:
           type: string
+    OldVersion:
+      type: object
+      required: [package, architecture, version, restart]
+      properties:
+        package:
+          type: string
+        architecture:
+          type: string
+        version:
+          type: [string, "null"]
+          description: "`null` when the Agent cannot find it out."
+        restart:
+          $ref: "#/components/schemas/Restart"
     InventoryGap:
       type: object
       required: [part, reason]
       properties:
         part:
           type: string
-          enum: [next_kernel, services, packages, updates, snaps]
+          enum: [next_kernel, services, packages, updates, snaps, old_versions]
         reason:
           type: string
           enum: [failed, no_package_lists, no_systemd, unsupported_system, own_choice, no_boot_menu, other]
@@ -2022,7 +2105,7 @@ components:
             repository, or `dnf` does not have each one. `no_systemd`: the Machine runs without systemd.
             `unsupported_system`: the Agent cannot read this part on this system.
             `own_choice`: somebody chose another entry of the boot menu. `no_boot_menu`: the Machine has no boot menu that the
-            Agent can read. `other`: a reason of a newer Agent.
+            Agent can read. `other`: a reason of a newer Agent, or this Agent is too old for the part.
     NotAssessedReason:
       type: string
       enum: [snap, other_source, unknown_source, unsupported_system]

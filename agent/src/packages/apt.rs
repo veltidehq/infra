@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use infra_protocol::{Fact, ORIGINS_LIMIT, Package, Reason, clean};
 use tracing::warn;
 
-use super::Known;
+use super::{Known, PackageSystem};
 use crate::program::{Error, read_from};
 use offered::{ask_about, offered, read_shown, updates};
 
@@ -71,6 +71,7 @@ pub async fn installed() -> Result<Known, Reason> {
     }
     let answers = ask_apt(&installed, PACKAGES_AT_ONCE).await;
     let known = |versions: &BTreeMap<_, _>, updates| Known {
+        system: Some(PackageSystem::Dpkg),
         packages: Fact::of_list(packages(&installed, versions)),
         updates,
         lists_published_at: newest_list(Path::new(LISTS)),

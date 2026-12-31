@@ -176,7 +176,8 @@ impl Site {
         let named =
             |name: &str| json!({"name": name, "version": VULNERABLE, "architecture": "amd64"});
         let mut expected = json!({"id": web, "name": "web-01", "system": "ubuntu", "release": "24.04", "state": "open",
-            "fix": "available", "offered_versions": [FIXED], "installed": [named("libssl3t64"), named("openssl")]});
+            "fix": "available", "offered_versions": [FIXED], "installed": [named("libssl3t64"), named("openssl")],
+            "restart": null, "old_versions": []});
         expected["open_since"] = machines[2]["open_since"].clone();
         assert_eq!(machines[2], expected);
         let of = |place: usize, field: &str| machines[place][field].clone();
