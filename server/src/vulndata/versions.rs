@@ -1,11 +1,13 @@
 //! The versions of the data: their rows, the files of the active one, and the one step that makes a version active.
 
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use riverqueue::JobArgs;
 use serde::{Deserialize, Serialize};
+use sqlx::PgExecutor;
 use tokio::fs;
 use uuid::Uuid;
 
@@ -17,6 +19,9 @@ const FILES: [&str; 2] = ["6/vulnerability.db", "6/import.json"];
 const ACTIVE: &str = "SELECT id, checksum,
         to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
     FROM vulndata.data_versions WHERE is_active";
+const PUBLISHED: &str = "SELECT id,
+        to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
+    FROM vulndata.data_versions WHERE id = ANY ($1)";
 const END_THE_OLDER_ONE: &str =
     "UPDATE vulndata.data_versions SET is_active = false WHERE is_active AND checksum <> $1";
 // A version whose files were gone keeps its row, because results name the ID.
@@ -36,6 +41,16 @@ pub struct Active {
     pub id: Uuid,
     pub checksum: String,
     pub published_at: Timestamp,
+}
+
+/// When the source published each of these versions, also one that is not active any more.
+pub async fn publication_times(
+    database: impl PgExecutor<'_>,
+    versions: &[Uuid],
+) -> Result<HashMap<Uuid, String>, Error> {
+    let times = sqlx::query_as(PUBLISHED).bind(versions);
+    let times: Vec<(Uuid, String)> = times.fetch_all(database).await?;
+    Ok(times.into_iter().collect())
 }
 
 impl VulnerabilityData {

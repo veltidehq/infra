@@ -9,7 +9,7 @@ export const PAGE_SIZE = 25;
 export const MOST_ROWS = 10;
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'negligible', 'unknown'] as const;
 export const GROUPS = ['exploited', ...SEVERITIES] as const;
-const FIXES = ['available', 'held', 'not_in_sources', 'not_released', 'refused'] as const;
+export const FIXES = ['available', 'held', 'not_in_sources', 'not_released', 'refused'] as const;
 
 export interface AssessedMachine {
 	id: string;
@@ -30,6 +30,11 @@ export interface Known {
 	packages: string[];
 	/** The names of the Machines. */
 	on: string[];
+	/** The installed version of each package. */
+	version: string;
+	/** The versions that close it. `null` when nobody knows the updates. */
+	offered: string[] | null;
+	since: string;
 }
 
 export const known = (id: string, change: Partial<Known> = {}): Known => ({
@@ -41,6 +46,9 @@ export const known = (id: string, change: Partial<Known> = {}): Known => ({
 	source: 'openssl',
 	packages: ['libssl3t64'],
 	on: ['web-01'],
+	version: '3.0.13-0ubuntu3',
+	offered: ['available', 'held'].includes(change.fix ?? 'available') ? ['3.0.13-0ubuntu3.7'] : [],
+	since: '2026-12-23T08:14:00.000000Z',
 	...change
 });
 

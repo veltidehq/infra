@@ -432,10 +432,12 @@ fn api_for_administrator(port: u16) -> Router {
 async fn an_operation_ends_in_time_when_the_database_goes_silent_after_the_session_check() {
     let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api = api_for_administrator(silent.local_addr().unwrap().port());
+    let description = "/api/v1/vulnerabilities/CVE-2024-53104/description";
     for (method, path) in [
         (Method::DELETE, CURRENT),
         (Method::GET, "/api/v1/history-entries"),
         (Method::GET, "/api/v1/vulnerability-data"),
+        (Method::GET, description),
     ] {
         let start = tokio::time::Instant::now();
         let request = api_request(method, path, &[INFRA], None);

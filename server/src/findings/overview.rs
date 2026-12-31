@@ -14,6 +14,7 @@ use crate::vulndata::Severity;
 pub struct Pair {
     /// The number of the source package.
     pub source: u32,
+    pub list_id: i64,
     pub list: List,
     /// The search fits the source package or an installed one, so it fits each Finding here.
     pub is_found: bool,

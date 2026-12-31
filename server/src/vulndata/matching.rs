@@ -101,7 +101,7 @@ enum Next {
 }
 
 /// A folder that goes away with its run, also when nobody waits for the run any more.
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {
@@ -113,6 +113,13 @@ impl Drop for Folder {
 impl VulnerabilityData {
     fn runs(&self) -> PathBuf {
         self.settings.folder.join("matching")
+    }
+
+    /// For the files of one run of Grype.
+    pub(super) async fn new_folder(&self) -> Result<Folder, Error> {
+        let folder = Folder(self.runs().join(Uuid::now_v7().to_string()));
+        tokio::fs::create_dir_all(&folder.0).await?;
+        Ok(folder)
     }
 
     /// Removes the files of each run that a crash left. Call it before the first match.
@@ -172,7 +179,7 @@ impl VulnerabilityData {
     }
 
     /// The active version with its files.
-    async fn usable(&self) -> Result<Option<Active>, Error> {
+    pub(super) async fn usable(&self) -> Result<Option<Active>, Error> {
         let Some(active) = self.active().await? else {
             return Ok(None);
         };
@@ -240,8 +247,7 @@ impl VulnerabilityData {
         release: &Release,
         packages: &[Package],
     ) -> Result<Matched, Error> {
-        let folder = Folder(self.runs().join(Uuid::now_v7().to_string()));
-        tokio::fs::create_dir_all(&folder.0).await?;
+        let folder = self.new_folder().await?;
         let grype = Grype {
             server: &self.server,
             program: &self.settings.grype,

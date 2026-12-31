@@ -7,7 +7,10 @@ import {
 	isFindingsByVulnerability,
 	isMachineFindings,
 	isMachineUpdates,
-	isVulnerabilityDetail
+	isVulnerabilityChanges,
+	isVulnerabilityDescription,
+	isVulnerabilityDetail,
+	isVulnerabilityMachines
 } from './finding-checks';
 
 const installed = { name: 'openssl', version: '3.0-1', architecture: 'amd64' };
@@ -183,4 +186,65 @@ test('a wrong part of an answer about all Machines is refused', () => {
 	expect(isFindingsByMachine({ ...list, rows: [{ ...machine, system: 1 }] })).toBe(false);
 	for (const vendors of [undefined, [{ ...vendor, vendor: 'suse' }]])
 		expect(isVulnerabilityDetail({ ...vulnerability, vendors })).toBe(false);
+});
+
+const affected = {
+	id: 'a',
+	name: 'web-01',
+	system: 'ubuntu',
+	release: '24.04',
+	state: 'open',
+	open_since: finding.open_since,
+	fix: 'available',
+	installed: [installed],
+	offered_versions: ['3.0-2']
+};
+const change = {
+	id: 'b',
+	machine_id: 'a',
+	machine_name: 'web-01',
+	is_machine_removed: false,
+	source_package: 'openssl',
+	old_state: null,
+	new_state: 'open',
+	cause: 'new_data',
+	data_published_at: finding.open_since,
+	changed_at: finding.open_since
+};
+const description = { text: 'A flaw', source: 'nvd', is_shortened: false };
+
+test('each good answer about one CVE is taken', () => {
+	for (const machine of [affected, { ...affected, system: null, offered_versions: null }])
+		expect(isVulnerabilityMachines({ machines: [machine] })).toBe(true);
+	const gone = { ...change, old_state: 'open', new_state: null, data_published_at: null };
+	expect(isVulnerabilityChanges({ changes: [change, gone], next_cursor: 'b' })).toBe(true);
+	expect(isVulnerabilityChanges({ changes: [], next_cursor: null })).toBe(true);
+	for (const one of [description, { ...description, source: 'red_hat' }, null])
+		expect(isVulnerabilityDescription({ description: one })).toBe(true);
+});
+
+test('a wrong part of an answer about one CVE is refused', () => {
+	for (const wrong of [
+		{ state: 'fixed' },
+		{ open_since: 'no time' },
+		{ fix: 'later' },
+		{ installed: [{}] },
+		// Missing versions are not unknown ones.
+		{ offered_versions: undefined },
+		{ offered_versions: [1] }
+	])
+		expect(isVulnerabilityMachines({ machines: [{ ...affected, ...wrong }] })).toBe(false);
+	for (const wrong of [
+		{ new_state: 'fixed' },
+		{ old_state: undefined },
+		{ cause: 'later' },
+		{ is_machine_removed: undefined },
+		{ data_published_at: 'no time' }
+	]) {
+		const answer = { changes: [{ ...change, ...wrong }], next_cursor: null };
+		expect(isVulnerabilityChanges(answer), JSON.stringify(wrong)).toBe(false);
+	}
+	for (const wrong of [{ text: 1 }, { source: 'suse' }, { is_shortened: undefined }])
+		expect(isVulnerabilityDescription({ description: { ...description, ...wrong } })).toBe(false);
+	expect(isVulnerabilityDescription({})).toBe(false);
 });

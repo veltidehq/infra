@@ -13,6 +13,8 @@
 	import { PAGE_TITLE, focusTitle } from '#lib/shell/titles.js';
 	import { text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
+	import { vulnerabilityWords } from '#lib/vulnerability-words.js';
+	import { tabOf } from './[id]/tabs';
 	import { type Filter, hasOnlyFixed, isWhole, queryOf, readFilter } from './filter';
 	import Filters from './Filters.svelte';
 	import { FindingsList, type Shown } from './findings-list.svelte.js';
@@ -39,7 +41,9 @@
 	/** For the filters and the numbers of the whole install, which also stay beside a failure. */
 	const known = $derived(findings.last?.answer);
 	const openId = $derived(page.params.id);
-	const path = $derived<Path>(openId ? `findings/${openId}` : 'findings');
+	const tab = $derived(tabOf(page.route.id));
+	/** With the open tab, so that a filter or another page of the list does not close it. */
+	const path = $derived<Path>(openId ? `findings/${openId}${tab}` : 'findings');
 	const query = $derived(queryOf(filter));
 	/** Without an answer about any Machine, a zero would look good. */
 	const hasNumbers = ({ counts, machines }: Shown['answer']) =>
@@ -133,8 +137,8 @@
 	title={words.title}
 	{summary}
 	detailTitle={openId
-		? opened.missing === openId
-			? words.one.notFound
+		? opened.missing === openId && tab !== '/history'
+			? vulnerabilityWords.notFound
 			: openId
 		: words.detailTitle}
 	back={openId ? { path: 'findings', query, label: text.backTo(words.title) } : undefined}

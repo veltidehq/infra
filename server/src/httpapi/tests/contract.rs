@@ -29,6 +29,9 @@ const UPDATE_PAGE: &str = "/api/v1/machines/{id}/updates/findings";
 const BY_VULNERABILITY: &str = "/api/v1/findings/by-vulnerability";
 const BY_MACHINE: &str = "/api/v1/findings/by-machine";
 const VULNERABILITY: &str = "/api/v1/vulnerabilities/{id}";
+const DESCRIPTION: &str = "/api/v1/vulnerabilities/{id}/description";
+const AFFECTED: &str = "/api/v1/vulnerabilities/{id}/machines";
+const CHANGES: &str = "/api/v1/vulnerabilities/{id}/changes";
 const MACHINE: &str = "/api/v1/machines/{id}";
 const IDENTITY: &str = "/api/v1/machines/{id}/identity";
 const REPLACEMENT: &str = "/api/v1/machines/{id}/replacement";
@@ -76,6 +79,8 @@ fn each_operation_declares_its_access() {
         ("GET", "/api/v1/sessions/current", "signed_in", false),
         ("DELETE", "/api/v1/sessions/current", "signed_in", false),
         ("GET", "/api/v1/history-entries", "view", false),
+        // Public data, which says nothing about a Machine.
+        ("GET", DESCRIPTION, "view", false),
         ("GET", PROOFS, "manage_machines", false),
         ("POST", PROOFS, "manage_machines", true),
         ("DELETE", PROOF, "manage_machines", true),
@@ -93,6 +98,8 @@ fn each_operation_declares_its_access() {
         BY_VULNERABILITY,
         BY_MACHINE,
         VULNERABILITY,
+        AFFECTED,
+        CHANGES,
     ] {
         let expected = ("GET", path, &limited(access("view", false)));
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
@@ -136,6 +143,9 @@ fn each_change_declares_its_action() {
         ("GET", BY_VULNERABILITY, None),
         ("GET", BY_MACHINE, None),
         ("GET", VULNERABILITY, None),
+        ("GET", DESCRIPTION, None),
+        ("GET", AFFECTED, None),
+        ("GET", CHANGES, None),
         ("DELETE", IDENTITY, Some("agent_revoked")),
         ("DELETE", MACHINE, Some("machine_removed")),
         ("POST", REPLACEMENT, Some("record_continued")),
@@ -245,9 +255,16 @@ fn the_server_enforces_what_the_contract_declares() {
         let is_list = operation.path == "/api/v1/history-entries";
         let is_create = (&*operation.method, &*operation.path) == ("POST", PROOFS);
         let is_withdraw = operation.path == PROOF;
-        let is_about_one = operation.path.starts_with(MACHINE) || operation.path == VULNERABILITY;
-        let is_page =
-            [FINDINGS_PAGE, UPDATE_PAGE, BY_VULNERABILITY, BY_MACHINE].contains(&&*operation.path);
+        let is_about_one =
+            operation.path.starts_with(MACHINE) || operation.path.starts_with(VULNERABILITY);
+        let pages = [
+            FINDINGS_PAGE,
+            UPDATE_PAGE,
+            BY_VULNERABILITY,
+            BY_MACHINE,
+            CHANGES,
+        ];
+        let is_page = pages.contains(&&*operation.path);
         let is_yes = (&*operation.method, &*operation.path) == ("POST", REPLACEMENT);
         let needs_permission = openapi::PERMISSIONS.contains(&&*access.permission);
         for (is_possible, status, code) in [

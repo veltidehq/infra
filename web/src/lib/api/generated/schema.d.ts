@@ -328,6 +328,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/vulnerabilities/{id}/description": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What one vulnerability is, in the words of the Vulnerability Data
+         * @description The Server reads it from the active data with Grype when somebody asks, and then keeps it in memory. It is public data, so it says nothing about a Machine.
+         */
+        get: operations["getVulnerabilityDescription"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vulnerabilities/{id}/machines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Each Machine that has one vulnerability now */
+        get: operations["listVulnerabilityMachines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vulnerabilities/{id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Each saved change of the state of one vulnerability, the newest first
+         * @description At most 25 changes, also of a Machine that somebody removed and of a vulnerability that no Machine has now. Changes with the same time are in the order of their IDs, the larger one first.
+         */
+        get: operations["listVulnerabilityChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/join-proofs": {
         parameters: {
             query?: never;
@@ -670,6 +727,85 @@ export interface components {
                 score: number | null;
                 machine_count: number;
             }[];
+        };
+        VulnerabilityDescription: {
+            /** @description The text of the NVD, or else of the first vendor that has one. `null` when the data does not describe the vulnerability. */
+            description: {
+                /** @description Text from the internet with its line breaks, at most 4,000 signs. Show it only as text. */
+                text: string;
+                /** @enum {string} */
+                source: "nvd" | "red_hat" | "debian" | "oracle" | "amazon" | "ubuntu";
+                /** @description Whether the text goes on in the data. */
+                is_shortened: boolean;
+            } | null;
+        };
+        VulnerabilityMachines: {
+            machines: components["schemas"]["AffectedMachine"][];
+        };
+        /** @description One Machine with all its Findings of the vulnerability, also when it has it in several source packages. */
+        AffectedMachine: {
+            /** Format: uuid */
+            id: string;
+            /** @description The host name that the Agent sent. Show it only as text. */
+            name: string;
+            /** @description `null` until the next evaluation of the Machine. */
+            system: string | null;
+            release: string | null;
+            /** @enum {string} */
+            state: "open";
+            /**
+             * Format: date-time
+             * @description The earliest date of its Findings, in UTC with microseconds.
+             */
+            open_since: string;
+            fix: components["schemas"]["FindingFix"];
+            /** @description The installed packages that have the vulnerability. */
+            installed: components["schemas"]["InstalledPackage"][];
+            /** @description Each version of an offered update that closes a Finding of the vulnerability. Empty when no update closes one. `null` when nobody knows it: the Agent does not know the updates, or the fix is `available` without an update, for example because a newer kernel is installed. */
+            offered_versions: string[] | null;
+        };
+        VulnerabilityChanges: {
+            changes: components["schemas"]["VulnerabilityChange"][];
+            /**
+             * Format: uuid
+             * @description The `cursor` of the next page. `null` on the last page.
+             */
+            next_cursor: string | null;
+        };
+        VulnerabilityChange: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            machine_id: string;
+            /** @description The host name that the Agent sent. Show it only as text. */
+            machine_name: string;
+            is_machine_removed: boolean;
+            source_package: string;
+            /**
+             * @description `null` for a Finding that is new.
+             * @enum {string|null}
+             */
+            old_state: "open" | null;
+            /**
+             * @description `null` when a match did not find it any more. This does not say that it is fixed.
+             * @enum {string|null}
+             */
+            new_state: "open" | null;
+            /**
+             * @description `outside_infra`: Infra did not start the change: the Machine joined, or somebody changed its packages. `new_data`: new Vulnerability Data.
+             * @enum {string}
+             */
+            cause: "outside_infra" | "new_data";
+            /**
+             * Format: date-time
+             * @description When the source published the new data. `null` with each other cause.
+             */
+            data_published_at: string | null;
+            /**
+             * Format: date-time
+             * @description In UTC with microseconds, by the clock of the database.
+             */
+            changed_at: string;
         };
         InstalledPackage: {
             name: string;
@@ -1654,6 +1790,134 @@ export interface operations {
             401: components["responses"]["SignedOut"];
             403: components["responses"]["Forbidden"];
             /** @description `not_found`: no Machine has this vulnerability, or the ID has other signs than an ID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getVulnerabilityDescription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The CVE, or the advisory of the vendor when it names none. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The description. Show it only as text. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VulnerabilityDescription"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            /** @description `not_found`: the ID has other signs than an ID, or more than 100. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_ready`: the database does not answer, Infra has no usable data, or Grype failed or is slow. Then the next request often finds the answer. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listVulnerabilityMachines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The CVE, or the advisory of the vendor when it names none. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One row for each Machine, by the name and then by the ID, without pages. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VulnerabilityMachines"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            /** @description `not_found`: no Machine has this vulnerability, or the ID has other signs than an ID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listVulnerabilityChanges: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. Without it, the page has the newest changes. Another parameter is refused. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The CVE, or the advisory of the vendor when it names none. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of changes. Without a change, the list is empty. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VulnerabilityChanges"];
+                };
+            };
+            /** @description `invalid_request`: a parameter is unknown or not readable, or the cursor is the ID of no change of this vulnerability. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            /** @description `not_found`: the ID has other signs than an ID, or more than 100. */
             404: {
                 headers: {
                     [name: string]: unknown;

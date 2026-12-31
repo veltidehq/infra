@@ -1,9 +1,10 @@
 //! The Vulnerability Data: a check of its source each hour, the one activation, the program Grype, the vulnerabilities of each
-//! distinct package, and the answer for Settings.
+//! distinct package, the description of one, and the answer for Settings.
 
 mod answer;
 mod assessment;
 mod check;
+mod description;
 mod found;
 mod grype;
 mod listing;
@@ -30,14 +31,16 @@ use url::Url;
 
 use crate::history::Reason;
 use crate::outbound::{self, Outbound};
+use description::Descriptions;
 use matching::Matching;
 
 pub use assessment::{Assessment, PackageAnswer, source_in_data};
+pub use description::is_id;
 pub use found::{FixState, Severity, Vulnerability};
 pub use package::SourceInData;
 pub use program::{RUN_LIMITED, become_program};
 pub use vendor::Vendor;
-pub use versions::DataActivated;
+pub use versions::{DataActivated, publication_times};
 
 /// The settings of this module, which `main` checked.
 #[derive(Clone)]
@@ -60,6 +63,7 @@ pub struct VulnerabilityData {
     /// This program, which starts Grype with a limit for its memory.
     server: PathBuf,
     matching: Arc<Matching>,
+    descriptions: Arc<Descriptions>,
 }
 
 impl VulnerabilityData {
@@ -76,6 +80,7 @@ impl VulnerabilityData {
             settings,
             server,
             matching: Arc::default(),
+            descriptions: Arc::default(),
         })
     }
 }
@@ -96,6 +101,8 @@ pub enum Error {
     /// Something else on this Server.
     Failed(String),
     Database(String),
+    /// A question about an ID that no vulnerability can have.
+    NoId,
 }
 
 impl Error {
@@ -110,7 +117,7 @@ impl Error {
             Self::NoSpace => "no_space",
             Self::Unreachable => "unreachable",
             Self::AddressRefused => "address_refused",
-            Self::Failed(_) | Self::Database(_) => "failed",
+            Self::Failed(_) | Self::Database(_) | Self::NoId => "failed",
         }
     }
 }
@@ -128,6 +135,7 @@ impl fmt::Display for Error {
             Self::AddressRefused => outbound::Error::AddressRefused.fmt(formatter),
             Self::Failed(cause) => formatter.write_str(cause),
             Self::Database(cause) => write!(formatter, "the database failed: {cause}"),
+            Self::NoId => formatter.write_str("no vulnerability can have this ID"),
         }
     }
 }
@@ -171,14 +179,27 @@ impl From<riverqueue::Error> for Error {
     }
 }
 
-/// Only the question for Settings gives an answer to a browser, and only the database can fail there.
+/// Only for the questions of a browser: the one of Settings, and the one for a description.
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        tracing::warn!(cause = %self, "a request about the Vulnerability Data failed");
-        let code = "not_ready";
-        let message = "The database does not answer.";
+        let (status, code, message) = match self {
+            Self::NoId => (
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "No vulnerability can have this ID.",
+            ),
+            _ => {
+                tracing::warn!(cause = %self, "a request about the Vulnerability Data failed");
+                let message = if matches!(self, Self::Database(_)) {
+                    "The database does not answer."
+                } else {
+                    "The Vulnerability Data gives no answer now."
+                };
+                (StatusCode::SERVICE_UNAVAILABLE, "not_ready", message)
+            }
+        };
         let body = json!({"error": {"code": code, "message": message, "details": {}}});
-        let mut response = (StatusCode::SERVICE_UNAVAILABLE, Json(body)).into_response();
+        let mut response = (status, Json(body)).into_response();
         response.extensions_mut().insert(Reason {
             code,
             is_counted_attempt: false,
@@ -190,13 +211,20 @@ impl IntoResponse for Error {
 /// The operations of this module below `/api/v1`. `httpapi` closes each one that its list does not open.
 pub fn api_routes(data: VulnerabilityData) -> Router<PgPool> {
     // NOTE: not an `Extension`, which CodeQL takes for a value of the browser, and then each path of the folder too.
-    let read = async move || answer::vulnerability_data(&data).await;
-    Router::new().route("/vulnerability-data", get(read))
+    let of_settings = data.clone();
+    let read = async move || answer::vulnerability_data(&of_settings).await;
+    let describe = async move |id| description::description(&data, id).await;
+    Router::new()
+        .route("/vulnerability-data", get(read))
+        .route("/vulnerabilities/{id}/description", get(describe))
 }
 
 /// Each value of each answer for a schema of the contract, for the test that compares the two.
 #[cfg(test)]
-pub use answer::answer_examples;
+pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
+    let of_settings = answer::answer_examples().into_iter();
+    of_settings.chain(description::answer_examples()).collect()
+}
 
 #[cfg(test)]
 mod tests {

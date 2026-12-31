@@ -1,9 +1,7 @@
-<!-- The detail of one CVE. Another CVE is another page, so that no fact of the one before stays. -->
+<!-- The tab Overview of a CVE. -->
 <script lang="ts">
 	import { page } from '$app/state';
-	import Vulnerability from './Vulnerability.svelte';
+	import Overview from './Overview.svelte';
 </script>
 
-{#key page.params.id}
-	<Vulnerability id={page.params.id ?? ''} />
-{/key}
+<Overview id={page.params.id ?? ''} />

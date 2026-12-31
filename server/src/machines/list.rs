@@ -1,5 +1,7 @@
 //! Which Machines Infra knows: the question for one, and the list, the first that joined first, with those that do not report, whose Agent is revoked, whose identity two Agents use, or that are possibly a new installation of an older one. Version 1 is for 1,000 Machines, so it has no pages.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
@@ -45,6 +47,9 @@ const IS_KNOWN: &str =
 
 const NAMES: &str = "SELECT id, name FROM machines.machines WHERE removed_at IS NULL ORDER BY id";
 
+const NAMES_OF_ANY: &str =
+    "SELECT id, name, removed_at IS NOT NULL FROM machines.machines WHERE id = ANY ($1)";
+
 const RECORD_REPORT: &str =
     "UPDATE machines.machines SET last_reported_at = $2::timestamptz WHERE id = $1";
 
@@ -82,6 +87,27 @@ pub async fn is_known(database: impl PgExecutor<'_>, id: Uuid) -> Result<bool, E
 pub async fn names(database: impl PgExecutor<'_>) -> Result<Vec<(Uuid, String)>, Error> {
     let names = sqlx::query_as(NAMES);
     in_time(async { Ok(names.fetch_all(database).await?) }).await
+}
+
+/// A Machine that Infra has or had.
+pub struct NameOfAny {
+    pub name: String,
+    pub is_removed: bool,
+}
+
+/// The names of these Machines, also of the ones that somebody removed, for what Infra recorded about them.
+/// NOTE: the caller has the scope of the person. Now the only one is all Machines.
+pub async fn names_of_any(
+    database: impl PgExecutor<'_>,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, NameOfAny>, Error> {
+    let names = sqlx::query_as(NAMES_OF_ANY).bind(ids);
+    let names: Vec<(Uuid, String, bool)> =
+        in_time(async { Ok(names.fetch_all(database).await?) }).await?;
+    let names = names
+        .into_iter()
+        .map(|(id, name, is_removed)| (id, NameOfAny { name, is_removed }));
+    Ok(names.collect())
 }
 
 /// `reported_at` is a time as PostgreSQL writes it. NOTE: only `inventory::save` calls this, in the transaction of the report.

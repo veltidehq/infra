@@ -75,6 +75,9 @@ impl Site {
             &format!("{by_cve}?group=medium&source_package=linux"),
             "/api/v1/findings/by-machine",
             "/api/v1/vulnerabilities/CVE-2024-53104",
+            "/api/v1/vulnerabilities/CVE-2024-53104/machines",
+            "/api/v1/vulnerabilities/CVE-2024-53104/changes",
+            "/api/v1/vulnerabilities/CVE-2024-53104/description",
         ] {
             let (time, length) = self.time_of(path).await?;
             println!("{path}: {time:?}, {length} bytes");

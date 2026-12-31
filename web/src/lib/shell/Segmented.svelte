@@ -18,7 +18,7 @@
 	aria-labelledby={isTitleHidden ? undefined : titleId}
 	aria-label={isTitleHidden ? title : undefined}
 	class={[
-		'inline-flex gap-1 rounded-md border border-rule bg-canvas p-[3px]',
+		'inline-flex max-w-full flex-wrap gap-1 rounded-md border border-rule bg-canvas p-[3px]',
 		!isTitleHidden && 'mt-3'
 	]}
 >

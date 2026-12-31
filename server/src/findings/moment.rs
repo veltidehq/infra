@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::Error;
@@ -57,6 +57,16 @@ pub struct Moment {
 }
 
 impl Moment {
+    /// The number of an ID in the lists. `None` for one that Infra never found.
+    pub fn number_of(&self, id: &str) -> Option<u32> {
+        let number = self.ids.iter().position(|one| **one == *id);
+        number.and_then(|number| u32::try_from(number).ok())
+    }
+
+    pub fn name_of(&self, source: u32) -> &str {
+        self.sources.get(source as usize).map_or("", String::as_str)
+    }
+
     /// The Machines with this value of the filter. An unknown one has none.
     pub fn with_system(&self, id: &str) -> MachineSet {
         self.with_release(|release| filter_id(release) == id)
@@ -75,11 +85,20 @@ impl Moment {
         search: Option<&str>,
     ) -> Result<Self, Error> {
         let mut moment = pool.begin_with(ONE_MOMENT).await?;
-        let known = machines::names(&mut *moment).await?;
+        Self::read_in(&mut moment, lists, search).await
+    }
+
+    /// The same for a caller that has more questions about this moment. `connection` has a transaction of `ONE_MOMENT`.
+    pub async fn read_in(
+        connection: &mut PgConnection,
+        lists: &ShortLists,
+        search: Option<&str>,
+    ) -> Result<Self, Error> {
+        let known = machines::names(&mut *connection).await?;
         let known_ids: Vec<_> = known.iter().map(|(id, _)| *id).collect();
         let evaluations = sqlx::query_as(EVALUATIONS).bind(&known_ids);
         let evaluations: Vec<(Uuid, String, Option<String>, Option<String>)> =
-            evaluations.fetch_all(&mut *moment).await?;
+            evaluations.fetch_all(&mut *connection).await?;
         type Row = (i64, String, bool, Vec<Uuid>);
         let rows = match search {
             None => sqlx::query_as(PAIRS).bind(&known_ids),
@@ -87,10 +106,9 @@ impl Moment {
                 .bind(&known_ids)
                 .bind(search),
         };
-        let rows: Vec<Row> = rows.fetch_all(&mut *moment).await?;
+        let rows: Vec<Row> = rows.fetch_all(&mut *connection).await?;
         let used: BTreeSet<_> = rows.iter().map(|(list, ..)| *list).collect();
-        let (lists, ids) = lists.load(&mut moment, &used).await?;
-        drop(moment);
+        let (lists, ids) = lists.load(connection, &used).await?;
 
         let is_not_assessed = |state: &str| ["no_data", "no_packages"].contains(&state);
         let not_assessed = evaluations.iter().filter(|one| is_not_assessed(&one.1));
@@ -113,6 +131,7 @@ impl Moment {
             let machines = machines.iter().filter_map(|id| places.get(id).copied());
             Some(Pair {
                 source: *numbers.get(source)?,
+                list_id: *list,
                 list: Arc::clone(lists.get(list)?),
                 is_found: *is_found,
                 machines: machines.collect(),

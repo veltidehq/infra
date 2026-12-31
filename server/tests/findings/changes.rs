@@ -171,6 +171,15 @@ async fn container_new_data_is_the_cause_of_its_changes() -> TestResult {
         let first = site.read(*id, FIRST_PAGE).await?;
         assert_eq!(first["findings"][0]["open_since"], date);
     }
+    // The page of the CVE names the data that ended it, also when no Machine has it any more.
+    let published = newer.published_at.strftime("%Y-%m-%dT%H:%M:%S.000000Z");
+    let ended = format!("planted linux: open to nothing, new_data of {published}");
+    let came = "planted linux: nothing to open, outside_infra".to_owned();
+    let expected = [ended.clone(), ended, came.clone(), came];
+    assert_eq!(site.changes_of("CVE-2024-27394").await?, expected);
+    let came = format!("planted linux: nothing to open, new_data of {published}");
+    let expected = [came.clone(), came];
+    assert_eq!(site.changes_of("CVE-2099-27394").await?, expected);
     assert_eq!(site.infra.database.number(LISTS_WITHOUT_A_NAME).await?, 0);
     // Each list that a change or a Machine names is still there.
     assert_eq!(site.infra.database.number(LISTS).await?, 4);

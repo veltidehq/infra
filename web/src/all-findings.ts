@@ -19,9 +19,11 @@ import {
 	rowsOf,
 	unique
 } from './listed-findings';
+import { type Change, type Description, affectedOf, pageOfChanges } from './one-vulnerability';
 import { done, refusals } from './server-answers';
 
 export { type Known, assessed, known, many } from './listed-findings';
+export { change } from './one-vulnerability';
 
 type Schemas = components['schemas'];
 type Session = Schemas['Session'];
@@ -67,20 +69,53 @@ export class PretendAllFindings {
 	answer: Answer | undefined;
 	openedAnswer: Answer | undefined;
 	detailAnswer: Answer | undefined;
+	/** The same for the parts of a detail. */
+	descriptionAnswer: Answer | undefined;
+	affectedAnswer: Answer | undefined;
+	changesAnswer: Answer | undefined;
+	/** What the data says about each CVE. */
+	description: Description | null = {
+		text: 'A flaw in a library.',
+		source: 'nvd',
+		is_shortened: false
+	};
+	/** The changes of each CVE, the newest first. */
+	changes: Change[] = [];
 
 	handle(route: Route, session: Session | undefined): Promise<void> {
 		const { pathname, searchParams } = new URL(route.request().url());
-		const kind = decodeURIComponent(pathname.split('/').at(-1) ?? '');
-		this.asked.push(`${kind}?${searchParams}`);
-		const isList = pathname.includes('/findings/');
+		const [, , , group, kind = '', part = ''] = pathname.split('/').map(decodeURIComponent);
+		this.asked.push(`${kind}${part && `/${part}`}?${searchParams}`);
+		const isList = group === 'findings';
 		const isOpened = searchParams.has('source_package');
-		const planted = isList ? (isOpened ? this.openedAnswer : this.answer) : this.detailAnswer;
+		const ofParts: Record<string, Answer | undefined> = {
+			description: this.descriptionAnswer,
+			machines: this.affectedAnswer,
+			changes: this.changesAnswer,
+			'': this.detailAnswer
+		};
+		const planted = isList ? (isOpened ? this.openedAnswer : this.answer) : ofParts[part];
 		if (planted) return planted(route);
 		if (!session) return refuse(refusals.signedOut)(route);
 		// Each Role has the permission `view`, and without a Role there is none.
 		if (!session.roles.length) return refuse(refusals.forbidden)(route);
 		const good = (status: number, json: unknown) =>
 			route.fulfill({ status, json, headers: { 'cache-control': 'no-store' } });
+		if (part === 'description')
+			return good(done['GET /api/v1/vulnerabilities/{id}/description'], {
+				description: this.description
+			} satisfies Schemas['VulnerabilityDescription']);
+		if (part === 'changes') {
+			const json = pageOfChanges(this.changes, searchParams);
+			if (!json) return refuse(refusals.invalidRequest)(route);
+			return good(done['GET /api/v1/vulnerabilities/{id}/changes'], json);
+		}
+		if (part === 'machines') {
+			const machines = affectedOf(kind, this.findings, this.machines);
+			if (!machines.length) return refuse(refusals.noVulnerability)(route);
+			const json = { machines } satisfies Schemas['VulnerabilityMachines'];
+			return good(done['GET /api/v1/vulnerabilities/{id}/machines'], json);
+		}
 		if (!isList) {
 			const json = this.#detail(kind);
 			if (!json) return refuse(refusals.noVulnerability)(route);

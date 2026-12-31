@@ -8,7 +8,10 @@ import {
 	isFindingsByVulnerability,
 	isMachineFindings,
 	isMachineUpdates,
-	isVulnerabilityDetail
+	isVulnerabilityChanges,
+	isVulnerabilityDescription,
+	isVulnerabilityDetail,
+	isVulnerabilityMachines
 } from './finding-checks.js';
 import type { components, paths } from './generated/schema.js';
 
@@ -35,6 +38,12 @@ export type FindingsByVulnerability = components['schemas']['FindingsByVulnerabi
 export type FindingsByMachine = components['schemas']['FindingsByMachine'];
 export type VulnerabilityRow = components['schemas']['VulnerabilityRow'];
 export type VulnerabilityDetail = components['schemas']['VulnerabilityDetail'];
+/** NOTE: its text is from the internet, so show it only as text. */
+export type VulnerabilityDescription = components['schemas']['VulnerabilityDescription'];
+export type VulnerabilityMachines = components['schemas']['VulnerabilityMachines'];
+export type AffectedMachine = components['schemas']['AffectedMachine'];
+export type VulnerabilityChanges = components['schemas']['VulnerabilityChanges'];
+export type VulnerabilityChange = components['schemas']['VulnerabilityChange'];
 export type Fixes = components['schemas']['Fixes'];
 export type FindingQuestion = NonNullable<
 	paths['/api/v1/findings/by-vulnerability']['get']['parameters']['query']
@@ -360,6 +369,34 @@ export function getVulnerability(id: string): Promise<Answer<VulnerabilityDetail
 	return ask(
 		(signal) => client.GET('/api/v1/vulnerabilities/{id}', { params, signal }),
 		isVulnerabilityDetail
+	);
+}
+
+export function getVulnerabilityDescription(id: string): Promise<Answer<VulnerabilityDescription>> {
+	const params = { path: { id } };
+	return ask(
+		(signal) => client.GET('/api/v1/vulnerabilities/{id}/description', { params, signal }),
+		isVulnerabilityDescription
+	);
+}
+
+export function getVulnerabilityMachines(id: string): Promise<Answer<VulnerabilityMachines>> {
+	const params = { path: { id } };
+	return ask(
+		(signal) => client.GET('/api/v1/vulnerabilities/{id}/machines', { params, signal }),
+		isVulnerabilityMachines
+	);
+}
+
+/** The changes after the one with the ID `cursor`. `null` asks for the newest ones. */
+export function getVulnerabilityChanges(
+	id: string,
+	cursor: string | null
+): Promise<Answer<VulnerabilityChanges>> {
+	const params = { path: { id }, query: withCursor(cursor) };
+	return ask(
+		(signal) => client.GET('/api/v1/vulnerabilities/{id}/changes', { params, signal }),
+		isVulnerabilityChanges
 	);
 }
 

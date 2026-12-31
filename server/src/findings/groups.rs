@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Error;
 use super::evaluate::{Finding, Findings, OfSource};
-use crate::vulndata::Severity;
+use crate::vulndata::{Severity, is_id};
 
 /// A package with more Findings than this in one group is one row, which opens pages of them.
 pub const MOST_ROWS: usize = 10;
@@ -90,12 +90,6 @@ pub fn groups(findings: &Findings) -> Vec<OfGroup<'_>> {
         OfGroup { group, packages }
     });
     groups.collect()
-}
-
-/// Whether each sign can be in the ID of a CVE or of an advisory.
-pub fn is_id(text: &str) -> bool {
-    let is_sign = |sign: char| sign.is_ascii_alphanumeric() || "-:._".contains(sign);
-    !text.is_empty() && text.chars().all(is_sign)
 }
 
 /// The last Finding of the page before: the number of its severity, and its ID.

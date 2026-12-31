@@ -1,5 +1,5 @@
-//! The three uses of Grype: unpack the data, prove with a package of known vulnerabilities that it finds them, and find the
-//! vulnerabilities of packages.
+//! The four uses of Grype: unpack the data, prove with a package of known vulnerabilities that it finds them, find the
+//! vulnerabilities of packages, and describe one vulnerability.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,11 @@ const MATCH_LIMITS: Limits = Limits {
     time: Duration::from_secs(5 * 60),
     memory: MEMORY,
     output: 64 << 20,
+};
+const DESCRIBE_LIMITS: Limits = Limits {
+    time: Duration::from_secs(60),
+    memory: MEMORY,
+    output: 8 << 20,
 };
 /// A package of Ubuntu 24.04 whose fixes are published, so data without a vulnerability for it is useless.
 const VULNERABLE: &str = "pkg:deb/ubuntu/openssl@3.0.13-0ubuntu3?arch=amd64&distro=ubuntu-24.04\n";
@@ -115,6 +120,13 @@ impl Grype<'_> {
             is_ended: is_release_ended,
             packages: has_data.then_some(of_these),
         })
+    }
+
+    /// Gives JSON with an entry for each provider that knows the ID, or an empty list.
+    /// NOTE: no `--provider`, because Grype fails for one that the data does not have.
+    pub async fn describe(&self, id: &str) -> Result<Vec<u8>, Error> {
+        let arguments = ["db", "search", "vuln", "--output", "json", "--", id];
+        self.run(&arguments.map(OsStr::new), DESCRIBE_LIMITS).await
     }
 
     async fn run(&self, arguments: &[&OsStr], limits: Limits) -> Result<Vec<u8>, Error> {

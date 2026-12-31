@@ -1,7 +1,7 @@
-// Browser tests: the detail of one CVE with the word of each vendor.
+// Browser tests: the Overview of one CVE: its description, the word of each vendor, where the fix is, and its first Machines.
 import type { Page } from '@playwright/test';
 import { assessed, known } from './all-findings';
-import { type Server, answers, expect, expectSeen, test } from './built-interface';
+import { type Server, answers, expect, expectSeen, hold, test } from './built-interface';
 import { NOW } from './join-proofs';
 import { letTimePass } from './machines';
 
@@ -12,6 +12,12 @@ const title = (page: Page, name: string) =>
 	detail(page).getByRole('heading', { level: 2, name, exact: true });
 const vendors = (page: Page) =>
 	detail(page).getByRole('list', { name: 'Severity for each vendor' }).getByRole('listitem');
+const tab = (page: Page, name: string) =>
+	detail(page)
+		.getByRole('navigation', { name: 'Parts of this vulnerability' })
+		.getByRole('link', { name, exact: true });
+const firstMachines = (page: Page) =>
+	detail(page).getByRole('list', { name: 'Machines' }).getByRole('listitem');
 
 function plant(server: Server) {
 	server.allFindings.machines = [
@@ -52,25 +58,154 @@ test('the row has the highest severity, and the detail names each vendor', async
 	await expect(facts).toContainText('9.8');
 	await expect(facts).toContainText('Update available · 1 blocked by a hold');
 	await expect(facts).toContainText('4 Machines');
+	await expect(facts).toContainText('4 Machines, first on 23 Dec');
 	await expectSeen(detail(page).getByText('Actively exploited', { exact: true }));
+	await expectSeen(detail(page).getByText('KEV', { exact: true }));
 
 	// Only the Machines of this CVE, and not the ones of CVE-12.
-	await detail(page).getByRole('link', { name: 'Show its Machines' }).click();
-	await expect(page).toHaveURL('/findings?by=machine&q=CVE-1');
-	await expect(rows(page)).toHaveCount(4);
-	await expect(rows(page).first()).toContainText('1 Finding');
+	await expect(tab(page, 'Machines, 4')).toBeVisible();
+	await tab(page, 'Machines, 4').click();
+	await expect(page).toHaveURL('/findings/CVE-1/machines?exploited=yes');
+	await expect(detail(page).getByRole('rowheader')).toHaveCount(4);
+});
+
+test('the address opens the same tab for another person, and a filter of the list keeps it', async ({
+	page,
+	server
+}) => {
+	plant(server);
+	await page.goto('/findings/CVE-1/machines');
+	await expect(tab(page, 'Machines, 4')).toHaveAttribute('aria-current', 'page');
+	await list(page).getByLabel('Severity').selectOption('low');
+	await expect(page).toHaveURL('/findings/CVE-1/machines?severity=low');
+	await expect(rows(page)).toHaveCount(1 + 1);
+	await expect(detail(page).getByRole('rowheader')).toHaveCount(4);
+	await tab(page, 'History').click();
+	await expect(page).toHaveURL('/findings/CVE-1/history?severity=low');
+	await expect(tab(page, 'History')).toBeFocused();
+	// Another CVE opens with its Overview.
+	await rows(page)
+		.getByRole('link', { name: /CVE-12/ })
+		.click();
+	await expect(page).toHaveURL('/findings/CVE-12?severity=low');
+	await expect(tab(page, 'Overview')).toHaveAttribute('aria-current', 'page');
+});
+
+test('the description names its source, and a long one opens with a button', async ({
+	page,
+	server
+}) => {
+	plant(server);
+	const text = `In the Linux kernel:\n\n<b>media</b>: ${'a long word '.repeat(80)}the end`;
+	server.allFindings.description = { text, source: 'red_hat', is_shortened: true };
+	await page.goto('/findings/CVE-1');
+	const shown = detail(page).getByText('In the Linux kernel:');
+	// It is text and never a part of the page.
+	await expect(shown).toContainText('<b>media</b>');
+	await expect(shown).not.toContainText('the end');
+	await expect(shown).toHaveCSS('white-space', 'pre-line');
+	await expectSeen(detail(page).getByText('From Red Hat. The text goes on there.'));
+	const button = detail(page).getByRole('button', { name: 'Show all' });
+	await expect(button).toHaveAttribute('aria-expanded', 'false');
+	await button.click();
+	await expect(shown).toContainText('the end');
+	const less = detail(page).getByRole('button', { name: 'Show less' });
+	await expect(less).toHaveAttribute('aria-expanded', 'true');
+	await expect(less).toBeFocused();
+});
+
+test('a description that is late, missing or away never stops the other facts', async ({
+	page,
+	server
+}) => {
+	plant(server);
+	const late = hold(answers.databaseDown);
+	server.allFindings.descriptionAnswer = late.answer;
+	await page.goto('/findings/CVE-1');
+	await expect(vendors(page)).toHaveCount(3);
+	await expect(firstMachines(page)).toHaveCount(4);
+	late.release();
+	await expect(detail(page).getByRole('alert')).toHaveText('Infra cannot show the description.');
+	server.allFindings.descriptionAnswer = undefined;
+	server.allFindings.description = null;
+	await detail(page).getByRole('button', { name: 'Try again' }).click();
+	await expectSeen(detail(page).getByText('The Vulnerability Data does not describe it.'));
+	await expect(title(page, 'CVE-1')).toBeFocused();
+	await expect(vendors(page)).toHaveCount(3);
+});
+
+test('the first Machines are beside the facts, with all, the ones to update and the others', async ({
+	page,
+	server
+}) => {
+	const names = Array.from({ length: 7 }, (_, place) => `web-0${place + 1}`);
+	server.allFindings.machines = names.map((name) => assessed(name));
+	server.allFindings.findings = [
+		known('CVE-1', { on: names.slice(1) }),
+		known('CVE-1', { on: ['web-01'], fix: 'held' })
+	];
+	await page.goto('/findings/CVE-1?severity=high');
+	await expectSeen(
+		detail(page).getByText('7 Machines have it. An update is available for 6.', { exact: true })
+	);
+	await expect(firstMachines(page)).toHaveCount(5);
+	await expect(firstMachines(page).first()).toHaveText(
+		/^web-01\s+Ubuntu 24\.04 · Blocked by a hold on the Machine$/
+	);
+	const place = async (name: string) =>
+		(await detail(page).getByRole('heading', { level: 3, name }).boundingBox())!;
+	const facts = (await detail(page).locator('dl').boundingBox())!;
+	expect((await place('Machines')).x).toBeGreaterThan(facts.x + facts.width);
+	await detail(page).getByRole('button', { name: 'Can update' }).click();
+	await expect(firstMachines(page).first()).toContainText('web-02');
+	await detail(page).getByRole('button', { name: 'Others' }).click();
+	await expect(firstMachines(page)).toHaveText([/^web-01/]);
+	server.allFindings.findings.pop();
+	await page.reload();
+	await detail(page).getByRole('button', { name: 'Others' }).click();
+	await expectSeen(detail(page).getByText('An update is available for each Machine.'));
+
+	// In a narrow detail, they are below the facts.
+	await page.setViewportSize({ width: 1024, height: 900 });
+	const vendorsBox = await place('Severity for each vendor');
+	expect((await place('Machines')).y).toBeGreaterThan(vendorsBox.y);
+	await detail(page).getByRole('link', { name: 'See all 6' }).click();
+	await expect(page).toHaveURL('/findings/CVE-1/machines?severity=high');
+});
+
+test('the Machines have their own "Try again"', async ({ page, server }) => {
+	plant(server);
+	server.allFindings.affectedAnswer = answers.databaseDown;
+	await page.goto('/findings/CVE-1');
+	await expect(vendors(page)).toHaveCount(3);
+	await expect(detail(page).getByRole('alert')).toHaveText('Infra cannot show the Machines.');
+	// Without them, the number is there and the day is not.
+	await expect(detail(page).locator('dl')).toContainText(/Found on\s*4 Machines$/);
+	server.allFindings.affectedAnswer = undefined;
+	await detail(page).getByRole('button', { name: 'Try again' }).click();
+	await expect(firstMachines(page)).toHaveCount(4);
+	await expect(title(page, 'CVE-1')).toBeFocused();
 });
 
 test('a CVE that no Machine has says so, and the list stays', async ({ page, server }) => {
 	plant(server);
 	await page.goto('/findings/CVE-3');
 	await expectSeen(title(page, 'Infra did not find this.'));
+	await expectSeen(detail(page).getByText('No Machine has this vulnerability now.'));
 	await expect(rows(page)).toHaveCount(2);
+	await tab(page, 'Machines').click();
+	await expectSeen(detail(page).getByText('No Machine has this vulnerability now.'));
+	// Its changes are still there, so the page about them has its name.
+	await tab(page, 'History').click();
+	await expectSeen(title(page, 'CVE-3'));
+	await expectSeen(detail(page).getByText('Infra has no change of this vulnerability.'));
+	await expect(tab(page, 'History')).toBeFocused();
 	await rows(page)
 		.getByRole('link', { name: /CVE-12/ })
 		.click();
 	await expectSeen(title(page, 'CVE-12'));
 	await expect(detail(page).getByText('CVSS')).toHaveCount(0);
+	await page.goBack();
 	await page.goBack();
 	await expectSeen(title(page, 'Infra did not find this.'));
 });

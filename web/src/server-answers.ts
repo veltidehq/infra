@@ -20,8 +20,13 @@ const UPDATE_PAGE = 'GET /api/v1/machines/{id}/updates/findings';
 const BY_VULNERABILITY = 'GET /api/v1/findings/by-vulnerability';
 const BY_MACHINE = 'GET /api/v1/findings/by-machine';
 const VULNERABILITY = 'GET /api/v1/vulnerabilities/{id}';
+const DESCRIPTION = 'GET /api/v1/vulnerabilities/{id}/description';
+const AFFECTED = 'GET /api/v1/vulnerabilities/{id}/machines';
+const CHANGES_OF_ONE = 'GET /api/v1/vulnerabilities/{id}/changes';
+/** What the tabs of one CVE ask for. */
+const ONE = [VULNERABILITY, DESCRIPTION, AFFECTED, CHANGES_OF_ONE];
 /** What the page Findings asks for. The badge asks for the first one. */
-const BROWSE = [BY_VULNERABILITY, BY_MACHINE, VULNERABILITY];
+const BROWSE = [BY_VULNERABILITY, BY_MACHINE, ...ONE];
 /** What the tabs of one Machine ask for. */
 const TABS = [INVENTORY, FINDINGS, FINDING_PAGE, UPDATES, UPDATE_PAGE];
 const REVOKE = 'DELETE /api/v1/machines/{id}/identity';
@@ -51,6 +56,9 @@ export const done = {
 	[BY_VULNERABILITY]: 200,
 	[BY_MACHINE]: 200,
 	[VULNERABILITY]: 200,
+	[DESCRIPTION]: 200,
+	[AFFECTED]: 200,
+	[CHANGES_OF_ONE]: 200,
 	[REVOKE]: 204,
 	[REMOVE]: 204,
 	[YES]: 204,
@@ -84,14 +92,18 @@ export const refusals = {
 	signInRefused: { status: 401, code: 'sign_in_refused', from: [SIGN_IN] },
 	tooManyAttempts: { status: 429, code: 'too_many_attempts', from: [SIGN_IN] },
 	wrongOrigin: { status: 403, code: 'wrong_origin', from: [SIGN_IN] },
-	invalidRequest: { status: 400, code: 'invalid_request', from: [SIGN_IN, HISTORY, CREATE_PROOF] },
+	invalidRequest: {
+		status: 400,
+		code: 'invalid_request',
+		from: [SIGN_IN, HISTORY, CREATE_PROOF, CHANGES_OF_ONE]
+	},
 	forbidden: {
 		status: 403,
 		code: 'forbidden',
 		from: [DATA, ...JOINING, MACHINES, ...BROWSE, ...TABS, ...CHANGES]
 	},
 	invalidFilter: { status: 400, code: 'invalid_request', from: [BY_VULNERABILITY, BY_MACHINE] },
-	noVulnerability: { status: 404, code: 'not_found', from: [VULNERABILITY] },
+	noVulnerability: { status: 404, code: 'not_found', from: ONE },
 	noMachine: { status: 404, code: 'not_found', from: [...TABS, ...CHANGES] },
 	notOpen: { status: 409, code: 'replacement_not_open', from: [YES] },
 	signInTooOld: { status: 403, code: 'sign_in_too_old', from: [CREATE_PROOF, WITHDRAW_PROOF] },

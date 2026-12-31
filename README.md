@@ -238,7 +238,7 @@ The page of a Machine has the tabs Overview, Findings and Updates. After each ma
 - **Not assessed:** a Machine without one assessed package is in the group Not assessed of the page Machines, and its page says "Its vulnerabilities are unknown, not absent." The Overview counts the packages that are not assessed, with each reason.
 - **Ended releases:** "This release gets no more security updates." comes from Grype and its data, for example for Debian 11. The list of the Machines says "Release ended". It is not there when a package of the Machine comes from a channel with extended updates, for example Ubuntu Pro. It is as old as the last match.
 - **Updates:** each version that the package sources offer, with its hold and the Findings that it fixes. A Finding does not count when another package has it too and has no fix. The update for the most serious Finding is first. An update from somebody else than the vendor is not assessed.
-- **What Infra keeps:** one change for each group of Findings that came or went together, with its cause: a change on the Machine, or new Vulnerability Data. The database refuses to change or delete it. No page shows these changes yet, and the History has no entry for a Finding.
+- **What Infra keeps:** one change for each group of Findings that came or went together, with its cause: a change on the Machine, or new Vulnerability Data. The database refuses to change or delete it. [The page of a CVE](#one-cve) shows them, and the page History has no entry for a Finding.
 - **Space in the database:** about 80 MB for 1,000 test Machines with 11.6 million Findings, most of them of kernels. Machines with the same packages share one list. The saved changes only grow.
 
 ### Findings of all Machines
@@ -248,10 +248,20 @@ The page Findings shows all open Findings in one list, by CVE or by Machine. The
 - **By CVE:** each CVE is one row, also with several packages or vendors. It has the highest severity of its Machines, the next step for most of them, and the number of its Machines. The actively exploited ones are first, then the severity, then the number of Machines decides. A package with more than 10 CVEs in one group is one row that opens them.
 - **By Machine:** the Machine with the most critical or actively exploited Findings is first, and then the number of all its Findings decides. A row opens its Findings.
 - **The filters:** state, severity, actively exploited, system, and a search for a CVE or a package. They choose Findings before Infra joins them to rows, so each number and each severity counts only the Machines that fit. The search for a package takes the name of a source package or of an installed one, and shows each Finding of the source package. The whole ID of a CVE finds only this one. The address of the page has the filter.
-- **One CVE** shows the severity and the score of each vendor. For Rocky Linux and AlmaLinux, both come from Red Hat, because Grype compares them with its data.
+- **A row by CVE** opens [the page of the CVE](#one-cve) beside the list. A filter of the list does not change its numbers, and the address has the filter and the open tab.
 - **What is missing:** the page says how many Machines are not assessed or wait for their first match, and it warns when the Vulnerability Data is older than 7 days. Oracle Linux and Amazon Linux publish a vulnerability only with its fix, and the page says this too.
 - **An open list** asks again each minute. New numbers come in place, and rows move only after "Update the list".
 - **Limits:** the state has only Open now, and nobody can accept a risk yet. The Server calculates the list at each request and keeps a short copy of the lists in memory. With 1,000 test Machines and 11.6 million Findings, an answer needs about 0.1 s, and the first one after a start 0.5 s. If this first one needs more than 2 s, the page shows "Try again", and the next one is faster.
+
+### One CVE
+
+The page of a CVE has three tabs, each with its own address.
+
+- **Overview:** what the CVE is, its severity and score for each vendor, if somebody uses it, where its fix is, and its first Machines. For Rocky Linux and AlmaLinux, the severity and the score come from Red Hat, because Grype compares them with its data.
+- **The description** comes from the active Vulnerability Data, and the Server asks no other address for it: the text of the NVD, or else of Red Hat, Debian, Oracle, Amazon or Ubuntu. The page names the source. The Server starts Grype for it when somebody opens the CVE, one at a time, and keeps up to 1,000 texts in memory. This needs about 0.6 s, and more on a busy disk. After 4 s, or after a failure, the page says "Infra cannot show the description." with "Try again", and all other facts are there. A text ends after 4,000 signs, and then the page says so.
+- **Machines:** a table with one row for each Machine, also when it has the CVE in several source packages. The row then has all vulnerable versions, the earliest date and the worst word for the fix. The new version is the one of an offered update that closes a Finding. "None with the fix" means that no offered update closes one. "Not known" means that the Agent does not know the updates, or that the fix is there without an update, for example because a newer kernel is installed and does not run yet. Each header sorts the table. The order of the versions is only for reading, and never decides about a vulnerability.
+- **An open table** asks again each minute. New values come in place, and the rows change only after "Update the table".
+- **History:** each change of state that Infra saved for the CVE, the newest first, in pages of 25. It also has the changes of a removed Machine, and of a CVE that no Machine has now. The cause is "Outside Infra" or new Vulnerability Data with the day of its publication. "No longer found" does not say that the CVE is fixed. A change of the severity or of the fix is not there.
 
 ### The History
 

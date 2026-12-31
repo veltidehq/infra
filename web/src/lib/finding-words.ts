@@ -120,7 +120,7 @@ export const browseWords = {
 		count === 1 ? '1 needs attention' : `${countInWords(count)} need attention`,
 	detailTitle: 'What this page shows',
 	detail:
-		'Open a vulnerability to see the severity of each vendor, its next step and its Machines. A vulnerability needs attention when it is critical or actively exploited.',
+		'Open a vulnerability to see what it is, where its fix is, its Machines and its History. A vulnerability needs attention when it is critical or actively exploited.',
 	by: { label: 'Order the Findings', cve: 'By CVE', machine: 'By Machine' },
 	order: {
 		cve: 'Actively exploited first, then the severity, then the number of Machines.',
@@ -181,18 +181,6 @@ export const browseWords = {
 		page: (page: number, all: number) => `page ${countInWords(page)} of ${countInWords(all)}`,
 		previous: 'Previous page',
 		next: 'Next page'
-	},
-	one: {
-		notFound: 'Infra did not find this.',
-		notFoundDetail: 'No Machine has this vulnerability now.',
-		packages: 'Packages',
-		score: 'CVSS',
-		nextStep: 'Next step',
-		foundOn: 'Found on',
-		showMachines: 'Show its Machines',
-		vendors: 'Severity for each vendor',
-		noVendors: 'Infra does not know the systems of its Machines yet.',
-		failed: 'Infra cannot show this vulnerability.'
 	},
 	vendors: {
 		ubuntu: 'Ubuntu',

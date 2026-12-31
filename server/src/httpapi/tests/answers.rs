@@ -167,8 +167,13 @@ async fn each_answer_has_the_fields_of_its_schema() {
     let answers = errors.into_iter().chain(of_the_history);
     let answers = answers.chain(of_the_findings);
     let answers = answers.chain(of_the_inventory);
-    let of_the_data = vulndata::Error::Database("a cause for the log".to_owned());
-    let answers = answers.chain([of_the_data.into_response()]);
+    let of_the_data = [
+        vulndata::Error::Database("a cause for the log".to_owned()),
+        vulndata::Error::Failed("a cause for the log".to_owned()),
+        vulndata::Error::NoId,
+    ]
+    .map(vulndata::Error::into_response);
+    let answers = answers.chain(of_the_data);
     for answer in answers.chain(of_the_machines) {
         let (_, body) = read(answer).await;
         assert!(!body.contains("a cause for the log"), "{body}");

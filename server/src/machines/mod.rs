@@ -34,7 +34,7 @@ pub use client_certificate::{AgentName, ClientCertificate};
 pub use ended::{read_id, remove};
 pub use identity::ensure_identity;
 pub use join::join;
-pub use list::{Machine, is_known, list, names, record_report};
+pub use list::{Machine, NameOfAny, is_known, list, names, names_of_any, record_report};
 pub use presence::{keep as keep_presence, record as record_presence};
 pub use replacement::{Question, continue_record, question_of};
 pub use sessions::{Numbered, admit, open_session};

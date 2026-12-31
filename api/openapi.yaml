@@ -753,6 +753,142 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/vulnerabilities/{id}/description:
+    get:
+      operationId: getVulnerabilityDescription
+      summary: What one vulnerability is, in the words of the Vulnerability Data
+      description: >-
+        The Server reads it from the active data with Grype when somebody asks, and then keeps it in memory. It is public data, so it says
+        nothing about a Machine.
+      x-access:
+        permission: view
+        limited_to_machines: false
+        recent_sign_in: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The CVE, or the advisory of the vendor when it names none.
+          schema:
+            type: string
+            maxLength: 100
+      responses:
+        "200":
+          description: The description. Show it only as text.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VulnerabilityDescription"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`not_found`: the ID has other signs than an ID, or more than 100."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`not_ready`: the database does not answer, Infra has no usable data, or Grype failed or is slow. Then the next request often finds the answer."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/v1/vulnerabilities/{id}/machines:
+    get:
+      operationId: listVulnerabilityMachines
+      summary: Each Machine that has one vulnerability now
+      x-access:
+        permission: view
+        limited_to_machines: true
+        recent_sign_in: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The CVE, or the advisory of the vendor when it names none.
+          schema:
+            type: string
+            maxLength: 100
+      responses:
+        "200":
+          description: One row for each Machine, by the name and then by the ID, without pages.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VulnerabilityMachines"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`not_found`: no Machine has this vulnerability, or the ID has other signs than an ID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/vulnerabilities/{id}/changes:
+    get:
+      operationId: listVulnerabilityChanges
+      summary: Each saved change of the state of one vulnerability, the newest first
+      description: >-
+        At most 25 changes, also of a Machine that somebody removed and of a vulnerability that no Machine has now. Changes with the same
+        time are in the order of their IDs, the larger one first.
+      x-access:
+        permission: view
+        limited_to_machines: true
+        recent_sign_in: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The CVE, or the advisory of the vendor when it names none.
+          schema:
+            type: string
+            maxLength: 100
+        - name: cursor
+          in: query
+          description: The `next_cursor` of the page before. Without it, the page has the newest changes. Another parameter is refused.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: One page of changes. Without a change, the list is empty.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VulnerabilityChanges"
+        "400":
+          description: "`invalid_request`: a parameter is unknown or not readable, or the cursor is the ID of no change of this vulnerability."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`not_found`: the ID has other signs than an ID, or more than 100."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/join-proofs:
     get:
       operationId: listJoinProofs
@@ -1494,6 +1630,122 @@ components:
               machine_count:
                 type: integer
                 minimum: 1
+    VulnerabilityDescription:
+      type: object
+      required: [description]
+      properties:
+        description:
+          type: [object, "null"]
+          description: The text of the NVD, or else of the first vendor that has one. `null` when the data does not describe the vulnerability.
+          required: [text, source, is_shortened]
+          properties:
+            text:
+              type: string
+              description: Text from the internet with its line breaks, at most 4,000 signs. Show it only as text.
+            source:
+              type: string
+              enum: [nvd, red_hat, debian, oracle, amazon, ubuntu]
+            is_shortened:
+              type: boolean
+              description: Whether the text goes on in the data.
+    VulnerabilityMachines:
+      type: object
+      required: [machines]
+      properties:
+        machines:
+          type: array
+          items:
+            $ref: "#/components/schemas/AffectedMachine"
+    AffectedMachine:
+      type: object
+      description: One Machine with all its Findings of the vulnerability, also when it has it in several source packages.
+      required: [id, name, system, release, state, open_since, fix, installed, offered_versions]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: The host name that the Agent sent. Show it only as text.
+        system:
+          type: [string, "null"]
+          description: "`null` until the next evaluation of the Machine."
+        release:
+          type: [string, "null"]
+        state:
+          type: string
+          enum: [open]
+        open_since:
+          type: string
+          format: date-time
+          description: The earliest date of its Findings, in UTC with microseconds.
+        fix:
+          $ref: "#/components/schemas/FindingFix"
+        installed:
+          type: array
+          description: The installed packages that have the vulnerability.
+          items:
+            $ref: "#/components/schemas/InstalledPackage"
+        offered_versions:
+          type: [array, "null"]
+          description: >-
+            Each version of an offered update that closes a Finding of the vulnerability. Empty when no update closes one. `null` when nobody
+            knows it: the Agent does not know the updates, or the fix is `available` without an update, for example because a newer kernel is
+            installed.
+          items:
+            type: string
+    VulnerabilityChanges:
+      type: object
+      required: [changes, next_cursor]
+      properties:
+        changes:
+          type: array
+          items:
+            $ref: "#/components/schemas/VulnerabilityChange"
+        next_cursor:
+          type: [string, "null"]
+          format: uuid
+          description: The `cursor` of the next page. `null` on the last page.
+    VulnerabilityChange:
+      type: object
+      required:
+        [id, machine_id, machine_name, is_machine_removed, source_package, old_state, new_state, cause, data_published_at, changed_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        machine_id:
+          type: string
+          format: uuid
+        machine_name:
+          type: string
+          description: The host name that the Agent sent. Show it only as text.
+        is_machine_removed:
+          type: boolean
+        source_package:
+          type: string
+        old_state:
+          type: [string, "null"]
+          enum: [open, null]
+          description: "`null` for a Finding that is new."
+        new_state:
+          type: [string, "null"]
+          enum: [open, null]
+          description: "`null` when a match did not find it any more. This does not say that it is fixed."
+        cause:
+          type: string
+          enum: [outside_infra, new_data]
+          description: >-
+            `outside_infra`: Infra did not start the change: the Machine joined, or somebody changed its packages. `new_data`: new
+            Vulnerability Data.
+        data_published_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the source published the new data. `null` with each other cause.
+        changed_at:
+          type: string
+          format: date-time
+          description: In UTC with microseconds, by the clock of the database.
     InstalledPackage:
       type: object
       required: [name, version, architecture]

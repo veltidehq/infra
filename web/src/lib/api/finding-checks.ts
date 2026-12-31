@@ -48,6 +48,14 @@ const vendors: Record<Schemas['VulnerabilityDetail']['vendors'][number]['vendor'
 	oracle: true,
 	amazon: true
 };
+const sources: Record<
+	NonNullable<Schemas['VulnerabilityDescription']['description']>['source'],
+	true
+> = { nvd: true, ...vendors };
+const causes: Record<Schemas['VulnerabilityChange']['cause'], true> = {
+	outside_infra: true,
+	new_data: true
+};
 const missing: Record<NonNullable<Schemas['MachineUpdates']['missing']>, true> = {
 	failed: true,
 	no_package_lists: true,
@@ -187,3 +195,46 @@ export const isVulnerabilityDetail = (data: unknown): data is Schemas['Vulnerabi
 			isCount(one.machine_count),
 		data.vendors
 	);
+
+const isText = (data: unknown) => typeof data === 'string';
+
+export const isVulnerabilityDescription = (
+	data: unknown
+): data is Schemas['VulnerabilityDescription'] =>
+	isObject(data) &&
+	(data.description === null ||
+		(hasTexts(data.description, 'text') &&
+			isWordOf(sources, data.description.source) &&
+			typeof data.description.is_shortened === 'boolean'));
+
+export const isVulnerabilityMachines = (data: unknown): data is Schemas['VulnerabilityMachines'] =>
+	isObject(data) &&
+	isListOf(
+		(one) =>
+			hasTexts(one, 'id', 'name') &&
+			isTextOrNull(one.system) &&
+			isTextOrNull(one.release) &&
+			one.state === 'open' &&
+			isTime(one.open_since) &&
+			isWordOf(fixes, one.fix) &&
+			isListOf(isInstalled, one.installed) &&
+			isListOrNull(isText, one.offered_versions),
+		data.machines
+	);
+
+const isStateOrNull = (data: unknown) => data === null || data === 'open';
+
+export const isVulnerabilityChanges = (data: unknown): data is Schemas['VulnerabilityChanges'] =>
+	isObject(data) &&
+	isListOf(
+		(one) =>
+			hasTexts(one, 'id', 'machine_id', 'machine_name', 'source_package') &&
+			typeof one.is_machine_removed === 'boolean' &&
+			isStateOrNull(one.old_state) &&
+			isStateOrNull(one.new_state) &&
+			isWordOf(causes, one.cause) &&
+			(one.data_published_at === null || isTime(one.data_published_at)) &&
+			isTime(one.changed_at),
+		data.changes
+	) &&
+	isTextOrNull(data.next_cursor);

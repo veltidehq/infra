@@ -78,10 +78,6 @@ impl Moment {
         overview(&self.pairs, &choice)
     }
 
-    fn name_of(&self, source: u32) -> &str {
-        self.sources.get(source as usize).map_or("", String::as_str)
-    }
-
     pub fn shown<'a>(&'a self, one: &Vulnerability) -> ShownVulnerability<'a> {
         ShownVulnerability {
             id: self.ids.get(one.id as usize).map_or("", |id| &**id),

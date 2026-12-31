@@ -20,6 +20,7 @@ pub fn entry(vulnerability: u32, severity: Severity, fix: Fix) -> Short {
 pub fn pair(source: u32, machines: &[usize], list: &[Short]) -> Pair {
     Pair {
         source,
+        list_id: 0,
         list: list.into(),
         is_found: true,
         machines: machines.iter().copied().collect(),

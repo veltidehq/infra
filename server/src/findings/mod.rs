@@ -1,6 +1,7 @@
 //! The Findings of each Machine: the two jobs that match and evaluate one Machine or all of them, and the answers for the
 //! pages of a Machine and for the page Findings.
 
+mod affected;
 mod answer;
 mod assessments;
 mod browse;
@@ -16,6 +17,7 @@ mod lists;
 mod machine_set;
 mod moment;
 mod overview;
+mod recorded;
 mod rows;
 mod saved;
 mod short_lists;
@@ -172,6 +174,8 @@ pub fn api_routes() -> Router<PgPool> {
         )
         .route("/findings/by-machine", get(browse_answer::by_machine))
         .route("/vulnerabilities/{id}", get(vulnerability::vulnerability))
+        .route("/vulnerabilities/{id}/machines", get(affected::machines))
+        .route("/vulnerabilities/{id}/changes", get(recorded::changes))
         .layer(Extension(ShortLists::default()))
 }
 
@@ -184,5 +188,7 @@ pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
     let examples = forms::tests::answer_examples().into_iter();
     examples
         .chain(browse_answer::tests::answer_examples())
+        .chain(affected::tests::answer_examples())
+        .chain(recorded::tests::answer_examples())
         .collect()
 }

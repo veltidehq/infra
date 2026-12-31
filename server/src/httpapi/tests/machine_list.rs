@@ -19,8 +19,11 @@ const UPDATE_PAGE: &str = "/api/v1/machines/019b5000-0000-7000-8000-000000000001
 const BY_VULNERABILITY: &str = "/api/v1/findings/by-vulnerability?state=needs_attention&severity=high&is_exploited=true&system=ubuntu-24.04&search=libssl&group=exploited&source_package=linux&page=2";
 const BY_MACHINE: &str = "/api/v1/findings/by-machine?system=rocky-9&page=2";
 const VULNERABILITY: &str = "/api/v1/vulnerabilities/CVE-2024-53104";
+const AFFECTED: &str = "/api/v1/vulnerabilities/CVE-2024-53104/machines";
+const CHANGES: &str =
+    "/api/v1/vulnerabilities/CVE-2024-53104/changes?cursor=019b5000-0000-7000-8000-000000000001";
 
-const OPERATIONS_ABOUT_MACHINES: [(Method, &str); 13] = [
+const OPERATIONS_ABOUT_MACHINES: [(Method, &str); 15] = [
     (Method::GET, MACHINES),
     (Method::GET, INVENTORY),
     (Method::GET, FINDINGS),
@@ -30,6 +33,8 @@ const OPERATIONS_ABOUT_MACHINES: [(Method, &str); 13] = [
     (Method::GET, BY_VULNERABILITY),
     (Method::GET, BY_MACHINE),
     (Method::GET, VULNERABILITY),
+    (Method::GET, AFFECTED),
+    (Method::GET, CHANGES),
     (Method::DELETE, MACHINE),
     (Method::DELETE, IDENTITY),
     (Method::POST, REPLACEMENT),
@@ -191,5 +196,12 @@ async fn a_filter_of_the_findings_that_infra_cannot_read_is_refused_before_the_d
         let request = api_request(Method::GET, &path, &[], None);
         let answer = api.clone().oneshot(request).await.unwrap();
         assert_eq!(refusal(answer).await, refused(404, "not_found"), "{id}");
+    }
+    for query in ["cursor=1", "cursor=", "page=2"] {
+        let path = format!("{VULNERABILITY}/changes?{query}");
+        let request = api_request(Method::GET, &path, &[], None);
+        let answer = api.clone().oneshot(request).await.unwrap();
+        let expected = refused(400, "invalid_request");
+        assert_eq!(refusal(answer).await, expected, "{query}");
     }
 }
