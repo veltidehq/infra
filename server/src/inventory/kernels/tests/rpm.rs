@@ -38,7 +38,39 @@ fn an_rpm_has_the_name_of_its_kernel_in_its_version() {
         assert_eq!(found.of_packages, expected, "{end}");
         assert_eq!(found.others, ["5.14.0-503.el9.x86_64"]);
     }
-    // Amazon Linux has the version in the name of the package too, and an epoch is not in the name of a kernel.
+}
+
+/// The names in the repositories of Rocky Linux 8 and 9, AlmaLinux 10, and UEK 7 and 8 of Oracle Linux. Several versions of the first ones
+/// can be installed, and one of the last ones.
+#[test]
+fn each_package_with_several_versions_belongs_to_its_kernel() {
+    let version = "6.12.0-1.el9uek";
+    let kernel = |name: &str| {
+        let packages = [
+            ["kernel-uek-core", version, "kernel-uek"],
+            [name, version, "kernel"],
+        ];
+        let next = format!("{version}.x86_64");
+        kernels(&facts("ol", &next, Some(&next), &packages)).of_packages[1]
+    };
+    for parts in [
+        "core devel devel-matched modules modules-core modules-extra modules-extra-matched modules-internal modules-partner",
+        "uki-virt uki-virt-addons rt-core rt-debug-modules-extra rt-kvm 64k-debug-modules-core debug-uki-virt",
+        "uek-modules-deprecated uek-modules-desktop uek-modules-extra-netfilter uek-modules-usb uek-modules-wireless",
+        "uek-container uek-container-debug uek-debug-modules-core",
+    ] {
+        for part in parts.split(' ') {
+            assert_eq!(kernel(&format!("kernel-{part}")), Some(Next), "{part}");
+        }
+    }
+    for tool in "tools tools-libs headers cross-headers doc abi-stablelists uek-tools srpm-macros modules-extra-common".split(' ') {
+        assert_eq!(kernel(&format!("kernel-{tool}")), None, "{tool}");
+    }
+}
+
+#[test]
+fn amazon_linux_has_the_version_in_the_name_of_the_package_too() {
+    // An epoch is not in the name of a kernel.
     let packages = [
         ["kernel6.12", "1:6.12.55-74.amzn2023", "kernel6.12"],
         [

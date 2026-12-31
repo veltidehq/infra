@@ -168,7 +168,7 @@ Infra asks an Agent for a report directly after the join, and again when the las
 | Part | What it has |
 | --- | --- |
 | System | The ID, version and name in `os-release`, and the architecture |
-| Kernel | The one that runs, the one that the next start uses, and the boot ID |
+| Kernel | The one that runs, with the version of its package on Ubuntu and Debian, the one that the next start uses, and the boot ID |
 | Services | The name and the state of each service that systemd has loaded, also of one that does not run |
 | Packages | Name, version, architecture, source package, a hold, and where it comes from: the names (`Origin`) of the repositories that offer a `deb`, or the vendor that an `rpm` names itself. The version of an `rpm` has its epoch when that is not 0 (`1:1.24-5.el9`), and a package of a module has its stream (`nginx:1.24`) |
 | Offered updates | The version that `apt` or `dnf` offers, also for a held package. Ubuntu gives some updates to a part of all machines first |
@@ -251,7 +251,7 @@ The page of a Machine has the tabs Overview, Findings and Updates. After each ma
 
 A Machine can have several installed kernels. Only two of them count: the one that runs, and the one that the next start uses.
 
-- **"Reboot: the old kernel still runs"** says that the next start uses another kernel than the one that runs. Infra compares the two itself and never reads a file of the system such as `/run/reboot-required`, so it says the same when this file is absent. Infra reboots nothing yet.
+- **"Reboot: the old kernel still runs"** says that the next start uses another kernel than the one that runs, or that another installed kernel has the fix and nobody knows which one starts next. Infra compares the two itself and never reads a file of the system such as `/run/reboot-required`, so it says the same when this file is absent. Infra reboots nothing yet.
 - **Findings:** when the kernel of the next start has a vulnerability, its Finding is open. When only the running one has it, the Finding is "Restart needed", and it ends with the first report after the reboot. While Infra has no answer for the next kernel, the Finding stays open.
 - **One kernel is many packages:** the image, its modules and its tools with the same version count together. A tool without a version in its name, for example `linux-tools-common` or `kernel-tools`, counts as each other package. A metapackage such as `linux-image-generic` has no Finding of its own, and only its update counts.
 - **Other installed kernels** are on the Overview. They only lie on the disk, so they keep no Finding open. Infra removes none of them.
@@ -267,10 +267,10 @@ The page Machines has five groups. A Machine is only in the first one that fits:
 1. **To check:** it does not report, two Agents use its identity, or a person must say if it is an older Machine.
 2. **Restart needed:** its old kernel still runs, or a process uses an old version of a package, also without a known vulnerability. The row says what to restart.
 3. **Updates available:** its package sources offer at least one update, also for a package on hold.
-4. **Up to date:** Infra assessed it, and its package sources offer no update. A Finding without a fix can still be there.
+4. **Up to date:** Infra assessed it, and its package sources offer no update. A Finding without a fix can still be there, and so can one whose fix is in an installed kernel that somebody did not choose for the next start. When the Agent does not know the old versions in use, the Overview says so, and not this list.
 5. **Not assessed:** each other one. Its row says why: "Not matched yet", "No vulnerability data", "Packages unknown" or "Updates unknown".
 
-The filter State finds each Machine with a condition, also one that is in an earlier group. "End of life" finds the ones whose release gets no more security updates. The search finds a part of a name or of a system, for example "Rocky Linux 9".
+The filter State finds each Machine with a condition, also one that is in an earlier group. "End of life" finds the ones whose release gets no more security updates. The search finds a part of a name or of a system, for example "Rocky Linux 9". A system that Infra does not support has no such name here, and neither has a Machine before its first match.
 
 ### Findings of all Machines
 

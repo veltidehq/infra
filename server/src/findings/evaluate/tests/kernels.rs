@@ -128,14 +128,13 @@ fn without_an_answer_for_the_old_kernel_its_earlier_findings_stay() {
     let failed = || PackageAnswer::MatchFailed;
     let before = before(&["CVE-1", "CVE-2"]);
     let found = of(failed(), assessed(&["CVE-2"])).evaluate(&before);
+    // The one that runs possibly still has CVE-2 too.
     let expected = [
         row("CVE-1", "01", "Installed", &["1"]),
         row("CVE-2", "01", "NotInSources", &["2", "1"]),
     ];
     let shown = short(&found.findings);
-    assert_eq!(shown[0], expected[0]);
-    // The answer for the next one is sufficient, and the one that runs is not asked.
-    assert!(shown[1].starts_with("linux CVE-2 01 NotInSources: linux-image-2 6.8-2"));
+    assert_eq!(shown, expected);
     let again = of(failed(), assessed(&["CVE-2"])).evaluate(&found.findings);
     assert_eq!(short(&again.findings), shown);
 
@@ -171,14 +170,21 @@ fn an_unknown_next_kernel_can_be_one_with_the_fix() {
 #[test]
 fn the_next_kernel_can_come_from_another_source() {
     let next = ["linux-image-9", "6.17-9", "linux-signed-hwe-6.17"];
-    let machine = machine(&[("1", Old, assessed(&["CVE-1"]))]);
-    let machine = machine.with(next, assessed(&["CVE-2"])).is(Next);
-    let found = machine.evaluate(&before(&["CVE-1"])).findings;
+    let machine = |answer| {
+        let old = machine(&[("1", Old, assessed(&["CVE-1"]))]);
+        old.with(next, answer).is(Next)
+    };
+    let found = machine(assessed(&["CVE-2"])).evaluate(&before(&["CVE-1"]));
+    let found = found.findings;
     let expected = [
         row("CVE-1", "01", "Installed", &["1"]),
         "linux-hwe-6.17 CVE-2 30 NotInSources: linux-image-9 6.17-9".to_owned(),
     ];
     assert_eq!(short(&found), expected);
+    // Without an answer for it, nobody knows if the reboot helps.
+    let silent = machine(PackageAnswer::MatchFailed).evaluate(&before(&["CVE-1"]));
+    let open = [row("CVE-1", "01", "NotInSources", &["1"])];
+    assert_eq!(short(&silent.findings), open);
 }
 
 #[test]

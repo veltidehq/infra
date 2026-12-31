@@ -164,6 +164,15 @@ mod tests {
         assert_eq!(again.restart_of(&again.findings["CVE-1"]), None);
     }
 
+    /// Story 2.6 saved these rows, and a Machine that does not report keeps them.
+    #[test]
+    fn a_restart_from_before_the_kernels_is_still_readable() {
+        let places = r#"[{"name": "libssl3t64", "version": "3.0-2", "architecture": "amd64", "in_use":
+            {"version": "3.0-1", "restart": {"needs": "service_restart", "services": ["nginx"], "others": []}}}]"#;
+        let places: Vec<Place> = serde_json::from_str(places).unwrap();
+        assert!(!places[0].in_use.as_ref().unwrap().restart.is_old_kernel);
+    }
+
     #[test]
     fn each_finding_has_its_own_packages_again_after_the_database() {
         let first = Machine::default()

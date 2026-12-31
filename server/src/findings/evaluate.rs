@@ -7,7 +7,7 @@ use infra_protocol::Package;
 use serde::{Deserialize, Serialize};
 
 use super::fix::{Fix, Known, OldVersion, Update, fix, updates};
-use crate::inventory::{Restart, Software};
+use crate::inventory::{Kernel, Restart, Software};
 use crate::vulndata::{PackageAnswer, Severity, SourceInData, Vulnerability};
 
 /// The Findings of one Machine, by the source package in the data of the vendor.
@@ -156,9 +156,16 @@ pub fn evaluate(
             vulnerabilities: own.and_then(list_of),
             offered: offered.and_then(list_of),
             old_versions,
+            is_next_answered: false,
         }
     });
-    let known: Vec<_> = known.collect();
+    let mut known: Vec<_> = known.collect();
+    let is_next = |one: &&Known| one.source.is_kernel && one.installed.kernel == Some(Kernel::Next);
+    let mut next = known.iter().filter(is_next);
+    let is_next_answered = next.all(|one| one.vulnerabilities.is_some());
+    for one in &mut known {
+        one.is_next_answered = is_next_answered;
+    }
     let mut by_source: BTreeMap<&str, Vec<&Known>> = BTreeMap::new();
     for one in &known {
         by_source.entry(&one.source.name).or_default().push(one);

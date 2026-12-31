@@ -13,6 +13,7 @@ const REBOOT = 'Reboot: the old kernel still runs';
 
 const MACHINES: [name: string, hours: number, known: Partial<Assessment>][] = [
 	['no-updates', 1, { update_count: null }],
+	['not-matched', 1, { state: 'waiting', finding_count: null, update_count: null }],
 	['no-data', 1, { state: 'no_data', finding_count: null }],
 	['no-packages', 1, { state: 'no_packages', finding_count: null, update_count: null }],
 	['good', 1, { system: 'rocky', release: '9' }],
@@ -41,7 +42,7 @@ test('each Machine is in the first group that fits, and its row says why', async
 		'Restart needed 3',
 		'Updates available 1',
 		'Up to date 1',
-		'Not assessed 4'
+		'Not assessed 5'
 	]);
 	const last = 'Last report 1 h ago';
 	const said = [
@@ -52,6 +53,7 @@ test('each Machine is in the first group that fits, and its row says why', async
 		['updates', last],
 		['good', last],
 		['no-updates', `Updates unknown. ${last}`],
+		['not-matched', `Not matched yet. ${last}`],
 		['no-data', `No vulnerability data. ${last}`],
 		['no-packages', `Packages unknown. ${last}`],
 		['new', 'Joined on 9 March 2026, 14:30']
@@ -69,7 +71,7 @@ test('a state also finds a Machine that is in an earlier group', async ({ page, 
 		['Restart needed', 'restart-needed', ['silent', 'library', 'kernel', 'old-release']],
 		['Updates available', 'updates-available', ['silent', 'kernel', 'updates']],
 		['Up to date', 'up-to-date', ['library', 'old-release', 'good']],
-		['Not assessed', 'not-assessed', ['no-updates', 'no-data', 'no-packages']],
+		['Not assessed', 'not-assessed', ['no-updates', 'not-matched', 'no-data', 'no-packages']],
 		['End of life', 'end-of-life', ['old-release']]
 	] as const) {
 		await state.selectOption(name);

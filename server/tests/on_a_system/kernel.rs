@@ -36,6 +36,8 @@ parts="$(rpm --query --all --queryformat='%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\
 dnf --quiet --assumeyes install $(for part in $parts; do echo "$part-$other"; done) >&2
 grubby --set-default="/boot/vmlinuz-$other" >&2
 echo "$other""#;
+/// Alone, it says nothing about the kernel. Not each system makes it itself.
+const SET_MARKER: &str = "touch /run/reboot-required";
 const REMOVE_MARKER: &str = "rm --force /run/reboot-required /run/reboot-required.pkgs";
 const VERSION_DEB: &str = "dpkg-query --show --showformat='${Version}' \"linux-image-$(uname -r)\"";
 const SAID_VERSION: &str =
@@ -68,6 +70,7 @@ impl Site {
 /// Gives the kernel that runs at the end.
 pub async fn needs_a_reboot(site: &mut Site) -> TestResult<String> {
     let first = site.machine.say("uname -r")?;
+    site.machine.say(SET_MARKER)?;
     let report = site.report_now().await?;
     // An image can have more than one kernel.
     let before = report["other_kernels"].clone();
@@ -85,8 +88,8 @@ pub async fn needs_a_reboot(site: &mut Site) -> TestResult<String> {
         Family::Rpm => INSTALL_RPM,
     })?;
     assert_ne!(first, second);
-    // With the marker of the system, when it has one, and without it.
-    for step in ["true", REMOVE_MARKER] {
+    // With the marker of the system, and without it.
+    for step in [SET_MARKER, REMOVE_MARKER] {
         site.machine.say(step)?;
         let report = site.report_now().await?;
         let others = before.as_array().into_iter().flatten();

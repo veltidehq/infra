@@ -43,6 +43,8 @@ pub struct Known<'a> {
     pub vulnerabilities: Option<&'a [Vulnerability]>,
     pub offered: Option<&'a [Vulnerability]>,
     pub old_versions: Vec<OldVersion<'a>>,
+    /// Whether the kernel of the next start has an answer, also when it comes from another source.
+    pub is_next_answered: bool,
 }
 
 /// An old version that a process still uses, with what the data says about it.

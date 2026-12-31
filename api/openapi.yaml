@@ -1325,7 +1325,9 @@ components:
                 minimum: 1
         system:
           type: [string, "null"]
-          description: The `ID` of `os-release` at the last evaluation, for example `ubuntu`. `null` for a system that Infra does not support.
+          description: >-
+            The `ID` of `os-release` at the last evaluation, for example `ubuntu`. `null` before the first one, and for a system that Infra does
+            not support.
         release:
           type: [string, "null"]
           description: The release as the vendor counts it, for example `24.04`. `null` when `system` is `null`.
@@ -1836,7 +1838,9 @@ components:
             type: string
         is_old_kernel:
           type: boolean
-          description: The kernel that runs is not the one of the next start. Then `needs` is `reboot`, and a reboot also ends each other use.
+          description: >-
+            The kernel that runs is not the one of the next start, or nobody knows the next one and another installed kernel has the fix. Then
+            `needs` is `reboot`, and a reboot also ends each other use.
     OldVersionsInUse:
       type: array
       description: The old versions that a process still uses. Empty when the Finding is open, and also when nobody knows the version.
@@ -1861,7 +1865,9 @@ components:
             type: string
         is_old_kernel:
           type: boolean
-          description: The kernel that runs is not the one of the next start. Then `needs` is `reboot`, and a reboot also ends each other use.
+          description: >-
+            The kernel that runs is not the one of the next start, or nobody knows the next one and another installed kernel has the fix. Then
+            `needs` is `reboot`, and a reboot also ends each other use.
     RestartNeeds:
       type: string
       enum: [service_restart, no_safe_restart, reboot, unknown]

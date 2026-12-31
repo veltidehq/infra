@@ -19,7 +19,7 @@ const OLD: [&str; 2] = ["31", "31"];
 const NEW: [&str; 2] = ["41", "41"];
 const FIXED: [&str; 2] = ["55", "57"];
 const CLOSED: &str = "CVE-2024-26922";
-const LAST: &str = "CVE-2024-53104";
+pub const LAST: &str = "CVE-2024-53104";
 
 fn name([number, _]: [&str; 2]) -> String {
     format!("6.8.0-{number}-generic")
@@ -60,13 +60,13 @@ fn machine(kernels: &[[&str; 2]], running: [&str; 2], next: Option<[&str; 2]>) -
     with(facts, "next_kernel", next)
 }
 
-fn of_kernel() -> Value {
+pub fn of_kernel() -> Value {
     json!({"needs": "reboot", "services": [], "others": [], "is_old_kernel": true})
 }
 
 impl Site {
     /// The state, the fix, the restart and the names of the packages, as the table of the CVE has them for the only Machine.
-    async fn row_of(&mut self, id: &str) -> TestResult<(String, Value, String)> {
+    pub async fn row_of(&mut self, id: &str) -> TestResult<(String, Value, String)> {
         let (status, answer) = self.one(id, "machines").await?;
         assert_eq!(status, 200, "{id}: {answer}");
         let row = &answer["machines"][0];
@@ -76,13 +76,13 @@ impl Site {
         Ok((words, row["restart"].clone(), names.join(" ")))
     }
 
-    async fn report_kernels(&self, web: &mut Reporter, facts: &Value) -> TestResult {
+    pub async fn report_kernels(&self, web: &mut Reporter, facts: &Value) -> TestResult {
         self.report(web, facts).await?;
         self.wait_for_jobs(JOBS_LIMIT).await
     }
 
     /// The restart that the list of the Machines has, and the other kernels on the page of the Machine.
-    async fn restart_and_others(&mut self, machine: Uuid) -> TestResult<(Value, Value)> {
+    pub async fn restart_and_others(&mut self, machine: Uuid) -> TestResult<(Value, Value)> {
         let restart = self.assessment(machine).await?["restart"].clone();
         let inventory = self.read(machine, "inventory").await?;
         Ok((restart, inventory["report"]["other_kernels"].clone()))

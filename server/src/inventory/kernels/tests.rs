@@ -181,6 +181,20 @@ fn a_running_kernel_that_is_not_installed_is_an_old_version() {
     let running = "6.12.0-55.el10.x86_64";
     let removed = facts("rocky", running, Some("6.12.0-124.el10.x86_64"), &new);
     assert_eq!(replaced(&removed), old(0, Some("6.12.0-55.el10")));
+    let new = [["kernel6.12", "1:6.12.55-74.amzn2023", "kernel6.12"]];
+    let of_amazon = |running: &str| {
+        let next = "6.12.55-74.amzn2023.x86_64";
+        replaced(&facts("amzn", running, Some(next), &new))
+    };
+    let expected = old(0, Some("1:6.12.40-63.amzn2023"));
+    assert_eq!(of_amazon("6.12.40-63.amzn2023.x86_64"), expected);
+    // Another series has another source, and a kernel of the owner has a name of another form.
+    for other in ["6.1.158-180.amzn2023.x86_64", "6.12-own"] {
+        assert_eq!(of_amazon(other), old(0, None), "{other}");
+    }
+    let mut hwe = facts("ubuntu", "6.8.0-88-generic", Some(V48), &UBUNTU[1..]);
+    hwe.running_kernel_version = Some("6.8.0-88.89".to_owned());
+    assert_eq!(replaced(&hwe), old(1, None));
 }
 
 /// Debian can install another build with the same name.

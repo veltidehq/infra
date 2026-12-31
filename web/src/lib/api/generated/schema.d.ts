@@ -573,7 +573,7 @@ export interface components {
                 reason: "no_data" | "match_failed";
                 count: number;
             }[];
-            /** @description The `ID` of `os-release` at the last evaluation, for example `ubuntu`. `null` for a system that Infra does not support. */
+            /** @description The `ID` of `os-release` at the last evaluation, for example `ubuntu`. `null` before the first one, and for a system that Infra does not support. */
             system: string | null;
             /** @description The release as the vendor counts it, for example `24.04`. `null` when `system` is `null`. */
             release: string | null;
@@ -851,7 +851,7 @@ export interface components {
             services: string[];
             /** @description The names of the services and the processes that Infra cannot restart safely. */
             others: string[];
-            /** @description The kernel that runs is not the one of the next start. Then `needs` is `reboot`, and a reboot also ends each other use. */
+            /** @description The kernel that runs is not the one of the next start, or nobody knows the next one and another installed kernel has the fix. Then `needs` is `reboot`, and a reboot also ends each other use. */
             is_old_kernel: boolean;
         } | null;
         /** @description The old versions that a process still uses. Empty when the Finding is open, and also when nobody knows the version. */
@@ -863,7 +863,7 @@ export interface components {
             services: string[];
             /** @description The names of the services and the processes that Infra cannot restart safely. */
             others: string[];
-            /** @description The kernel that runs is not the one of the next start. Then `needs` is `reboot`, and a reboot also ends each other use. */
+            /** @description The kernel that runs is not the one of the next start, or nobody knows the next one and another installed kernel has the fix. Then `needs` is `reboot`, and a reboot also ends each other use. */
             is_old_kernel: boolean;
         };
         /**

@@ -26,7 +26,8 @@ impl Known<'_> {
             images.any(|one| one == (Some(Kernel::Candidate), true))
         } else {
             // The next one can also come from another source, and then the kernels of this one do not run any more.
-            images.all(|(kernel, is_clean)| kernel != Some(Kernel::Next) || is_clean)
+            self.is_next_answered
+                && images.all(|(kernel, is_clean)| kernel != Some(Kernel::Next) || is_clean)
         }
     }
 

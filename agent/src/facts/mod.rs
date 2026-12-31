@@ -84,6 +84,11 @@ mod tests {
         let running = String::from_utf8(running.unwrap().stdout).unwrap();
         assert_eq!(facts.running_kernel, running.trim());
         assert_eq!(facts.boot_id.len(), 36, "{}", facts.boot_id);
+        // The runners of CI have a kernel of Ubuntu, which says its version.
+        if let Ok(signature) = std::fs::read_to_string("/proc/version_signature") {
+            let version = facts.running_kernel_version.as_ref().unwrap();
+            assert!(signature.contains(version), "{signature} {version}");
+        }
         assert!(!facts.system.id.is_empty() && !facts.system.name.is_empty());
         let lists_published_at = facts.package_lists_published_at;
         let report = Report {

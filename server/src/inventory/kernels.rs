@@ -8,9 +8,29 @@ use infra_protocol::{Facts, Package};
 use super::restart::Restart;
 
 /// The words that the name of an `rpm` with a part of a kernel can have after `kernel`.
-const RPM_WORDS: [&str; 11] = [
-    "core", "modules", "extra", "internal", "partner", "devel", "matched", "uek", "rt", "64k",
+/// NOTE: the packages of the tools and the headers have only one version at a time, so their words are not here.
+const RPM_WORDS: [&str; 21] = [
+    "core",
+    "modules",
+    "extra",
+    "internal",
+    "partner",
+    "devel",
+    "matched",
+    "uek",
+    "rt",
+    "64k",
     "debug",
+    "uki",
+    "virt",
+    "addons",
+    "kvm",
+    "container",
+    "deprecated",
+    "desktop",
+    "netfilter",
+    "usb",
+    "wireless",
 ];
 /// The ones of them that the package with the kernel itself can have.
 const RPM_IMAGE_WORDS: [&str; 5] = ["core", "uek", "rt", "64k", "debug"];
@@ -136,15 +156,16 @@ pub fn kernels(facts: &Facts) -> Kernels {
                 version: Some(said.clone()),
             }),
         (None, place) => place.map(|by| {
-            let in_name = running.rsplit_once('.').map(|(version, _)| version);
             let version = if is_deb {
-                said.map(String::as_str)
+                said.cloned()
             } else {
-                in_name
+                version_in_name(&running, &packages[by])
             };
+            // Another series can come from another source, and a match with the source of this package would be wrong.
+            let is_known = |version: &String| series(version) == series(&packages[by].version);
             Replaced {
                 by,
-                version: version.map(str::to_owned),
+                version: version.filter(is_known),
             }
         }),
     };
@@ -204,6 +225,19 @@ fn part_of_rpm(package: &Package) -> Option<Part> {
     }
     let is_part = words.iter().all(|word| RPM_WORDS.contains(word));
     is_part.then_some(Part::Other)
+}
+
+/// The version of an `rpm` in the name of its kernel, with the epoch of the package that has its place now.
+fn version_in_name(kernel: &str, now: &Package) -> Option<String> {
+    let version = kernel.strip_suffix(&now.architecture)?.strip_suffix('.')?;
+    let epoch = now.version.split_once(':').map(|(epoch, _)| epoch);
+    Some(epoch.map_or_else(|| version.to_owned(), |epoch| format!("{epoch}:{version}")))
+}
+
+/// For example `6` and `12` of `1:6.12.55-74.amzn2023`.
+fn series(version: &str) -> Vec<&str> {
+    let is_sign = |sign: char| !sign.is_ascii_digit();
+    without_epoch(version).split(is_sign).take(2).collect()
 }
 
 pub fn without_epoch(version: &str) -> &str {
