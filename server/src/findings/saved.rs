@@ -7,6 +7,7 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::Error;
+use super::accepted::end_with_findings;
 use super::changed::changes;
 use super::ended::fixed_dates;
 use super::evaluate::{Evaluation, News, State, evaluate};
@@ -120,6 +121,12 @@ pub async fn save_evaluation(
         };
         save_changes(&mut transaction, machine, &changes, because, id_of).await?;
     }
+    end_with_findings(
+        &mut transaction,
+        machine,
+        &[after_data, &evaluation.findings],
+    )
+    .await?;
     let updates = updates.map(|updates| {
         let with_id = |(mut update, list): (SavedUpdate, Option<Digest>)| {
             update.list_id = list.as_ref().map(id_of).transpose()?;

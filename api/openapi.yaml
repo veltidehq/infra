@@ -895,6 +895,62 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/vulnerabilities/{id}/acceptances:
+    post:
+      operationId: acceptRisk
+      summary: Accept the risk of one vulnerability on some Machines until a day
+      description: >-
+        Covers each Finding of the vulnerability that is `open` or `restart_needed` on these Machines at this moment, and nothing later. The
+        Findings keep their state and leave the lists of now. A Machine without such a Finding is left out, also one that somebody removed
+        or that has only accepted ones. The acceptance of a Finding ends with it. Each Machine gets its own entry in the History.
+      x-access:
+        permission: accept_risk
+        limited_to_machines: true
+        recent_sign_in: false
+      x-history: risk_accepted
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The CVE, or the advisory of the vendor when it names none.
+          schema:
+            type: string
+            maxLength: 100
+      requestBody:
+        required: true
+        description: At most 256 KiB.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewRiskAcceptance"
+      responses:
+        "200":
+          description: How many Machines were accepted. With 0, nothing is saved.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RiskAcceptance"
+        "400":
+          description: "`invalid_request`: Infra cannot read the body, or a part of it is empty or too long. `end_not_permitted`: the end date is before tomorrow, or after the same day of the next year, in UTC."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/ForbiddenChange"
+        "404":
+          description: "`not_found`: Infra never found this vulnerability, or the ID has other signs than an ID, or more than 100."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/join-proofs:
     get:
       operationId: listJoinProofs
@@ -1014,19 +1070,22 @@ components:
       required: false
       description: >-
         `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the
-        vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has
+        vulnerabilities of them that are critical or actively exploited. `restart_needed`: only the Findings in this state. These three leave
+        out each Finding with an accepted risk, and `accepted` has only them. Each other value: only the Findings in this state. `closed` has
         Machines that somebody removed, and Findings that new Vulnerability Data does not have any more. A Finding that ended never needs attention.
       schema:
         type: string
-        enum: [main_list, needs_attention, restart_needed, fixed, confirmed, closed]
+        enum: [main_list, needs_attention, restart_needed, accepted, fixed, confirmed, closed]
     StateOnMachine:
       name: state
       in: query
       required: false
-      description: "`main_list`, also without this parameter: each Finding that is open or needs a restart. Else only the Findings in this state."
+      description: >-
+        `main_list`, also without this parameter: each Finding that is open or needs a restart, without an accepted risk. `accepted`: the ones
+        with an accepted risk. Else only the Findings in this state.
       schema:
         type: string
-        enum: [main_list, fixed, confirmed, closed]
+        enum: [main_list, accepted, fixed, confirmed, closed]
     FindingSeverity:
       name: severity
       in: query
@@ -1153,7 +1212,7 @@ components:
           description: Whether the password entry was in the last 15 minutes, by the clock of the database.
     HistoryAction:
       type: string
-      enum: [sign_in, sign_out, password_set, join_proof_created, join_proof_withdrawn, server_identity_created, machine_joined, agent_revoked, machine_removed, identity_conflict, record_continued, replacement_declined]
+      enum: [sign_in, sign_out, password_set, join_proof_created, join_proof_withdrawn, server_identity_created, machine_joined, agent_revoked, machine_removed, identity_conflict, record_continued, replacement_declined, risk_accepted]
       description: >-
         Each type of change that Infra records. `password_set` is the command `infra-server set-password`,
         `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an
@@ -1161,9 +1220,10 @@ components:
         has these four.
         `machine_removed` also revokes the Agent, without an entry
         `agent_revoked`. `record_continued` also revokes the old Agent and removes the new Machine, without entries of their own.
+        `risk_accepted` has one entry for each Machine.
     HistoryEntry:
       type: object
-      required: [id, occurred_at, action, person, result, refusal, is_limit_reached]
+      required: [id, occurred_at, action, person, result, refusal, is_limit_reached, accepted_risk]
       properties:
         id:
           type: string
@@ -1189,6 +1249,20 @@ components:
         is_limit_reached:
           type: boolean
           description: Whether more refusals with this code can follow without an entry, until 10 minutes after the first one.
+        accepted_risk:
+          type: [object, "null"]
+          description: Only for `risk_accepted` with the result `done`.
+          required: [vulnerability_id, reason, until]
+          properties:
+            vulnerability_id:
+              type: string
+            reason:
+              type: string
+              description: The text of the person. Show it only as text.
+            until:
+              type: string
+              format: date
+              description: A day in UTC. From its first moment on, the risk is not accepted any more.
     HistoryPage:
       type: object
       required: [history_entries, next_cursor]
@@ -1316,7 +1390,7 @@ components:
           type: [integer, "null"]
           minimum: 0
           description: >-
-            How many Findings the Machine has now, without the ended ones. `null` when nobody knows it. Without an answer, the Findings of an earlier evaluation
+            How many Findings the Machine has now, without the ended ones and without the ones with an accepted risk. `null` when nobody knows it. Without an answer, the Findings of an earlier evaluation
             stay, and then this is their number.
         update_count:
           type: [integer, "null"]
@@ -1350,8 +1424,12 @@ components:
             must.
     MachineFindings:
       type: object
-      required: [fixed_count, confirmed_count, closed_count, groups]
+      required: [accepted_count, fixed_count, confirmed_count, closed_count, groups]
       properties:
+        accepted_count:
+          type: integer
+          minimum: 0
+          description: The Findings of now with an accepted risk, which `main_list` leaves out.
         fixed_count:
           type: integer
           minimum: 0
@@ -1455,6 +1533,12 @@ components:
           type: integer
           minimum: 0
           description: The vulnerabilities that are critical or actively exploited in this list.
+    AcceptedCount:
+      type: [integer, "null"]
+      minimum: 0
+      description: >-
+        How many Findings with an accepted risk this list leaves out: the number of `findings` in the list `accepted` with the same other
+        parameters. `null` for each list that leaves none out.
     ListedSystem:
       type: object
       required: [id, system, release, machine_count]
@@ -1487,10 +1571,12 @@ components:
           description: Machines whose first match did not end yet.
     FindingsByVulnerability:
       type: object
-      required: [counts, systems, machines, page, page_count, row_count, first_row, groups]
+      required: [counts, accepted_count, systems, machines, page, page_count, row_count, first_row, groups]
       properties:
         counts:
           $ref: "#/components/schemas/ListCounts"
+        accepted_count:
+          $ref: "#/components/schemas/AcceptedCount"
         systems:
           type: array
           description: Each supported system that a Machine has, for the filter `system`. For the whole install, not for the filter.
@@ -1543,7 +1629,7 @@ components:
           description: The source package as the vendor names it in its data, on the most Machines.
         vulnerability:
           type: [object, "null"]
-          required: [id, severity, score, is_exploited, source_packages, machine_count, fixes]
+          required: [id, severity, score, is_exploited, source_packages, machine_count, fixes, accepted_risk, accepted_risk_count]
           properties:
             id:
               type: string
@@ -1565,6 +1651,13 @@ components:
               minimum: 1
             fixes:
               $ref: "#/components/schemas/Fixes"
+            accepted_risk:
+              $ref: "#/components/schemas/AcceptedRisk"
+              description: Of the Findings in this list, so it is `null` in each list that leaves the accepted ones out. The one that ends first.
+            accepted_risk_count:
+              type: integer
+              minimum: 0
+              description: How many decisions accept Findings of this row.
         many:
           type: [object, "null"]
           description: More than 10 vulnerabilities of the package in this group. The parameter `source_package` gives them.
@@ -1581,10 +1674,12 @@ components:
               $ref: "#/components/schemas/Fixes"
     FindingsByMachine:
       type: object
-      required: [counts, systems, machines, page, page_count, row_count, first_row, rows]
+      required: [counts, accepted_count, systems, machines, page, page_count, row_count, first_row, rows]
       properties:
         counts:
           $ref: "#/components/schemas/ListCounts"
+        accepted_count:
+          $ref: "#/components/schemas/AcceptedCount"
         systems:
           type: array
           description: Each supported system that a Machine has, for the filter `system`. For the whole install, not for the filter.
@@ -1636,7 +1731,7 @@ components:
                 description: The ones of them that are critical or actively exploited. 0 for ended ones.
     VulnerabilityDetail:
       type: object
-      required: [id, severity, score, is_exploited, source_packages, machine_count, fixes, states, vendors]
+      required: [id, severity, score, is_exploited, source_packages, machine_count, fixes, accepted_risk, accepted_risk_count, states, vendors]
       properties:
         id:
           type: string
@@ -1659,6 +1754,12 @@ components:
           description: The Machines that have it now. With 0, the other parts are from the last Findings.
         fixes:
           $ref: "#/components/schemas/Fixes"
+        accepted_risk:
+          $ref: "#/components/schemas/AcceptedRisk"
+          description: The one that ends first, also when only some Findings are accepted. The Machines say which ones.
+        accepted_risk_count:
+          type: integer
+          minimum: 0
         states:
           type: object
           description: The Machines in each state, also the removed ones. Each Machine counts one time, with its first state in this order.
@@ -1747,6 +1848,7 @@ components:
         - offered_versions
         - restart
         - old_versions
+        - accepted_risk
       properties:
         id:
           type: string
@@ -1798,6 +1900,9 @@ components:
           $ref: "#/components/schemas/FindingRestart"
         old_versions:
           $ref: "#/components/schemas/OldVersionsInUse"
+        accepted_risk:
+          $ref: "#/components/schemas/AcceptedRisk"
+          description: The one that ends first. `null` while one Finding that the Machine has now is not accepted.
     VulnerabilityChanges:
       type: object
       required: [changes, next_cursor]
@@ -1917,6 +2022,7 @@ components:
         - removed_packages
         - restart
         - old_versions
+        - accepted_risk
       properties:
         id:
           type: string
@@ -1957,6 +2063,53 @@ components:
           $ref: "#/components/schemas/FindingRestart"
         old_versions:
           $ref: "#/components/schemas/OldVersionsInUse"
+        accepted_risk:
+          $ref: "#/components/schemas/AcceptedRisk"
+    AcceptedRisk:
+      type: [object, "null"]
+      description: Who lives with a vulnerability, why and until when. `null` without one, and for a Finding that ended.
+      required: [person, reason, until]
+      properties:
+        person:
+          type: string
+          enum: [local_account]
+        reason:
+          type: string
+          description: The text of the person. Show it only as text.
+        until:
+          type: string
+          format: date
+          description: A day in UTC. From its first moment on, the Finding is in the lists of now again.
+    NewRiskAcceptance:
+      type: object
+      required: [machine_ids, until, reason]
+      additionalProperties: false
+      properties:
+        machine_ids:
+          type: array
+          description: Each Machine that the person chose, because Infra chooses none.
+          minItems: 1
+          maxItems: 5000
+          items:
+            type: string
+            format: uuid
+        until:
+          type: string
+          format: date
+          description: A day in UTC, from tomorrow to the same day of the next year.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: Spaces around it do not count.
+    RiskAcceptance:
+      type: object
+      required: [machine_count]
+      properties:
+        machine_count:
+          type: integer
+          minimum: 0
+          description: The Machines with a Finding that this request accepted.
     FindingState:
       type: string
       enum: [open, restart_needed, fixed, confirmed, closed]

@@ -10,6 +10,7 @@ import {
 	isWordOf
 } from './checks.js';
 import type { components } from './generated/schema.js';
+import { isRiskOrNull } from './risk-checks.js';
 
 type Schemas = components['schemas'];
 type Finding = Schemas['Finding'];
@@ -133,6 +134,9 @@ const hasState = (data: Record<string, unknown>) =>
 	(data.state === 'open' || data.state === 'restart_needed'
 		? isWordOf(fixes, data.fix)
 		: data.fix === null) &&
+	isRiskOrNull(data.accepted_risk) &&
+	// The acceptance of a Finding ends with it.
+	(data.fix !== null || data.accepted_risk === null) &&
 	(data.fix === 'installed') === (data.state === 'restart_needed') &&
 	isListOf(isInstalled, data.removed_packages) &&
 	isListOf(isText, data.old_versions);
@@ -156,7 +160,7 @@ const isOfPackage = (data: unknown) =>
 	isListOrNull(isFinding, data.findings);
 
 export const isMachineFindings = (data: unknown): data is Schemas['MachineFindings'] =>
-	hasCounts(data, 'fixed_count', 'confirmed_count', 'closed_count') &&
+	hasCounts(data, 'accepted_count', 'fixed_count', 'confirmed_count', 'closed_count') &&
 	isListOf(
 		(one) =>
 			isObject(one) &&
@@ -190,6 +194,7 @@ const hasCounts = (data: unknown, ...names: string[]): data is Record<string, un
 /** What both lists of the page Findings have. */
 const isList = (data: unknown): data is Record<string, unknown> =>
 	hasCounts(data, 'page', 'page_count', 'row_count', 'first_row') &&
+	isCountOrNull(data.accepted_count) &&
 	hasCounts(data.counts, 'vulnerabilities', 'findings', 'machines', 'need_attention') &&
 	hasCounts(data.machines, 'all', 'not_assessed', 'waiting') &&
 	isListOf(
@@ -204,7 +209,9 @@ const isVulnerability = (data: unknown): data is Record<string, unknown> =>
 	typeof data.is_exploited === 'boolean' &&
 	isListOf((name) => typeof name === 'string', data.source_packages) &&
 	isCount(data.machine_count) &&
-	isFixes(data.fixes);
+	isFixes(data.fixes) &&
+	isRiskOrNull(data.accepted_risk) &&
+	isCount(data.accepted_risk_count);
 
 const isMany = (data: unknown) => hasCounts(data, 'count', 'machine_count') && isFixes(data.fixes);
 

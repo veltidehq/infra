@@ -5,6 +5,7 @@ export const LIST_STATES = [
 	'main-list',
 	'needs-attention',
 	'restart-needed',
+	'accepted',
 	'fixed',
 	'confirmed',
 	'closed'
@@ -36,6 +37,7 @@ const STATES = {
 	'main-list': 'main_list',
 	'needs-attention': 'needs_attention',
 	'restart-needed': 'restart_needed',
+	accepted: 'accepted',
 	fixed: 'fixed',
 	confirmed: 'confirmed',
 	closed: 'closed'
@@ -113,6 +115,9 @@ export const isWhole = (filter: Filter): boolean => !queryOf({ ...filter, by: 'c
 export function endedOf({ state }: Filter): 'fixed' | 'confirmed' | 'closed' | undefined {
 	return state === 'fixed' || state === 'confirmed' || state === 'closed' ? state : undefined;
 }
+
+/** The Findings with an accepted risk that this filter leaves out. The Server counts them with the same other values. */
+export const acceptedOf = (filter: Filter): Filter => ({ ...filter, state: 'accepted', page: 1 });
 
 /** A person who changes a filter starts again: the first page, and all groups. */
 export const changed = (filter: Filter, change: Partial<Filter>): Filter => ({

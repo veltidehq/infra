@@ -145,10 +145,11 @@ export const browseWords = {
 	summary: 'What to fix first, and where.',
 	numbers: (
 		counts: { vulnerabilities: number; machines: number; need_attention: number },
-		haveEnded = false
+		/** Findings that ended, or with an accepted risk. */
+		needNothing = false
 	) => {
 		const all = `${ofVulnerabilities(counts.vulnerabilities)} on ${ofMachines(counts.machines)}.`;
-		if (haveEnded) return all;
+		if (needNothing) return all;
 		if (!counts.need_attention) return `${all} None needs attention.`;
 		return `${all} ${browseWords.needAttention(counts.need_attention)}.`;
 	},
@@ -172,6 +173,7 @@ export const browseWords = {
 			'main-list': 'Main List',
 			'needs-attention': 'Needs attention',
 			'restart-needed': restartWords.state,
+			accepted: 'Accepted',
 			fixed: 'Fixed',
 			confirmed: 'Confirmed',
 			closed: 'Closed'

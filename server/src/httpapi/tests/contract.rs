@@ -32,6 +32,7 @@ const VULNERABILITY: &str = "/api/v1/vulnerabilities/{id}";
 const DESCRIPTION: &str = "/api/v1/vulnerabilities/{id}/description";
 const AFFECTED: &str = "/api/v1/vulnerabilities/{id}/machines";
 const CHANGES: &str = "/api/v1/vulnerabilities/{id}/changes";
+const ACCEPTANCES: &str = "/api/v1/vulnerabilities/{id}/acceptances";
 const MACHINE: &str = "/api/v1/machines/{id}";
 const IDENTITY: &str = "/api/v1/machines/{id}/identity";
 const REPLACEMENT: &str = "/api/v1/machines/{id}/replacement";
@@ -109,6 +110,8 @@ fn each_operation_declares_its_access() {
         let expected = ("DELETE", path, &limited(access("manage_machines", false)));
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
+    let expected = ("POST", ACCEPTANCES, &limited(access("accept_risk", false)));
+    assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     // Both answers to "Is this the new web-09?".
     for method in ["POST", "DELETE"] {
         let access = &limited(access("manage_machines", false));
@@ -150,6 +153,7 @@ fn each_change_declares_its_action() {
         ("DELETE", MACHINE, Some("machine_removed")),
         ("POST", REPLACEMENT, Some("record_continued")),
         ("DELETE", REPLACEMENT, Some("replacement_declined")),
+        ("POST", ACCEPTANCES, Some("risk_accepted")),
     ] {
         assert!(declared.contains(&expected), "{expected:?} in {declared:?}");
     }
@@ -169,6 +173,7 @@ fn each_change_declares_its_action() {
         "identity_conflict",
         "record_continued",
         "replacement_declined",
+        "risk_accepted",
     ];
     assert_eq!(actions, expected);
     // `infra` is the Server itself, which makes its identity and finds a conflict with nobody there. `agent` is the Agent of a Machine.
@@ -265,6 +270,7 @@ fn the_server_enforces_what_the_contract_declares() {
             CHANGES,
         ];
         let is_page = pages.contains(&&*operation.path);
+        let is_acceptance = operation.path == ACCEPTANCES;
         let is_yes = (&*operation.method, &*operation.path) == ("POST", REPLACEMENT);
         let needs_permission = openapi::PERMISSIONS.contains(&&*access.permission);
         for (is_possible, status, code) in [
@@ -275,7 +281,8 @@ fn the_server_enforces_what_the_contract_declares() {
             (operation.method != "GET", 403, "wrong_origin"),
             (is_sign_in || is_list, 400, "invalid_request"),
             (is_create || is_withdraw, 400, "invalid_request"),
-            (is_create, 400, "end_not_permitted"),
+            (is_create || is_acceptance, 400, "end_not_permitted"),
+            (is_acceptance, 400, "invalid_request"),
             (is_withdraw || is_about_one, 404, "not_found"),
             (is_yes || is_page, 400, "invalid_request"),
             (is_yes, 409, "replacement_not_open"),

@@ -158,6 +158,30 @@ const WITH_A_MACHINE: &str = "INSERT INTO history.entries
     (id, action, person, result, refusal, machine_id)
     VALUES (gen_random_uuid(), 'machine_joined', 'agent', $1, $2, gen_random_uuid())";
 
+/// An accepted risk that lacks a part, or a part on another entry. The Machine is not there, as above.
+const HALF_A_RISK: [(&str, &str); 5] = [
+    (
+        "no reason",
+        "'risk_accepted', 'done', NULL, gen_random_uuid(), 'CVE-1', NULL, '2027-01-31'",
+    ),
+    (
+        "no end",
+        "'risk_accepted', 'done', NULL, gen_random_uuid(), 'CVE-1', 'a', NULL",
+    ),
+    (
+        "no Machine",
+        "'risk_accepted', 'done', NULL, NULL, 'CVE-1', 'a', '2027-01-31'",
+    ),
+    (
+        "a refusal with a reason",
+        "'risk_accepted', 'refused', 'forbidden', NULL, NULL, 'a', NULL",
+    ),
+    (
+        "a removal with a vulnerability",
+        "'machine_removed', 'done', NULL, gen_random_uuid(), 'CVE-1', NULL, NULL",
+    ),
+];
+
 #[tokio::test]
 async fn container_the_database_refuses_an_entry_without_meaning() -> TestResult {
     let infra = Infra::start("meaning").await?;
@@ -193,6 +217,17 @@ async fn container_the_database_refuses_an_entry_without_meaning() -> TestResult
         let error = planted.execute(pool).await.err().ok_or("it is there")?;
         let state = error.as_database_error().and_then(|error| error.code());
         assert_eq!(state.as_deref(), Some(code), "{result} with a Machine");
+    }
+    for (name, values) in HALF_A_RISK {
+        let columns =
+            "(id, person, action, result, refusal, machine_id, vulnerability_id, reason, until)";
+        let insert = format!(
+            "INSERT INTO {TABLE} {columns} VALUES (gen_random_uuid(), 'local_account', {values})"
+        );
+        let error = sqlx::query(AssertSqlSafe(insert)).execute(pool).await.err();
+        let error = error.ok_or(name)?;
+        let state = error.as_database_error().and_then(|error| error.code());
+        assert_eq!(state.as_deref(), Some("23514"), "{name}");
     }
     assert_eq!(
         entries(&infra).await?.len(),

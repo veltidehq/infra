@@ -258,7 +258,7 @@ export const text = {
 		summary: 'Nobody can edit or delete an entry. Entries stay for one year.',
 		detailTitle: 'What the History keeps',
 		detail: [
-			'Each sign-in, each sign-out, each new password, each change of a proof to join, each new Machine, each revoked Agent, each removed Machine and each answer about a Machine that somebody possibly installed again has an entry. So has the start of Infra that makes the identity of the Server, and each identity that two Agents use. A request for a change has one too when Infra refuses its sender, for example because the password was wrong.',
+			'Each sign-in, each sign-out, each new password, each change of a proof to join, each new Machine, each revoked Agent, each removed Machine, each accepted risk and each answer about a Machine that somebody possibly installed again has an entry. So has the start of Infra that makes the identity of the Server, and each identity that two Agents use. A request for a change has one too when Infra refuses its sender, for example because the password was wrong.',
 			'Without a session, and for new Agents, Infra keeps ten refusals of one kind in ten minutes. So nobody can fill the History from outside.',
 			'The days and the times are in the time zone of this browser.'
 		],
@@ -297,7 +297,8 @@ export const text = {
 			replacement_declined: {
 				done: 'Kept as a new Machine',
 				refused: 'Answer about a new Machine refused'
-			}
+			},
+			risk_accepted: { done: 'Risk accepted', refused: 'Acceptance of a risk refused' }
 		},
 		people: {
 			local_account: 'Local account',

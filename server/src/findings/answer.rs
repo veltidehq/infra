@@ -12,12 +12,14 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::filter::OfMachine;
-use super::forms::{closed_by, groups_answer, page_answer, updates_answer};
+use super::finding::Findings;
+use super::forms::{groups_answer, page_answer};
 use super::groups::{Cursor, Group, MOST_ROWS};
 use super::lists::Entry;
 use super::rows::load;
 use super::saved::SavedUpdate;
-use super::{Error, in_time};
+use super::update_forms::{closed_by, updates_answer};
+use super::{Error, accepted, in_time};
 use crate::history::Scope;
 use crate::inventory;
 use crate::machines::{self, Wait};
@@ -74,6 +76,16 @@ async fn wait_of(pool: &PgPool, machine: Uuid, state: OfMachine) -> Result<Wait,
     Ok(waits.remove(&machine).unwrap_or_default())
 }
 
+/// The Findings of a Machine and its accepted risks at one moment.
+async fn known_findings(
+    pool: &PgPool,
+    machine: Uuid,
+) -> Result<(Findings, accepted::OfMachine), Error> {
+    let mut moment = pool.begin_with(ONE_MOMENT).await?;
+    let (findings, _) = load(&mut *moment, machine).await?;
+    Ok((findings, accepted::of_machine(&mut moment, machine).await?))
+}
+
 async fn saved_updates(
     connection: &mut PgConnection,
     machine: Uuid,
@@ -117,9 +129,9 @@ pub async fn findings(
 ) -> Answer {
     let Query(Chosen { state }) = parameters.map_err(|_| Error::InvalidRequest)?;
     let machine = read_known(&pool, id).await?;
-    let (findings, _) = in_time(load(&pool, machine)).await?;
+    let (findings, accepted) = in_time(known_findings(&pool, machine)).await?;
     let wait = wait_of(&pool, machine, state).await?;
-    json(groups_answer(&findings, state.states(), &wait))
+    json(groups_answer(&findings, &accepted, state.wanted(), &wait))
 }
 
 /// NOTE: without the scope from the access check, axum does not run this. Now the only scope is all Machines.
@@ -132,11 +144,11 @@ pub async fn findings_page(
     let Query(asked) = parameters.map_err(|_| Error::InvalidRequest)?;
     let cursor = read_cursor(asked.cursor.as_ref())?;
     let machine = read_known(&pool, id).await?;
-    let (findings, _) = in_time(load(&pool, machine)).await?;
+    let (findings, accepted) = in_time(known_findings(&pool, machine)).await?;
     let wait = wait_of(&pool, machine, asked.state).await?;
-    let of_source = findings.get(&asked.source_package);
-    let states = asked.state.states();
-    let shown = of_source.into_iter().flat_map(|one| one.shown(states));
+    let source = &asked.source_package;
+    let of_source = findings.get(source).into_iter();
+    let shown = of_source.flat_map(|one| one.shown(source, &accepted, asked.state.wanted()));
     let shown = shown.filter(|one| Group::of(one.finding) == asked.group);
     json(page_answer(shown, cursor.as_ref(), &wait))
 }
@@ -158,7 +170,9 @@ pub async fn updates(
             .filter(|one| one.finding_count <= MOST_ROWS);
         let lists = read_lists(&mut moment, few.filter_map(|one| one.list_id).collect()).await?;
         let (findings, _) = load(&mut *moment, machine).await?;
-        json(updates_answer(updates.as_deref(), &findings, &lists, known))
+        let accepted = accepted::of_machine(&mut moment, machine).await?;
+        let updates = updates.as_deref();
+        json(updates_answer(updates, &findings, &accepted, &lists, known))
     };
     in_time(read).await
 }
@@ -185,9 +199,10 @@ pub async fn update_page(
         };
         let lists = read_lists(&mut moment, update.list_id.into_iter().collect()).await?;
         let (findings, _) = load(&mut *moment, machine).await?;
+        let accepted = accepted::of_machine(&mut moment, machine).await?;
         let list = lists.values().next().map_or(&[][..], Vec::as_slice);
         json(page_answer(
-            closed_by(&findings, update, list),
+            closed_by(&findings, &accepted, update, list),
             cursor.as_ref(),
             &Wait::default(),
         ))

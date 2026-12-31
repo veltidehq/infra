@@ -8,7 +8,7 @@ The machine counterpart to Armoury. Armoury shows which shipped software is vuln
 
 Container images and application packages belong to Dependencies.
 
-Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Its Agent then stays connected and reports each hour. Infra shows the system, the kernel, the services and the packages of each Machine. It also gets [the Vulnerability Data](#vulnerability-data) by itself and [compares each package with it](#how-packages-are-matched). The page of a Machine shows [its Findings and its offered updates](#findings-and-updates-of-a-machine), also [what is fixed and confirmed](#fixed-and-confirmed), and the page Findings shows [what to fix first on all Machines](#findings-of-all-machines). The page Machines shows [which ones need a restart or an update](#the-list-of-the-machines). Infra updates nothing yet.
+Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Its Agent then stays connected and reports each hour. Infra shows the system, the kernel, the services and the packages of each Machine. It also gets [the Vulnerability Data](#vulnerability-data) by itself and [compares each package with it](#how-packages-are-matched). The page of a Machine shows [its Findings and its offered updates](#findings-and-updates-of-a-machine), also [what is fixed and confirmed](#fixed-and-confirmed), and the page Findings shows [what to fix first on all Machines](#findings-of-all-machines). A person can [accept a risk](#accepted-risks) until a day. The page Machines shows [which ones need a restart or an update](#the-list-of-the-machines). Infra updates nothing yet.
 
 ## Start Infra
 
@@ -248,7 +248,7 @@ The page of a Machine has the tabs Overview, Findings and Updates. After each ma
 
 ### Fixed and Confirmed
 
-A Finding stays after its end, and its state says what Infra knows. The tab Findings of a Machine shows the ones that ended when there are any, below "Fixed", "Confirmed" and "Closed". Each number of the interface without this choice counts only Findings that are open or need a restart.
+A Finding stays after its end, and its state says what Infra knows. The tab Findings of a Machine shows the ones that ended when there are any, below "Fixed", "Confirmed" and "Closed". Each number of the interface without this choice counts only Findings that are open or need a restart, without [an accepted risk](#accepted-risks).
 
 - **Fixed:** a report showed that each version that had the vulnerability is no longer installed and no longer in use. For a kernel, only the one that runs and the one of the next start count. The cause is always "Outside Infra", because this version changes nothing on a Machine. While Infra has no answer for a new version, an open Finding stays open.
 - **"No longer applies: the Vulnerability Data changed":** the vulnerable version is still there, and new Vulnerability Data does not have the vulnerability for it any more. The Finding is Closed, and never Fixed. This stays its reason when somebody removes the Machine later. When newer data has the vulnerability again, the same Finding opens again.
@@ -288,7 +288,7 @@ The filter State finds each Machine with a condition, also one that is in an ear
 
 ### Findings of all Machines
 
-The page Findings shows all Findings that are open or need a restart in one list, the Main List, by CVE or by Machine. The item in the sidebar has a badge with the number of CVEs that need attention: each one that is critical or actively exploited on at least one Machine.
+The page Findings shows all Findings that are open or need a restart in one list, the Main List, without [the accepted ones](#accepted-risks), by CVE or by Machine. The item in the sidebar has a badge with the number of CVEs that need attention: each one that is critical or actively exploited on at least one Machine.
 
 - **By CVE:** each CVE is one row, also with several packages or vendors. It has the highest severity of its Machines, the next step for most of them, and the number of its Machines. The actively exploited ones are first, then the severity, then the number of Machines decides. A package with more than 10 CVEs in one group is one row that opens them.
 - **By Machine:** the Machine with the most critical or actively exploited Findings is first, and then the number of all its Findings decides. A row opens its Findings.
@@ -296,7 +296,17 @@ The page Findings shows all Findings that are open or need a restart in one list
 - **A row by CVE** opens [the page of the CVE](#one-cve) beside the list. A filter of the list does not change its numbers, and the address has the filter and the open tab.
 - **What is missing:** the page says how many Machines are not assessed or wait for their first match, and it warns when the Vulnerability Data is older than 7 days. Oracle Linux and Amazon Linux publish a vulnerability only with its fix, and the page says this too.
 - **An open list** asks again each minute. New numbers come in place, and rows move only after "Update the list".
-- **Limits:** nobody can accept a risk yet. The Server calculates the list at each request and keeps a short copy of each list in memory, for an hour after its last use. With 1,000 test Machines and 11.6 million Findings, an answer needs about 0.1 s, and the first one after a start 0.5 s. If this first one needs more than 2 s, the page shows "Try again", and the next one is faster.
+- **Limits:** the Server calculates the list at each request and keeps a short copy of each list in memory, for an hour after its last use. With 1,000 test Machines and 11.6 million Findings, an answer needs about 0.1 s, and the first one after a start 0.5 s. If this first one needs more than 2 s, the page shows "Try again", and the next one is faster.
+
+### Accepted risks
+
+A person who decides to live with a CVE for some time opens it and presses "Accept the risk". The form asks on which Machines, until when and why, and it chooses nothing itself. It warns when an update is available.
+
+- **What it covers:** each Finding of the CVE that is open or needs a restart on the chosen Machines at this moment. The same CVE on a Machine that gets it later, or in another source package of the same Machine, is a new Finding in the Main List.
+- **What changes:** the Findings leave the Main List, "Needs attention", "Restart needed", the badge and the count of the Machine. They keep their state, and they have the chip "Risk accepted". A line below each of these lists always says how many it leaves out, and "Show them" opens exactly these, with the person, the reason and the end date. For a Machine, they are below "Accepted".
+- **The end date** is a day in UTC, from tomorrow to the same day of the next year. From the first moment of this day on, the Findings are in the Main List again.
+- **An earlier end:** the acceptance of a Finding ends with it, also when somebody removes the Machine. When the Finding comes back, it is in the Main List. The form also names two other ends, for a CVE that becomes actively exploited or gets a higher severity. This version does not have these two yet, and nobody can end an acceptance by hand.
+- **The History** has one entry for each Machine, with the person, the CVE, the reason and the end date. The reason stays there, so write no secret in it.
 
 ### One CVE
 
@@ -310,7 +320,7 @@ The page of a CVE has three tabs, each with its own address.
 
 ### The History
 
-The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, each new and each withdrawn proof to join, each Machine that joined, each revoked Agent, each removed Machine, each identity that two Agents use, each answer about a Machine that was possibly installed again, and the start of the Server that makes its certificate authority. So has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
+The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, each new and each withdrawn proof to join, each Machine that joined, each revoked Agent, each removed Machine, each identity that two Agents use, each accepted risk with one entry for each Machine, each answer about a Machine that was possibly installed again, and the start of the Server that makes its certificate authority. So has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
 
 What the History does not show:
 

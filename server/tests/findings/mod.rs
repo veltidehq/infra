@@ -7,6 +7,9 @@ use crate::TestResult;
 use crate::vulnerability_data::Site;
 use crate::vulnerability_data::reported::package;
 
+mod accepted;
+mod accepted_ends;
+mod accepted_lists;
 mod browse;
 mod changes;
 mod closed;

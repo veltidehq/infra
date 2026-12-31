@@ -6,8 +6,9 @@ use axum::extract::rejection::QueryRejection;
 use serde::Deserialize;
 
 use super::Error;
+use super::accepted::Which;
 use super::forms::word_of;
-use super::groups::Group;
+use super::groups::{Group, Wanted};
 use super::state::{FindingState, NOW};
 use crate::vulndata::{Severity, Vendor};
 
@@ -42,6 +43,8 @@ pub enum ListState {
     MainList,
     NeedsAttention,
     RestartNeeded,
+    /// Each Finding of now with an accepted risk. The three lists before leave them out.
+    Accepted,
     Fixed,
     Confirmed,
     Closed,
@@ -53,6 +56,7 @@ pub enum ListState {
 pub enum OfMachine {
     #[default]
     MainList,
+    Accepted,
     Fixed,
     Confirmed,
     Closed,
@@ -75,13 +79,15 @@ pub struct Filter {
 }
 
 impl OfMachine {
-    pub const fn states(self) -> &'static [FindingState] {
-        match self {
-            Self::MainList => NOW,
-            Self::Fixed => &[FindingState::Fixed],
-            Self::Confirmed => &[FindingState::Confirmed],
-            Self::Closed => &[FindingState::Closed],
-        }
+    pub const fn wanted(self) -> Wanted {
+        let (states, which): (&[_], _) = match self {
+            Self::MainList => (NOW, Which::NotAccepted),
+            Self::Accepted => (NOW, Which::Accepted),
+            Self::Fixed => (&[FindingState::Fixed], Which::All),
+            Self::Confirmed => (&[FindingState::Confirmed], Which::All),
+            Self::Closed => (&[FindingState::Closed], Which::All),
+        };
+        Wanted { states, which }
     }
 }
 
@@ -89,11 +95,19 @@ impl ListState {
     /// The states that a Finding must have. NOTE: `NeedsAttention` is about the whole vulnerability, so it selects rows.
     pub const fn of_findings(self) -> &'static [FindingState] {
         match self {
-            Self::MainList | Self::NeedsAttention => NOW,
+            Self::MainList | Self::NeedsAttention | Self::Accepted => NOW,
             Self::RestartNeeded => &[FindingState::RestartNeeded],
             Self::Fixed => &[FindingState::Fixed],
             Self::Confirmed => &[FindingState::Confirmed],
             Self::Closed => &[FindingState::Closed],
+        }
+    }
+
+    pub const fn which(self) -> Which {
+        match self {
+            Self::MainList | Self::NeedsAttention | Self::RestartNeeded => Which::NotAccepted,
+            Self::Accepted => Which::Accepted,
+            Self::Fixed | Self::Confirmed | Self::Closed => Which::All,
         }
     }
 
@@ -197,6 +211,11 @@ mod tests {
             let state = read(&format!("state={other}")).unwrap().state;
             assert_eq!(state.of_findings(), NOW);
         }
+        let accepted = read("state=accepted").unwrap().state;
+        assert_eq!(
+            (accepted.of_findings(), accepted.which()),
+            (NOW, Which::Accepted)
+        );
         for ended in [
             FindingState::Fixed,
             FindingState::Confirmed,

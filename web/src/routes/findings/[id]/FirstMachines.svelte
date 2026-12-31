@@ -5,11 +5,13 @@
 	import type { AffectedMachine, VulnerabilityMachines } from '#lib/api/client.js';
 	import { findingWords, systemInWords } from '#lib/finding-words.js';
 	import { restartInWords } from '#lib/restart-words.js';
+	import { riskWords } from '#lib/risk-words.js';
 	import Segmented from '#lib/shell/Segmented.svelte';
+	import StatusChip from '#lib/shell/StatusChip.svelte';
 	import { chipInWords, hasEnded } from '#lib/state-words.js';
 	import { text } from '#lib/text.js';
 	import { vulnerabilityWords } from '#lib/vulnerability-words.js';
-	import { queryOfState } from '../../machines/[id]/findings/choice';
+	import { queryOfAffected } from '../../machines/[id]/findings/choice';
 	import { queryOf, readFilter } from '../filter';
 	import Failure from './Failure.svelte';
 	import { FIRST_ORDER, sorted } from './machines/table';
@@ -62,7 +64,7 @@
 		<ul role="list" aria-labelledby="first-machines" class="mt-2">
 			{#each chosen.slice(0, MOST_ROWS) as one (one.id)}
 				{const { id, name, system, release, restart } = $derived(one)}
-				{const state = $derived(queryOfState(one.state))}
+				{const state = $derived(queryOfAffected(one))}
 				<li class="border-t border-rule py-row-y-summary first:border-t-0">
 					<p class="text-row-title wrap-anywhere">
 						{#if one.is_removed}
@@ -76,6 +78,9 @@
 							</a>
 						{/if}
 					</p>
+					{#if one.accepted_risk}
+						<p class="mt-1.5"><StatusChip icon="flag" words={riskWords.chip} /></p>
+					{/if}
 					<p class="mt-1 text-second-line text-text-2">
 						{#if system !== null && release !== null}{systemInWords(system, release)} ·{/if}
 						{stepOf(one)}{restart ? ` · ${restartInWords(restart)}` : ''}

@@ -19,6 +19,15 @@ const ROWS: &str = "SELECT md5(string_agg(one.place, ' ' ORDER BY one.place)) FR
     UNION ALL SELECT concat('l', ctid, xmin) FROM findings.lists
     UNION ALL SELECT concat('c', ctid, xmin) FROM findings.changes
     UNION ALL SELECT concat('e', ctid, xmin) FROM findings.evaluations) AS one";
+/// In a source package that no Machine has.
+const ON_ALL_MACHINES: &str = "WITH list AS (INSERT INTO findings.lists (digest, findings)
+        VALUES (sha256('a'), '[{\"id\": \"CVE-2099-1000\", \"severity\": \"High\", \"fix\": \"held\"}]') RETURNING id)
+    INSERT INTO findings.findings (machine_id, source_package, state, since, packages, list_id)
+    SELECT machine_id, 'planted', 'open', now(), '[]', list.id FROM findings.evaluations, list";
+const NO_ACCEPTANCE: &str =
+    "DELETE FROM findings.accepted_findings WHERE source_package = 'planted'";
+const NOT_ON_ALL_MACHINES: &str = "DELETE FROM findings.findings WHERE source_package = 'planted'";
+const ALL_MACHINES: &str = "SELECT machine_id FROM findings.evaluations";
 const LARGEST: &str = "SELECT machine_id, finding_count FROM findings.evaluations ORDER BY finding_count DESC LIMIT 1";
 /// One row for each Finding, and an own list in each row. Both without the changes.
 const OTHER_FORMS: &str = "CREATE SCHEMA measured;
@@ -101,6 +110,24 @@ impl Site {
         Ok(())
     }
 
+    /// One vulnerability on all Machines, and the one of a kernel. Then each list again.
+    async fn measure_acceptance(&mut self) -> TestResult {
+        self.infra.database.change(ON_ALL_MACHINES).await?;
+        let all: Vec<Uuid> = sqlx::query_scalar(ALL_MACHINES)
+            .fetch_all(&self.infra.database.pool)
+            .await?;
+        assert_eq!(all.len(), 1000);
+        let begin = Instant::now();
+        assert_eq!(self.accept("CVE-2099-1000", &all).await?, 1000);
+        println!("accepted on 1000 Machines: {:?}", begin.elapsed());
+        assert!(begin.elapsed() < ANSWER_LIMIT, "{:?}", begin.elapsed());
+        assert!(self.accept("CVE-2024-53104", &all).await? > 100);
+        self.measure_all_machines().await?;
+        // The next evaluation would end it as a change of the data.
+        self.infra.database.change(NO_ACCEPTANCE).await?;
+        self.infra.database.change(NOT_ON_ALL_MACHINES).await
+    }
+
     /// The match of all packages with new data, and then the step of the data for each Machine.
     async fn measure_new_data(&mut self, newer: &Data, is_real: bool) -> TestResult {
         println!(
@@ -172,6 +199,7 @@ impl Site {
             assert!(time < ANSWER_LIMIT, "{path}: {time:?}");
         }
         self.measure_all_machines().await?;
+        self.measure_acceptance().await?;
         self.measure_new_data(newer, is_real).await?;
         // The largest Machine goes last, because Remove closes each of its Findings.
         let begin = Instant::now();

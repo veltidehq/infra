@@ -27,6 +27,7 @@ pub fn pair(source: u32, machines: &[usize], list: &[Short]) -> Pair {
             .map_or(FindingState::Open, |one| one.fix.state()),
         is_found: true,
         machines: machines.iter().copied().collect(),
+        accepted: None,
     }
 }
 

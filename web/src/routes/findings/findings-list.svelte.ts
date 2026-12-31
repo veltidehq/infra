@@ -108,6 +108,19 @@ export class FindingsList {
 			this.shown = list;
 	}
 
+	/** After an own change: the list of now takes the place of the open one. */
+	async renew(): Promise<void> {
+		if (!this.#wanted) return;
+		if (!this.shown || this.isOpening) {
+			await this.open(this.#wanted);
+			return;
+		}
+		const question = ++this.#questions;
+		const list = await this.#ask(this.shown.filter, question);
+		if (list && question === this.#questions && this.#isAlive)
+			this.shown = this.latest = this.last = list;
+	}
+
 	update() {
 		this.shown = this.latest;
 	}

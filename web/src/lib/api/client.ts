@@ -22,6 +22,8 @@ import {
 	isVulnerabilityMachines
 } from './finding-checks.js';
 import { isVulnerabilityChanges } from './change-checks.js';
+import { isHistoryPage } from './history-checks.js';
+import { isRiskAcceptance } from './risk-checks.js';
 import type { components, paths } from './generated/schema.js';
 
 export type Session = components['schemas']['Session'];
@@ -57,8 +59,11 @@ export type Fixes = components['schemas']['Fixes'];
 export type FindingQuestion = NonNullable<
 	paths['/api/v1/findings/by-vulnerability']['get']['parameters']['query']
 >;
-/** The states of the ended Findings that a Machine can have. */
-export type EndedOnMachine = 'fixed' | 'confirmed' | 'closed';
+/** The lists of a Machine besides the one of its Findings of now. */
+export type ListOnMachine = 'accepted' | 'fixed' | 'confirmed' | 'closed';
+/** NOTE: its reason is text of a person, so show it only as text. */
+export type AcceptedRisk = components['schemas']['AcceptedRisk'];
+export type RiskAcceptance = components['schemas']['RiskAcceptance'];
 export type VulnerabilityData = components['schemas']['VulnerabilityData'];
 export type JoinProof = components['schemas']['JoinProof'];
 export type JoinProofList = components['schemas']['JoinProofList'];
@@ -112,44 +117,6 @@ const isSession = (data: unknown): data is Session =>
 const isSignInMethods = (data: unknown): data is SignInMethods =>
 	isObject(data) && (data.local_account === 'on' || data.local_account === 'no_password');
 
-// Records, so that the types of the contract refuse a word that is missing here.
-const actions: Record<HistoryEntry['action'], true> = {
-	sign_in: true,
-	sign_out: true,
-	password_set: true,
-	join_proof_created: true,
-	join_proof_withdrawn: true,
-	server_identity_created: true,
-	machine_joined: true,
-	agent_revoked: true,
-	machine_removed: true,
-	identity_conflict: true,
-	record_continued: true,
-	replacement_declined: true
-};
-const people: Record<HistoryEntry['person'], true> = {
-	local_account: true,
-	host_command: true,
-	not_signed_in: true,
-	infra: true,
-	agent: true
-};
-const isHistoryEntry = (data: unknown): data is HistoryEntry =>
-	isObject(data) &&
-	typeof data.id === 'string' &&
-	isTime(data.occurred_at) &&
-	isWordOf(actions, data.action) &&
-	isWordOf(people, data.person) &&
-	(data.result === 'done' || data.result === 'refused') &&
-	isTextOrNull(data.refusal) &&
-	typeof data.is_limit_reached === 'boolean';
-
-const isHistoryPage = (data: unknown): data is HistoryPage =>
-	isObject(data) &&
-	Array.isArray(data.history_entries) &&
-	data.history_entries.every(isHistoryEntry) &&
-	isTextOrNull(data.next_cursor);
-
 const isMachine = (data: unknown): data is Machine =>
 	isObject(data) &&
 	typeof data.id === 'string' &&
@@ -166,6 +133,7 @@ const isMachine = (data: unknown): data is Machine =>
 const isMachineList = (data: unknown): data is MachineList =>
 	isObject(data) && Array.isArray(data.machines) && data.machines.every(isMachine);
 
+// Records, so that the types of the contract refuse a word that is missing here.
 const clouds: Record<NonNullable<Report['managed_node']>, true> = {
 	eks: true,
 	aks: true,
@@ -324,7 +292,7 @@ export function getInventory(id: string): Promise<Answer<Inventory>> {
 /** Without a state, the ones that the Machine has now. */
 export function getMachineFindings(
 	id: string,
-	state?: EndedOnMachine
+	state?: ListOnMachine
 ): Promise<Answer<MachineFindings>> {
 	const params = { path: { id }, query: state && { state } };
 	return ask(
@@ -349,7 +317,7 @@ export function getFindingPage(
 	source_package: string,
 	group: FindingGroup,
 	cursor: string | null,
-	state?: EndedOnMachine
+	state?: ListOnMachine
 ): Promise<Answer<FindingPage>> {
 	const query = { source_package, group, ...(state && { state }), ...withCursor(cursor) };
 	const params = { path: { id }, query };
@@ -423,6 +391,18 @@ export function getVulnerabilityChanges(
 	return ask(
 		(signal) => client.GET('/api/v1/vulnerabilities/{id}/changes', { params, signal }),
 		isVulnerabilityChanges
+	);
+}
+
+/** `until` is a day in UTC. Without a useful answer, Infra possibly has the acceptance. */
+export function acceptRisk(
+	id: string,
+	body: components['schemas']['NewRiskAcceptance']
+): Promise<Answer<RiskAcceptance>> {
+	const params = { path: { id } };
+	return ask(
+		(signal) => client.POST('/api/v1/vulnerabilities/{id}/acceptances', { params, body, signal }),
+		isRiskAcceptance
 	);
 }
 

@@ -4,6 +4,7 @@
 	import { findingWords as words } from '#lib/finding-words.js';
 	import { restartInWords, restartWords } from '#lib/restart-words.js';
 	import ExploitedText from '#lib/shell/ExploitedText.svelte';
+	import RiskText from '#lib/shell/RiskText.svelte';
 	import Severity from '#lib/shell/Severity.svelte';
 	import StatusChip from '#lib/shell/StatusChip.svelte';
 	import { chipInWords, hasEnded, noteInWords, stateIcons } from '#lib/state-words.js';
@@ -46,6 +47,8 @@
 			{#if finding.restart}<span class="min-w-0">{restartInWords(finding.restart)}</span>{/if}
 			{#if note}<span class="min-w-0">{note}</span>{/if}
 		{/if}
+		<!-- Also below an update, which closes the accepted ones too. -->
+		{#if finding.accepted_risk}<RiskText risk={finding.accepted_risk} />{/if}
 	</p>
 	{#if source !== undefined}
 		{@render packages(isNow ? words.installed : words.vulnerable, finding.packages)}

@@ -11,9 +11,10 @@ use super::Error;
 use crate::inventory::Restart;
 
 const EVALUATIONS: &str =
-    "SELECT machine_id::text AS machine, state, is_release_ended, finding_count, update_count,
-        no_data_count, match_failed_count, system, release, restart
-    FROM findings.evaluations";
+    "SELECT machine_id::text AS machine, state, is_release_ended, finding_count, coalesce(accepted.count, 0) AS accepted_count,
+        update_count, no_data_count, match_failed_count, system, release, restart
+    FROM findings.evaluations LEFT JOIN (SELECT machine_id, count(*)::integer AS count
+        FROM findings.accepted_now GROUP BY machine_id) AS accepted USING (machine_id)";
 
 #[derive(FromRow)]
 struct Row {
@@ -21,6 +22,8 @@ struct Row {
     state: String,
     is_release_ended: bool,
     finding_count: i32,
+    /// The ones of them with an accepted risk, which the page of the Machine leaves out.
+    accepted_count: i32,
     update_count: Option<i32>,
     no_data_count: i32,
     match_failed_count: i32,
@@ -79,7 +82,7 @@ impl From<Row> for MachineAssessment {
         let is_known = row.state == "assessed" || row.finding_count > 0;
         Self {
             is_release_ended: row.is_release_ended,
-            finding_count: is_known.then_some(row.finding_count),
+            finding_count: is_known.then_some((row.finding_count - row.accepted_count).max(0)),
             update_count: row.update_count,
             not_assessed: not_assessed.collect(),
             state: row.state,
@@ -105,6 +108,7 @@ pub fn examples() -> Vec<MachineAssessment> {
         state: state.to_owned(),
         is_release_ended: true,
         finding_count: 0,
+        accepted_count: 0,
         update_count: (state == "assessed").then_some(3),
         no_data_count: 2,
         match_failed_count: 1,
@@ -130,6 +134,7 @@ mod tests {
                 state: state.to_owned(),
                 is_release_ended: false,
                 finding_count,
+                accepted_count: finding_count / 2,
                 update_count: None,
                 no_data_count: 0,
                 match_failed_count: 3,
@@ -142,7 +147,8 @@ mod tests {
         assert_eq!(count("assessed", 0)["finding_count"], 0);
         for state in ["no_data", "no_packages"] {
             assert_eq!(count(state, 0)["finding_count"], json!(null), "{state}");
-            assert_eq!(count(state, 7)["finding_count"], 7, "{state}");
+            assert_eq!(count(state, 7)["finding_count"], 4, "{state}");
+            assert_eq!(count(state, 1)["finding_count"], 1, "{state}");
         }
         let expected = json!([{"reason": "match_failed", "count": 3}]);
         assert_eq!(count("assessed", 0)["not_assessed"], expected);

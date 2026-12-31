@@ -21,6 +21,7 @@ const machine = (name: string, change: Partial<AffectedMachine> = {}): AffectedM
 	offered_versions: ['2'],
 	restart: null,
 	old_versions: [],
+	accepted_risk: null,
 	...change
 });
 const names = (machines: AffectedMachine[]) => machines.map(({ name }) => name).join(' ');

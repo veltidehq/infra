@@ -1,18 +1,17 @@
 //! The forms of the answers, as the contract has them, and how the Findings and the updates get them.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde::Serialize;
 
+use super::accepted::{self, AcceptedRisk, Which};
 use super::confirmation::Confirmation;
 use super::finding::{Findings, Named};
 use super::fix::Fix;
-use super::groups::{Cursor, Group, MOST_ROWS, OfGroup, Shown, groups, page};
-use super::lists::Entry;
-use super::saved::SavedUpdate;
+use super::groups::{Cursor, Group, MOST_ROWS, OfGroup, Shown, Wanted, groups, page};
 use super::state::{FindingState, NOW};
-use crate::inventory::{PackageLists, Restart};
+use crate::inventory::Restart;
 use crate::machines::Wait;
 use crate::vulndata::Severity;
 
@@ -37,10 +36,12 @@ pub struct Finding<'a> {
     restart: Option<Restart>,
     /// The ones that somebody knows.
     old_versions: BTreeSet<&'a str>,
+    accepted_risk: Option<&'a AcceptedRisk>,
 }
 
 #[derive(Serialize)]
 pub struct Groups<'a> {
+    accepted_count: usize,
     fixed_count: usize,
     confirmed_count: usize,
     closed_count: usize,
@@ -79,27 +80,6 @@ pub struct Fixes {
 pub struct FindingPage<'a> {
     findings: Vec<Finding<'a>>,
     next_cursor: Option<String>,
-}
-
-#[derive(Serialize)]
-pub struct Updates<'a> {
-    updates: Option<Vec<Update<'a>>>,
-    missing: Option<String>,
-    lists_from: Option<String>,
-    are_lists_old: bool,
-}
-
-#[derive(Serialize)]
-pub struct Update<'a> {
-    name: &'a str,
-    architecture: &'a str,
-    installed_versions: &'a [String],
-    offered_version: &'a str,
-    is_held: bool,
-    is_assessed: bool,
-    finding_count: usize,
-    /// `None` when there are more than `MOST_ROWS`.
-    findings: Option<Vec<Finding<'a>>>,
 }
 
 impl Fixes {
@@ -156,6 +136,7 @@ impl<'a> Finding<'a> {
             id,
             finding,
             of_source,
+            accepted,
         }: Shown<'a>,
         wait: &Wait,
     ) -> Self {
@@ -176,12 +157,13 @@ impl<'a> Finding<'a> {
             removed_packages: of_source.removed_of(finding).collect(),
             restart: of_source.restart_of(finding),
             old_versions: of_source.old_versions_of(finding).collect(),
+            accepted_risk: accepted,
         }
     }
 }
 
 /// All of them, or nothing when they are pages of their own.
-fn few<'a>(shown: Vec<Shown<'a>>, wait: &Wait) -> Option<Vec<Finding<'a>>> {
+pub fn few<'a>(shown: Vec<Shown<'a>>, wait: &Wait) -> Option<Vec<Finding<'a>>> {
     let are_few = shown.len() <= MOST_ROWS;
     let shown = shown.into_iter();
     are_few.then(|| shown.map(|one| Finding::of(one, wait)).collect())
@@ -215,15 +197,22 @@ impl<'a> ShownGroup<'a> {
 /// `wait` is how far the Machine is with the 24 hours after a fix.
 pub fn groups_answer<'a>(
     findings: &'a Findings,
-    states: &[FindingState],
+    accepted: &'a accepted::OfMachine,
+    wanted: Wanted,
     wait: &Wait,
 ) -> Groups<'a> {
-    let groups = groups(findings, states).into_iter();
+    let groups = groups(findings, accepted, wanted).into_iter();
+    let which = Which::Accepted;
+    let left_out = Wanted { states: NOW, which };
+    let accepted_count = findings
+        .iter()
+        .map(|(source, one)| one.shown(source, accepted, left_out).len());
     let count = |state| {
         let all = findings.values().flat_map(|one| one.findings.values());
         all.filter(|one| one.state == state).count()
     };
     Groups {
+        accepted_count: accepted_count.sum(),
         fixed_count: count(FindingState::Fixed),
         confirmed_count: count(FindingState::Confirmed),
         closed_count: count(FindingState::Closed),
@@ -240,51 +229,6 @@ pub fn page_answer<'a>(
     FindingPage {
         findings: page.into_iter().map(|one| Finding::of(one, wait)).collect(),
         next_cursor,
-    }
-}
-
-/// The Findings of a source package that an update closes, in the order of the page.
-pub fn closed_by<'a>(
-    findings: &'a Findings,
-    update: &SavedUpdate,
-    list: &[Entry],
-) -> Vec<Shown<'a>> {
-    let of_source = findings.get(&update.source_package);
-    let shown = of_source.into_iter().flat_map(|one| one.shown(NOW));
-    // The lists are in the order of the IDs.
-    let is_closed = |id: &str| list.binary_search_by(|one| one.id.as_str().cmp(id)).is_ok();
-    shown.filter(|one| is_closed(one.id)).collect()
-}
-
-pub fn updates_answer<'a>(
-    updates: Option<&'a [SavedUpdate]>,
-    findings: &'a Findings,
-    lists: &BTreeMap<i64, Vec<Entry>>,
-    known: PackageLists,
-) -> Updates<'a> {
-    let update = |one: &'a SavedUpdate| {
-        let list = one.list_id.and_then(|id| lists.get(&id));
-        let closed = || closed_by(findings, one, list.map_or(&[][..], Vec::as_slice));
-        Update {
-            name: &one.name,
-            architecture: &one.architecture,
-            installed_versions: &one.installed_versions,
-            offered_version: &one.offered_version,
-            is_held: one.is_held,
-            is_assessed: one.is_assessed,
-            finding_count: one.finding_count,
-            findings: if one.finding_count > MOST_ROWS {
-                None
-            } else {
-                few(closed(), &Wait::default())
-            },
-        }
-    };
-    Updates {
-        updates: updates.map(|updates| updates.iter().map(update).collect()),
-        missing: known.missing,
-        lists_from: known.lists_from,
-        are_lists_old: known.are_old,
     }
 }
 

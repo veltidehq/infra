@@ -42,6 +42,7 @@ test('each filter changes the rows, their numbers, the summary and the address',
 		'Main List',
 		'Needs attention',
 		'Restart needed',
+		'Accepted',
 		'Fixed',
 		'Confirmed',
 		'Closed'

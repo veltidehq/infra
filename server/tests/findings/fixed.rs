@@ -20,7 +20,7 @@ fn of(version: &str) -> Value {
 
 impl Site {
     /// The numbers of the list with this state: vulnerabilities, Findings, Machines, and the ones that need attention.
-    async fn counts(&mut self, state: &str) -> TestResult<[i64; 4]> {
+    pub async fn counts(&mut self, state: &str) -> TestResult<[i64; 4]> {
         let path = format!("/api/v1/findings/by-vulnerability?state={state}");
         let counts = self.browser.get(&path).await?.json()?["counts"].clone();
         let of_machines = format!("/api/v1/findings/by-machine?state={state}");
@@ -78,7 +78,7 @@ async fn container_an_update_by_hand_is_fixed() -> TestResult {
     let shown = site.read(machine, "findings").await?;
     assert_eq!(
         shown,
-        json!({"fixed_count": 1, "confirmed_count": 0, "closed_count": 0, "groups": []})
+        json!({"accepted_count": 0, "fixed_count": 1, "confirmed_count": 0, "closed_count": 0, "groups": []})
     );
     let shown = site.read(machine, "findings?state=fixed").await?;
     let finding = &shown["groups"][0]["packages"][0]["findings"][0];

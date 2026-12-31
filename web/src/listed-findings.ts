@@ -1,5 +1,6 @@
 // Planted Findings of all Machines, and their rows and pages in the order of the real server, for the browser tests.
 import type { components } from '#lib/api/generated/schema.js';
+import { type Risk, risksOf } from './pretend-acceptance';
 
 type Schemas = components['schemas'];
 type Severity = Schemas['Severity'];
@@ -57,6 +58,8 @@ export interface Known {
 	restart: Schemas['Restart'];
 	/** The old versions in use, only with the fix `installed`. */
 	old: string[];
+	/** The accepted risk by the name of each Machine that has one. */
+	accepted: Record<string, Risk>;
 }
 
 export const known = (id: string, change: Partial<Known> = {}): Known => ({
@@ -78,6 +81,7 @@ export const known = (id: string, change: Partial<Known> = {}): Known => ({
 	closed_by: null,
 	restart: { needs: 'service_restart', services: ['nginx'], others: [], is_old_kernel: false },
 	old: ['3.0.13-0ubuntu3'],
+	accepted: {},
 	...change
 });
 
@@ -128,6 +132,7 @@ export function rowsOf(findings: Known[]): Vulnerability[] {
 			const words = own.filter((one) => isNow(one) && one.on.includes(name)).map(({ fix }) => fix);
 			if (words.length) fixes[FIXES.findLast((fix) => words.includes(fix)) ?? 'available'] += 1;
 		}
+		const risks = risksOf(own);
 		const countOf = (source: string) =>
 			own.filter((one) => one.source === source).flatMap(({ on }) => on).length;
 		return {
@@ -139,7 +144,9 @@ export function rowsOf(findings: Known[]): Vulnerability[] {
 				.sort()
 				.sort((one, other) => countOf(other) - countOf(one)),
 			machine_count: machines.length,
-			fixes
+			fixes,
+			accepted_risk: risks[0] ?? null,
+			accepted_risk_count: risks.length
 		};
 	});
 	const placeOf = (one: Vulnerability) =>

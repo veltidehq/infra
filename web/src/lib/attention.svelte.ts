@@ -28,6 +28,14 @@ export class AttentionStatus {
 		else if (refusal === 'signed_out' || refusal === 'forbidden') this.count = 0;
 	}
 
+	/** After an own change, the number from before is wrong. */
+	askAtOnce(): Promise<void> {
+		this.#changes += 1;
+		this.#isAsking = false;
+		this.#knownAt = 0;
+		return this.ask();
+	}
+
 	/** The page Findings asked for the whole list a moment ago. */
 	take(count: number) {
 		this.#changes += 1;

@@ -33,7 +33,7 @@ async fn container_each_group_of_findings_has_its_date_and_one_change() -> TestR
     assert_eq!(site.short_assessment(machine).await?, "waiting null");
     assert_eq!(
         site.read(machine, "findings").await?,
-        json!({"fixed_count": 0, "confirmed_count": 0, "closed_count": 0, "groups": []})
+        json!({"accepted_count": 0, "fixed_count": 0, "confirmed_count": 0, "closed_count": 0, "groups": []})
     );
 
     let bash = deb("bash", "5.2.21-2ubuntu4", "bash");
@@ -57,7 +57,8 @@ async fn container_each_group_of_findings_has_its_date_and_one_change() -> TestR
     let named = |name: &str| json!({"name": name, "version": VULNERABLE, "architecture": "amd64"});
     let mut expected = json!({"id": "CVE-2025-15467", "severity": "medium", "score": 9.8, "is_exploited": false,
         "fix": "not_in_sources", "state": "open", "packages": [named("libssl3t64"), named("openssl")],
-        "restart": null, "old_versions": [], "came_back": false, "confirmation": null, "closed_by": null, "removed_packages": []});
+        "restart": null, "old_versions": [], "came_back": false, "confirmation": null, "closed_by": null, "removed_packages": [],
+        "accepted_risk": null});
     expected["since"] = finding["since"].clone();
     assert_eq!(*finding, expected);
     let first = "openssl: nothing to open, outside_infra, CVE-2025-15467";

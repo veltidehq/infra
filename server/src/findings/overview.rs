@@ -2,12 +2,15 @@
 //! each Machine. ponytail: calculated at each request, for 1,000 Machines. More of them need a saved table.
 
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
+use super::accepted::{OfSource, Which};
 use super::fix::Fix;
 use super::forms::Fixes;
 use super::groups::Group;
 use super::machine_set::MachineSet;
-use super::short_lists::{List, Score};
+use super::short_lists::{List, Score, Short};
 use super::state::FindingState;
 use crate::vulndata::Severity;
 
@@ -21,12 +24,21 @@ pub struct Pair {
     /// The search fits the source package or an installed one, so it fits each Finding here.
     pub is_found: bool,
     pub machines: MachineSet,
+    /// The accepted risks of the source package, also of Machines that do not have this list.
+    pub accepted: Option<Arc<OfSource>>,
 }
 
 impl Pair {
     pub fn has(&self, vulnerability: u32) -> bool {
         let mut entries = self.list.iter();
         entries.any(|one| one.vulnerability == vulnerability)
+    }
+
+    /// Each decision with its Machines. An ended Finding has none.
+    pub fn accepted_of(&self, vulnerability: u32) -> &[(usize, MachineSet)] {
+        let of_source = self.accepted.as_ref().filter(|_| !self.state.has_ended());
+        let own = of_source.and_then(|all| all.get(&vulnerability));
+        own.map_or(&[], Vec::as_slice)
     }
 }
 
@@ -37,6 +49,7 @@ pub struct Choice {
     pub is_exploited: Option<bool>,
     /// Only these states. `None` for all of them.
     pub states: Option<&'static [FindingState]>,
+    pub which: Which,
     /// Whether the ID with each number fits the search. It has a use only without `is_found`.
     pub fits: Vec<bool>,
     pub machines: Option<MachineSet>,
@@ -49,12 +62,14 @@ struct Same {
     vulnerability: u32,
     source: u32,
     /// The place of its Machines.
-    pair: usize,
+    machines: usize,
     state: FindingState,
     severity: Severity,
     fix: Fix,
     is_exploited: bool,
     score: Option<Score>,
+    /// The places of the decisions that accept it.
+    risks: Vec<usize>,
 }
 
 /// All Findings of one vulnerability that count.
@@ -74,6 +89,8 @@ pub struct Vulnerability {
     pub fixes: Fixes,
     /// No Machine has it any more, among the Findings that count.
     pub has_ended: bool,
+    /// The places of the decisions about them. The one that ends first is first.
+    pub risks: Vec<usize>,
 }
 
 /// The Findings of one Machine that count.
@@ -85,11 +102,13 @@ pub struct Numbers {
 }
 
 pub struct Overview {
-    /// The Machines of each pair that count.
+    /// The Machines of each pair that count, and the ones of each Finding with an accepted risk.
     machines: Vec<MachineSet>,
     /// In the order of `vulnerabilities`.
     findings: Vec<Same>,
     pub vulnerabilities: Vec<Vulnerability>,
+    /// What a list without the accepted ones leaves out, in each state of now. Empty for another list.
+    pub left_out: Vec<Vulnerability>,
 }
 
 impl Vulnerability {
@@ -104,55 +123,107 @@ impl Vulnerability {
 
 pub fn overview(pairs: &[Pair], choice: &Choice) -> Overview {
     let mut machines = Vec::with_capacity(pairs.len());
-    let mut findings = Vec::new();
-    for (place, pair) in pairs.iter().enumerate() {
+    let (mut findings, mut left_out) = (Vec::new(), Vec::new());
+    for pair in pairs {
         let is_asked = choice.states.is_none_or(|all| all.contains(&pair.state));
+        // Most source packages have none, and the list of a kernel is long.
+        let has_accepted = pair.accepted.is_some() && !pair.state.has_ended();
         let own = match &choice.machines {
-            _ if !is_asked => MachineSet::default(),
+            _ if !is_asked && !has_accepted => continue,
             Some(some) => pair.machines.both(some),
             None => pair.machines.clone(),
         };
-        if !own.is_empty() {
-            let entries = pair.list.iter().filter(|one| {
-                let is_found = || choice.fits.get(one.vulnerability as usize) == Some(&true);
-                choice.only.is_none_or(|only| only == one.vulnerability)
-                    && choice.severity.is_none_or(|asked| asked == one.severity)
-                    && choice
-                        .is_exploited
-                        .is_none_or(|asked| asked == one.is_exploited)
-                    && (pair.is_found || is_found())
-            });
-            findings.extend(entries.map(|one| Same {
+        if own.is_empty() {
+            continue;
+        }
+        let place = machines.len();
+        machines.push(own);
+        for one in pair.list.iter().filter(|one| fits(pair, one, choice)) {
+            let same = |machines, risks| Same {
                 vulnerability: one.vulnerability,
                 source: pair.source,
-                pair: place,
+                machines,
                 state: pair.state,
                 severity: one.severity,
                 fix: one.fix,
                 is_exploited: one.is_exploited,
                 score: one.score,
-            }));
+                risks,
+            };
+            let decisions = if has_accepted {
+                pair.accepted_of(one.vulnerability)
+            } else {
+                &[]
+            };
+            if decisions.is_empty() {
+                if is_asked && choice.which != Which::Accepted {
+                    findings.push(same(place, Vec::new()));
+                }
+                continue;
+            }
+            let (accepted, risks) = split(&machines[place], decisions);
+            let rest = machines[place].without(&accepted);
+            if !accepted.is_empty() {
+                let one = same(machines.len(), risks);
+                match choice.which {
+                    Which::NotAccepted => left_out.push(one),
+                    _ if is_asked => findings.push(one),
+                    _ => {}
+                }
+                machines.push(accepted);
+            }
+            if is_asked && choice.which != Which::Accepted && !rest.is_empty() {
+                findings.push(same(machines.len(), Vec::new()));
+                machines.push(rest);
+            }
         }
-        machines.push(own);
     }
-    // The worst word first, so that a Machine counts with it.
-    findings.sort_unstable_by_key(|one| (one.vulnerability, Reverse(one.fix), one.source));
-    let vulnerabilities = findings.chunk_by(|one, next| one.vulnerability == next.vulnerability);
+    let left_out = vulnerabilities(&mut left_out, &machines);
     Overview {
-        vulnerabilities: vulnerabilities
-            .filter_map(|findings| fold(findings, &machines))
-            .collect(),
+        vulnerabilities: vulnerabilities(&mut findings, &machines),
         findings,
         machines,
+        left_out,
     }
 }
 
-fn fold(findings: &[Same], of_pairs: &[MachineSet]) -> Option<Vulnerability> {
+fn fits(pair: &Pair, one: &Short, choice: &Choice) -> bool {
+    let is_found = || choice.fits.get(one.vulnerability as usize) == Some(&true);
+    choice.only.is_none_or(|only| only == one.vulnerability)
+        && choice.severity.is_none_or(|asked| asked == one.severity)
+        && choice
+            .is_exploited
+            .is_none_or(|asked| asked == one.is_exploited)
+        && (pair.is_found || is_found())
+}
+
+/// The Machines whose Finding is accepted, and the decisions about them.
+fn split(own: &MachineSet, decisions: &[(usize, MachineSet)]) -> (MachineSet, Vec<usize>) {
+    let (mut accepted, mut risks) = (MachineSet::default(), Vec::new());
+    for (decision, machines) in decisions {
+        if accepted.add(&own.both(machines)) > 0 {
+            risks.push(*decision);
+        }
+    }
+    (accepted, risks)
+}
+
+/// Sorts the Findings, and joins the ones of each vulnerability in the same order.
+fn vulnerabilities(findings: &mut [Same], machines: &[MachineSet]) -> Vec<Vulnerability> {
+    // The worst word first, so that a Machine counts with it.
+    findings.sort_unstable_by_key(|one| (one.vulnerability, Reverse(one.fix), one.source));
+    let vulnerabilities = findings.chunk_by(|one, next| one.vulnerability == next.vulnerability);
+    vulnerabilities
+        .filter_map(|findings| fold(findings, machines))
+        .collect()
+}
+
+fn fold(findings: &[Same], all: &[MachineSet]) -> Option<Vulnerability> {
     let mut machines = MachineSet::default();
     let mut fixes = Fixes::default();
     let mut sources: Vec<(u32, usize)> = Vec::new();
     for one in findings {
-        let own = &of_pairs[one.pair];
+        let own = &all[one.machines];
         let new = machines.add(own);
         if !one.state.has_ended() {
             fixes.add(one.fix, new);
@@ -160,10 +231,15 @@ fn fold(findings: &[Same], of_pairs: &[MachineSet]) -> Option<Vulnerability> {
         // A Machine has a vulnerability one time below each source package, so the numbers add up.
         let number = own.len();
         match sources.iter_mut().find(|(source, _)| *source == one.source) {
-            Some((_, all)) => *all += number,
+            Some((_, sum)) => *sum += number,
             None => sources.push((one.source, number)),
         }
     }
+    let risks: BTreeSet<_> = findings
+        .iter()
+        .flat_map(|one| &one.risks)
+        .copied()
+        .collect();
     sources.sort_unstable_by_key(|&(source, number)| (Reverse(number), source));
     Some(Vulnerability {
         id: findings.first()?.vulnerability,
@@ -176,6 +252,7 @@ fn fold(findings: &[Same], of_pairs: &[MachineSet]) -> Option<Vulnerability> {
         machine_count: machines.len(),
         machines,
         fixes,
+        risks: risks.into_iter().collect(),
     })
 }
 
@@ -196,7 +273,7 @@ impl Overview {
             for one in findings {
                 let needs_attention = !one.state.has_ended()
                     && Group::with(one.severity, one.is_exploited) <= Group::Critical;
-                for place in self.machines[one.pair].places() {
+                for place in self.machines[one.machines].places() {
                     all[place].findings += 1;
                     all[place].attention += usize::from(needs_attention);
                 }

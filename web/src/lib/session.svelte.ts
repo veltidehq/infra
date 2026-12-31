@@ -37,6 +37,10 @@ export class SessionStatus {
 		return !this.current || this.current.roles.includes('administrator');
 	}
 
+	get canAcceptRisk(): boolean {
+		return this.canManageMachines;
+	}
+
 	/** Asks one time also when several callers ask together. */
 	ask(): Promise<void> {
 		this.#request ??= this.#ask().finally(() => (this.#request = undefined));

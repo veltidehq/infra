@@ -40,6 +40,12 @@ impl MachineSet {
         Self(both.collect())
     }
 
+    pub fn without(&self, others: &Self) -> Self {
+        let others = others.0.iter().chain(std::iter::repeat(&0));
+        let rest = self.0.iter().zip(others).map(|(own, other)| own & !other);
+        Self(rest.collect())
+    }
+
     /// The places, the lowest first.
     pub fn places(&self) -> impl Iterator<Item = usize> {
         self.0.iter().enumerate().flat_map(|(place, word)| {
@@ -76,6 +82,8 @@ mod tests {
         for both in [set.both(&few), few.both(&set)] {
             assert_eq!(both.places().collect::<Vec<_>>(), [1]);
         }
+        assert_eq!(few.without(&set).places().collect::<Vec<_>>(), [2]);
+        assert_eq!(set.without(&few).len(), 5);
         assert!(set.both(&MachineSet::default()).is_empty());
         assert!(few.both(&[70].into_iter().collect()).is_empty());
     }

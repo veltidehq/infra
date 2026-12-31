@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import {
 	type Filter,
 	NO_FILTER,
+	acceptedOf,
 	changed,
 	endedOf,
 	hasOnlyFixed,
@@ -38,6 +39,10 @@ test('an address and its filter say the same', () => {
 		expect(endedOf(filter)).toBe(state);
 	}
 	expect(endedOf(read('state=restart-needed'))).toBeUndefined();
+	const accepted = acceptedOf(read('by=machine&state=needs-attention&severity=high&q=a&page=3'));
+	expect(queryOf(accepted)).toBe('by=machine&state=accepted&severity=high&q=a');
+	expect(questionOf(accepted)).toEqual({ state: 'accepted', severity: 'high', search: 'a' });
+	expect(endedOf(accepted)).toBeUndefined();
 	expect(questionOf(read('exploited=no'))).toEqual({ is_exploited: false });
 });
 

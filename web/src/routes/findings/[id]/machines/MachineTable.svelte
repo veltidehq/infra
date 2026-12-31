@@ -6,13 +6,14 @@
 	import { findingWords, systemInWords } from '#lib/finding-words.js';
 	import { restartInWords, restartWords } from '#lib/restart-words.js';
 	import Icon from '#lib/shell/Icon.svelte';
+	import RiskText from '#lib/shell/RiskText.svelte';
 	import StatusChip from '#lib/shell/StatusChip.svelte';
 	import { DETAIL_TITLE, focusTitle } from '#lib/shell/titles.js';
 	import { chipInWords, hasEnded, noteInWords, stateIcons } from '#lib/state-words.js';
 	import { text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
 	import { offeredInWords, vulnerabilityWords } from '#lib/vulnerability-words.js';
-	import { queryOfState } from '../../../machines/[id]/findings/choice';
+	import { queryOfAffected } from '../../../machines/[id]/findings/choice';
 	import { COLUMNS, type Column, FIRST_ORDER, hasOthers, sorted, versionsOf } from './table';
 
 	let { id, latest }: { id: string; latest: AffectedMachine[] } = $props();
@@ -104,7 +105,7 @@
 				{const versions = $derived(versionsOf(row.installed))}
 				{const note = $derived(noteInWords(row, row.name))}
 				{const isEnded = $derived(hasEnded(row.state))}
-				{const query = $derived(queryOfState(row.state))}
+				{const query = $derived(queryOfAffected(row))}
 				<tr class="border-t border-rule align-top wrap-anywhere">
 					<th scope="row" class="px-3 py-table-cell-y font-medium">
 						{#if row.is_removed}
@@ -130,6 +131,11 @@
 								<span class="mt-1.5 block text-meta text-text-2">{sentence}</span>
 							{/if}
 						{/each}
+						{#if row.accepted_risk}
+							<span class="mt-1.5 flex flex-wrap items-center gap-1.5 text-meta text-text-2">
+								<RiskText risk={row.accepted_risk} />
+							</span>
+						{/if}
 					</td>
 					<td class="px-3 py-table-cell-y">
 						{#if isEnded && versions.length}

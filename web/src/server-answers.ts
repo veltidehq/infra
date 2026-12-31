@@ -23,6 +23,7 @@ const VULNERABILITY = 'GET /api/v1/vulnerabilities/{id}';
 const DESCRIPTION = 'GET /api/v1/vulnerabilities/{id}/description';
 const AFFECTED = 'GET /api/v1/vulnerabilities/{id}/machines';
 const CHANGES_OF_ONE = 'GET /api/v1/vulnerabilities/{id}/changes';
+const ACCEPT = 'POST /api/v1/vulnerabilities/{id}/acceptances';
 /** What the tabs of one CVE ask for. */
 const ONE = [VULNERABILITY, DESCRIPTION, AFFECTED, CHANGES_OF_ONE];
 /** What the page Findings asks for. The badge asks for the first one. */
@@ -59,6 +60,7 @@ export const done = {
 	[DESCRIPTION]: 200,
 	[AFFECTED]: 200,
 	[CHANGES_OF_ONE]: 200,
+	[ACCEPT]: 200,
 	[REVOKE]: 204,
 	[REMOVE]: 204,
 	[YES]: 204,
@@ -81,17 +83,21 @@ export const refusals = {
 			MACHINES,
 			...BROWSE,
 			...TABS,
-			...CHANGES
+			...CHANGES,
+			ACCEPT
 		]
 	},
 	signedOut: {
 		status: 401,
 		code: 'signed_out',
-		from: [SESSION, SIGN_OUT, HISTORY, DATA, ...JOINING, MACHINES, ...BROWSE, ...TABS, ...CHANGES]
+		from: [
+			...[SESSION, SIGN_OUT, HISTORY, DATA, ...JOINING, MACHINES],
+			...[...BROWSE, ...TABS, ...CHANGES, ACCEPT]
+		]
 	},
 	signInRefused: { status: 401, code: 'sign_in_refused', from: [SIGN_IN] },
 	tooManyAttempts: { status: 429, code: 'too_many_attempts', from: [SIGN_IN] },
-	wrongOrigin: { status: 403, code: 'wrong_origin', from: [SIGN_IN] },
+	wrongOrigin: { status: 403, code: 'wrong_origin', from: [SIGN_IN, ACCEPT] },
 	invalidRequest: {
 		status: 400,
 		code: 'invalid_request',
@@ -100,12 +106,14 @@ export const refusals = {
 	forbidden: {
 		status: 403,
 		code: 'forbidden',
-		from: [DATA, ...JOINING, MACHINES, ...BROWSE, ...TABS, ...CHANGES]
+		from: [DATA, ...JOINING, MACHINES, ...BROWSE, ...TABS, ...CHANGES, ACCEPT]
 	},
 	invalidFilter: { status: 400, code: 'invalid_request', from: [BY_VULNERABILITY, BY_MACHINE] },
-	noVulnerability: { status: 404, code: 'not_found', from: ONE },
+	noVulnerability: { status: 404, code: 'not_found', from: [...ONE, ACCEPT] },
 	noMachine: { status: 404, code: 'not_found', from: [...TABS, ...CHANGES] },
 	notOpen: { status: 409, code: 'replacement_not_open', from: [YES] },
 	signInTooOld: { status: 403, code: 'sign_in_too_old', from: [CREATE_PROOF, WITHDRAW_PROOF] },
-	endNotPermitted: { status: 400, code: 'end_not_permitted', from: [CREATE_PROOF] }
+	endNotPermitted: { status: 400, code: 'end_not_permitted', from: [CREATE_PROOF] },
+	invalidAcceptance: { status: 400, code: 'invalid_request', from: [ACCEPT] },
+	dayNotPermitted: { status: 400, code: 'end_not_permitted', from: [ACCEPT] }
 } as const satisfies Record<string, Refusal>;

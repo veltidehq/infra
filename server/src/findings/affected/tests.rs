@@ -90,6 +90,7 @@ fn known(findings: Vec<Found>, offered: &[(u128, &[&str])]) -> Known {
         ]),
         offered: offered.collect(),
         waits: HashMap::new(),
+        accepted: HashMap::new(),
     }
 }
 
@@ -112,7 +113,13 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
         found(2, LATE, &OPENSSL, INSTALLED),
         found(9, LATE, &OPENSSL, NO_FIX),
     ];
-    let before = known(findings, &[(1, &["3.0-7"])]);
+    let mut before = known(findings, &[(1, &["3.0-7"])]);
+    let risk = AcceptedRisk {
+        person: "local_account".to_owned(),
+        reason: "Payment freeze".to_owned(),
+        until: "2027-01-31".to_owned(),
+    };
+    before.accepted.insert(Uuid::from_u128(1), risk);
     vec![
         ("VulnerabilityMachines", shown(&machines, &before)),
         ("VulnerabilityMachines", shown(&machines, &all_ended())),
@@ -132,7 +139,7 @@ fn a_machine_with_two_source_packages_is_one_row() {
         "id": Uuid::from_u128(1), "name": "web-01", "system": "ubuntu", "release": "24.04", "state": "open",
         "is_removed": false, "since": EARLY, "came_back": false, "confirmation": null, "closed_by": null, "removed_packages": [], "fix": "not_released", "offered_versions": ["6.9-2"],
         "installed": [named("linux-image-1", "6.8-1"), named("linux-image-aws", "6.9-1")],
-        "restart": null, "old_versions": [],
+        "restart": null, "old_versions": [], "accepted_risk": null,
     }]});
     assert_eq!(answer, expected);
 }

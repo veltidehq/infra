@@ -37,7 +37,14 @@ pub fn silent() -> Wait {
 #[test]
 fn a_fixed_finding_says_what_it_waits_for() {
     let findings = ended();
-    let answer = |states: &[FindingState]| json!(groups_answer(&findings, states, &silent()));
+    let answer = |states| {
+        json!(groups_answer(
+            &findings,
+            &nothing(),
+            Wanted::all(states),
+            &silent()
+        ))
+    };
     let fixed = answer(&[FindingState::Fixed]);
     assert_eq!(
         (&fixed["fixed_count"], &fixed["confirmed_count"]),

@@ -37,11 +37,21 @@ export function historyEntry(
 	action: HistoryEntry['action'],
 	person: HistoryEntry['person'],
 	refusal: string | null = null,
-	is_limit_reached = false
+	is_limit_reached = false,
+	accepted_risk: HistoryEntry['accepted_risk'] = null
 ): HistoryEntry {
 	const id = `019b5000-0000-7000-8000-${time.replace(/\D/g, '').slice(0, 12)}`;
 	const result = refusal === null ? 'done' : 'refused';
-	return { id, occurred_at: time, action, person, result, refusal, is_limit_reached };
+	return {
+		id,
+		occurred_at: time,
+		action,
+		person,
+		result,
+		refusal,
+		is_limit_reached,
+		accepted_risk
+	};
 }
 
 /** `count` sign-ins, the newest first: one for each hour back from 10 March 2026, 09:12 UTC. */
@@ -228,6 +238,7 @@ export class Server {
 			default:
 				if (/^GET \/api\/v1\/(findings|vulnerabilities)\//.test(operation))
 					return this.allFindings.handle(route, session);
+				if (operation.endsWith('/acceptances')) return this.allFindings.accept(route, session);
 				if (operation.endsWith('/replacement')) return this.machines.decide(route, session);
 				if (operation.startsWith('DELETE /api/v1/machines/'))
 					return this.machines.end(route, session);

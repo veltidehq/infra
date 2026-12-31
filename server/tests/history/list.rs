@@ -32,7 +32,7 @@ const OLD_ENTRY: &str = "
 /// Each entry as the API shows it, the newest first. With the same time, the larger ID is first.
 const EXPECTED: &str = "
     SELECT jsonb_build_object('id', id, 'action', action, 'person', person, 'result', result,
-        'refusal', refusal, 'is_limit_reached', is_limit_reached, 'occurred_at',
+        'refusal', refusal, 'is_limit_reached', is_limit_reached, 'accepted_risk', NULL, 'occurred_at',
         to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))::text
     FROM history.entries ORDER BY occurred_at DESC, id DESC";
 

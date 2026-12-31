@@ -2,7 +2,7 @@
 import type { Route } from '@playwright/test';
 import type { components, paths } from '#lib/api/generated/schema.js';
 import type { Answer } from './built-interface';
-import { refuse } from './join-proofs';
+import { NOW, refuse } from './join-proofs';
 import {
 	type AssessedMachine,
 	GROUPS,
@@ -10,12 +10,8 @@ import {
 	MOST_ROWS,
 	PAGE_SIZE,
 	SEVERITIES,
-	STATES,
-	type State,
 	collapsed,
 	groupOf,
-	highest,
-	highestScore,
 	isNow,
 	needsAttention,
 	pageOf,
@@ -23,31 +19,30 @@ import {
 	stateOf,
 	unique
 } from './listed-findings';
-import { type Change, type Description, affectedOf, pageOfChanges } from './one-vulnerability';
+import {
+	type Change,
+	type Description,
+	VENDORS,
+	affectedOf,
+	detailOf,
+	pageOfChanges
+} from './one-vulnerability';
+import { accept, partOf } from './pretend-acceptance';
 import { done, refusals } from './server-answers';
 
 export { type Known, assessed, known, many } from './listed-findings';
 export { change } from './one-vulnerability';
+export { risk } from './pretend-acceptance';
 
 type Schemas = components['schemas'];
 type Session = Schemas['Session'];
-type Vendor = Schemas['VulnerabilityDetail']['vendors'][number];
 type Parameters = keyof NonNullable<
 	paths['/api/v1/findings/by-vulnerability']['get']['parameters']['query']
 >;
 
-const VENDORS: Record<string, Vendor['vendor']> = {
-	ubuntu: 'ubuntu',
-	debian: 'debian',
-	rhel: 'red_hat',
-	rocky: 'red_hat',
-	almalinux: 'red_hat',
-	ol: 'oracle',
-	amzn: 'amazon'
-};
 /** What each parameter can be. The real server refuses each other one. */
 const PERMITTED: Record<Parameters, RegExp> = {
-	state: /^(main_list|needs_attention|restart_needed|fixed|confirmed|closed)$/,
+	state: /^(main_list|needs_attention|restart_needed|accepted|fixed|confirmed|closed)$/,
 	severity: new RegExp(`^(${SEVERITIES.join('|')})$`),
 	is_exploited: /^(true|false)$/,
 	system: new RegExp(`^(${Object.keys(VENDORS).join('|')})-\\d+(\\.\\d+)*$`),
@@ -85,6 +80,24 @@ export class PretendAllFindings {
 	};
 	/** The changes of each CVE, the newest first. */
 	changes: Change[] = [];
+	/** The body of each acceptance, also without success. */
+	readonly acceptances: Schemas['NewRiskAcceptance'][] = [];
+	acceptAnswer: Answer | undefined;
+
+	/** Accepts the risk of one CVE, with the checks of the real server. */
+	accept(route: Route, session: Session | undefined): Promise<void> {
+		const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2) ?? '');
+		const body = route.request().postDataJSON() as Schemas['NewRiskAcceptance'];
+		this.acceptances.push(body);
+		if (this.acceptAnswer) return this.acceptAnswer(route);
+		if (!session) return refuse(refusals.signedOut)(route);
+		if (!session.roles.length) return refuse(refusals.forbidden)(route);
+		const today = NOW.slice(0, 10);
+		const machine_count = accept(id, body, this.findings, this.machines, today);
+		if (typeof machine_count === 'string') return refuse(refusals[machine_count])(route);
+		const json = { machine_count } satisfies Schemas['RiskAcceptance'];
+		return route.fulfill({ status: done['POST /api/v1/vulnerabilities/{id}/acceptances'], json });
+	}
 
 	handle(route: Route, session: Session | undefined): Promise<void> {
 		const { pathname, searchParams } = new URL(route.request().url());
@@ -121,7 +134,7 @@ export class PretendAllFindings {
 			return good(done['GET /api/v1/vulnerabilities/{id}/machines'], json);
 		}
 		if (!isList) {
-			const json = this.#detail(kind);
+			const json = detailOf(kind, this.findings, this.machines);
 			if (!json) return refuse(refusals.noVulnerability)(route);
 			return good(done['GET /api/v1/vulnerabilities/{id}'], json);
 		}
@@ -143,13 +156,14 @@ export class PretendAllFindings {
 		const isExploited = query.get('is_exploited');
 		const own = this.machines.filter((one) => !system || systemOf(one) === system);
 		const state = query.get('state') ?? 'main_list';
-		const fitsState = (one: Known) =>
-			['main_list', 'needs_attention'].includes(state) ? isNow(one) : stateOf(one) === state;
+		const ofNow = ['main_list', 'needs_attention', 'accepted'];
+		const fitsState = (one: Known) => (ofNow.includes(state) ? isNow(one) : stateOf(one) === state);
 		const isWhole = this.findings.some(({ id }) => id.toLowerCase() === search);
 		const fitsId = (id: string) =>
 			isWhole ? id.toLowerCase() === search : id.toLowerCase().includes(search);
 		return this.findings
 			.map((one) => ({ ...one, on: one.on.filter((name) => own.some((own) => own.name === name)) }))
+			.map((one) => (isNow(one) ? partOf(one, state === 'accepted') : one))
 			.filter(
 				(one) =>
 					one.on.length > 0 &&
@@ -161,8 +175,8 @@ export class PretendAllFindings {
 			);
 	}
 
-	/** The rows of the list, and what both lists say about it. */
-	#list(query: URLSearchParams) {
+	/** The rows of the list, and their Findings. */
+	#chosen(query: URLSearchParams) {
 		const [group, source] = [query.get('group'), query.get('source_package')];
 		const fitting = this.#fitting(query);
 		const rows = rowsOf(fitting).filter(
@@ -172,10 +186,22 @@ export class PretendAllFindings {
 				(!source || one.source_packages[0] === source)
 		);
 		const findings = fitting.filter(({ id }) => rows.some((row) => row.id === id));
+		return { rows, findings, haveEnded: fitting.every((one) => !isNow(one)) };
+	}
+
+	/** The same with what both lists say about the whole list. */
+	#list(query: URLSearchParams) {
+		const { rows, findings, haveEnded } = this.#chosen(query);
 		const machines = this.machines.filter((one) => !one.is_removed);
 		const systems = unique(machines.map(systemOf)).sort(inOrder);
-		const haveEnded = fitting.every((one) => !isNow(one));
+		const state = query.get('state') ?? 'main_list';
+		const leavesOut = ['main_list', 'needs_attention', 'restart_needed'].includes(state);
+		const accepted = new URLSearchParams(query);
+		accepted.set('state', 'accepted');
 		const start = {
+			accepted_count: leavesOut
+				? this.#chosen(accepted).findings.flatMap(({ on }) => on).length
+				: null,
 			counts: {
 				vulnerabilities: rows.length,
 				findings: findings.flatMap(({ on }) => on).length,
@@ -240,44 +266,5 @@ export class PretendAllFindings {
 			);
 		const { place, first } = pageOf(all.length, query);
 		return { ...start, ...place, rows: all.slice(first, first + PAGE_SIZE) };
-	}
-
-	#detail(id: string): Schemas['VulnerabilityDetail'] | undefined {
-		const all = this.findings.filter((one) => one.id === id);
-		const now = all.filter(isNow);
-		// Without a Machine that has it, the last Findings say what it was.
-		const own = now.length ? now : all;
-		const [row] = rowsOf(own);
-		if (!row) return undefined;
-		const firstOf = (name: string) =>
-			STATES.find((state) => all.some((one) => stateOf(one) === state && one.on.includes(name)));
-		const names = unique(all.flatMap(({ on }) => on));
-		const countOf = (state: State) => names.filter((name) => firstOf(name) === state).length;
-		const vendorOf = (name: string) =>
-			VENDORS[this.machines.find((one) => one.name === name)?.system ?? ''];
-		const vendors = unique(own.flatMap(({ on }) => on.flatMap((name) => vendorOf(name) ?? [])));
-		const shown = vendors.map((vendor) => {
-			const known = own.filter(({ on }) => on.some((name) => vendorOf(name) === vendor));
-			const names = known.flatMap(({ on }) => on.filter((name) => vendorOf(name) === vendor));
-			return {
-				vendor,
-				severity: highest(known.map(({ severity }) => severity)),
-				score: highestScore(known.map(({ score }) => score)),
-				machine_count: now.length ? unique(names).length : 0
-			};
-		});
-		const placeOf = ({ severity }: Vendor) => SEVERITIES.indexOf(severity);
-		return {
-			...row,
-			machine_count: now.length ? row.machine_count : 0,
-			states: {
-				open: countOf('open'),
-				restart_needed: countOf('restart_needed'),
-				fixed: countOf('fixed'),
-				confirmed: countOf('confirmed'),
-				closed: countOf('closed')
-			},
-			vendors: shown.sort((one, other) => placeOf(one) - placeOf(other))
-		};
 	}
 }

@@ -24,6 +24,10 @@ pub use scope::Scope;
 // The web interface waits 5 s for an answer, and the check of the session or of a password can need 2 s before this.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 const UNDEFINED_TABLE: &str = "42P01";
+const INSERT: &str = "INSERT INTO history.entries
+        (id, machine_id, action, person, result, refusal, is_limit_reached, vulnerability_id, reason, until)
+    SELECT id, machine_id, $3, $4, $5, $6, $7, $8, $9, $10::date
+    FROM unnest($1::uuid[], $2::uuid[]) AS new (id, machine_id)";
 
 /// What somebody did. The contract has the same words in `HistoryAction`, and the table permits only these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,11 +48,13 @@ pub enum Action {
     RecordContinued,
     /// This Machine is no new installation of an older one.
     ReplacementDeclined,
+    /// Somebody lives with a vulnerability of this Machine until a day.
+    RiskAccepted,
 }
 
 impl Action {
     #[cfg(test)]
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::SignIn,
         Self::SignOut,
         Self::PasswordSet,
@@ -61,6 +67,7 @@ impl Action {
         Self::IdentityConflict,
         Self::RecordContinued,
         Self::ReplacementDeclined,
+        Self::RiskAccepted,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -77,6 +84,7 @@ impl Action {
             Self::IdentityConflict => "identity_conflict",
             Self::RecordContinued => "record_continued",
             Self::ReplacementDeclined => "replacement_declined",
+            Self::RiskAccepted => "risk_accepted",
         }
     }
 }
@@ -115,11 +123,23 @@ impl Person {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub enum Outcome {
+/// What the entry of an accepted risk says.
+/// NOTE: no `Debug`, so that no log can have the reason, which is a text of a person.
+#[derive(Clone, Copy)]
+pub struct Risk<'a> {
+    pub vulnerability: &'a str,
+    pub reason: &'a str,
+    /// A day in UTC, for example `2027-01-31`.
+    pub until: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub enum Outcome<'a> {
     Done,
     /// A change of the Machine with this ID. Nobody can add the ID to an entry later.
     DoneToMachine(Uuid),
+    /// One entry for each of these Machines.
+    RiskAccepted(&'a [Uuid], Risk<'a>),
     Refused {
         code: &'static str,
         /// More refusals with this code can follow without an entry.
@@ -195,36 +215,43 @@ async fn in_time<T>(answer: impl Future<Output = Result<T, Error>>) -> Result<T,
         .unwrap_or_else(|_| Err(Error::Database("no answer in time".to_owned())))
 }
 
-/// The only function that writes an entry. It gets the open transaction of the change, never the pool.
+/// The only function that writes entries: one, or one for each Machine of an accepted risk. It gets the open transaction of the change, never the pool.
 /// NOTE: call it after the change, so that the entry has the time after each wait, and save nothing when it fails.
 pub async fn record(
     transaction: &mut Transaction<'_, Postgres>,
     action: Action,
     person: Person,
-    outcome: Outcome,
+    outcome: Outcome<'_>,
 ) -> Result<(), Error> {
-    let (result, machine, refusal, is_limit_reached) = match outcome {
-        Outcome::Done => ("done", None, None, false),
-        Outcome::DoneToMachine(machine) => ("done", Some(machine), None, false),
+    let (mut machines, mut risk) = (vec![None], None);
+    let (mut refusal, mut is_last) = (None, false);
+    match outcome {
+        Outcome::Done => {}
+        Outcome::DoneToMachine(machine) => machines = vec![Some(machine)],
+        Outcome::RiskAccepted(all, accepted) => {
+            machines = all.iter().copied().map(Some).collect();
+            risk = Some(accepted);
+        }
         Outcome::Refused {
             code,
             is_limit_reached,
-        } => ("refused", None, Some(code), is_limit_reached),
-    };
-    let written = sqlx::query(
-        "INSERT INTO history.entries (id, action, person, result, machine_id, refusal, is_limit_reached)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
-    )
-    .bind(Uuid::now_v7())
-    .bind(action.name())
-    .bind(person.name())
-    .bind(result)
-    .bind(machine)
-    .bind(refusal)
-    .bind(is_limit_reached)
-    .execute(&mut **transaction)
-    .await?;
-    if written.rows_affected() == 1 {
+        } => (refusal, is_last) = (Some(code), is_limit_reached),
+    }
+    let ids: Vec<_> = machines.iter().map(|_| Uuid::now_v7()).collect();
+    let written = sqlx::query(INSERT)
+        .bind(&ids)
+        .bind(machines)
+        .bind(action.name())
+        .bind(person.name())
+        .bind(refusal.map_or("done", |_| "refused"))
+        .bind(refusal)
+        .bind(is_last)
+        .bind(risk.map(|one| one.vulnerability))
+        .bind(risk.map(|one| one.reason))
+        .bind(risk.map(|one| one.until))
+        .execute(&mut **transaction)
+        .await?;
+    if written.rows_affected() == ids.len() as u64 {
         Ok(())
     } else {
         Err(Error::NotWritten)

@@ -8,13 +8,14 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Extension, Query, State};
 use sqlx::PgPool;
 
+use super::accepted::Which;
 use super::answer::{Answer, json};
 use super::browse::{Counts, OfGroup, Place, Row, chosen, has_state, page};
 use super::browse_forms::{
     ByMachine, ByVulnerability, MachineCounts, MachineRow, Many, ShownGroup, ShownRow, ShownSystem,
     ShownVulnerability,
 };
-use super::filter::{Asked, Filter};
+use super::filter::{Asked, Filter, ListState};
 use super::forms::word_of;
 use super::moment::{About, Moment, filter_id};
 use super::overview::{Choice, Numbers, Overview, Vulnerability, overview};
@@ -73,11 +74,35 @@ impl Moment {
             severity: filter.severity,
             is_exploited: filter.is_exploited,
             states: Some(filter.state.of_findings()),
+            which: filter.state.which(),
             fits: search.map_or_else(Vec::new, |search| self.fitting_ids(search)),
             machines: filter.system.as_deref().map(|id| self.with_system(id)),
             only: None,
         };
         overview(&self.pairs, &choice)
+    }
+
+    /// How many Findings the list of the accepted ones has with the same other filters. `None` when this list leaves none out.
+    fn accepted_count(&self, all: &Overview, filter: &Filter) -> Option<usize> {
+        let accepted = Filter {
+            state: ListState::Accepted,
+            ..filter.clone()
+        };
+        let own = self.chosen(&all.left_out, &accepted);
+        (filter.state.which() == Which::NotAccepted).then_some(Counts::of(&own).findings)
+    }
+
+    fn source_of(&self, filter: &Filter) -> Option<u32> {
+        let place = self.sources.binary_search(filter.source_package.as_ref()?);
+        u32::try_from(place.ok()?).ok()
+    }
+
+    fn chosen<'a>(&self, all: &'a [Vulnerability], filter: &Filter) -> Vec<&'a Vulnerability> {
+        match (&filter.source_package, self.source_of(filter)) {
+            // A package that no Finding has is no row, and not each row.
+            (Some(_), None) => Vec::new(),
+            (_, source) => chosen(all, filter, source),
+        }
     }
 
     pub fn shown<'a>(&'a self, one: &Vulnerability) -> ShownVulnerability<'a> {
@@ -89,6 +114,8 @@ impl Moment {
             source_packages: one.sources.iter().map(|one| self.name_of(*one)).collect(),
             machine_count: one.machine_count,
             fixes: one.fixes,
+            accepted_risk: one.risks.first().and_then(|place| self.risks.get(*place)),
+            accepted_risk_count: one.risks.len(),
         }
     }
 
@@ -125,19 +152,12 @@ impl Moment {
 
     fn by_vulnerability(&self, filter: &Filter) -> Answer {
         let overview = self.overview(filter);
-        let source = filter.source_package.as_ref().and_then(|name| {
-            let place = self.sources.binary_search(name).ok()?;
-            u32::try_from(place).ok()
-        });
-        // A package that no Finding has is no row, and not each row.
-        let chosen = match (&filter.source_package, source) {
-            (Some(_), None) => Vec::new(),
-            _ => chosen(&overview.vulnerabilities, filter, source),
-        };
-        let are_single = source.is_some();
+        let chosen = self.chosen(&overview.vulnerabilities, filter);
+        let are_single = self.source_of(filter).is_some();
         let (place, groups) = page(&chosen, &self.ids, are_single, filter.page);
         json(ByVulnerability {
             counts: Counts::of(&chosen),
+            accepted_count: self.accepted_count(&overview, filter),
             systems: self.systems(),
             machines: self.machine_counts(),
             place,
@@ -171,7 +191,8 @@ impl Moment {
         );
         let place = Place::new(filter.page, rows.len());
         json(ByMachine {
-            counts: Counts::of(&chosen(&overview.vulnerabilities, filter, None)),
+            counts: Counts::of(&self.chosen(&overview.vulnerabilities, filter)),
+            accepted_count: self.accepted_count(&overview, filter),
             systems: self.systems(),
             machines: self.machine_counts(),
             rows: place.rows(rows).into_iter().map(MachineRow::from).collect(),

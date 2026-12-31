@@ -17,6 +17,10 @@ const RECORD_REPORT: &str = "UPDATE machines.machines SET last_reported_at = $2:
 // NOTE: not `FOR KEY SHARE`, which does not wait for the end of the Machine.
 const HOLD: &str = "SELECT removed_at IS NULL FROM machines.machines WHERE id = $1 FOR SHARE";
 
+// NOTE: `FOR NO KEY UPDATE` waits for `HOLD`, and each transaction takes several Machines in this order.
+const HOLD_ALL: &str = "SELECT id FROM machines.machines WHERE id = ANY ($1) AND removed_at IS NULL
+    ORDER BY id FOR NO KEY UPDATE";
+
 // A report from before the end of a conflict proves nothing either, also when somebody revoked the identity since then.
 const PROOF: &str = "SELECT
         EXISTS (SELECT FROM machines.identities WHERE machine_id = machine.id AND conflict_at IS NOT NULL
@@ -55,6 +59,16 @@ pub async fn hold(connection: &mut PgConnection, machine: Uuid) -> Result<bool, 
     let is_known = sqlx::query_scalar(HOLD).bind(machine);
     let is_known: Option<bool> = is_known.fetch_optional(connection).await?;
     Ok(is_known.unwrap_or(false))
+}
+
+/// The ones of these Machines that Infra knows. Until the end of the transaction, nobody evaluates or removes one of them.
+/// NOTE: the caller has the scope of the person. Now the only one is all Machines.
+pub async fn hold_all(
+    connection: &mut PgConnection,
+    machines: &[Uuid],
+) -> Result<Vec<Uuid>, Error> {
+    let known = sqlx::query_scalar(HOLD_ALL).bind(machines);
+    Ok(known.fetch_all(connection).await?)
 }
 
 /// What a report says about Findings that somebody fixed.

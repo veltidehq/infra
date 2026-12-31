@@ -28,7 +28,8 @@ const finding = {
 	packages: [installed],
 	removed_packages: [],
 	restart: null,
-	old_versions: []
+	old_versions: [],
+	accepted_risk: null as object | null
 };
 const restart = {
 	needs: 'service_restart',
@@ -64,8 +65,9 @@ const ofPackage = {
 	packages: [installed],
 	findings: [finding]
 };
-const counts = { fixed_count: 0, confirmed_count: 0, closed_count: 0 };
+const counts = { accepted_count: 0, fixed_count: 0, confirmed_count: 0, closed_count: 0 };
 const answerWith = (change: object) => ({
+	accepted_count: 2,
 	fixed_count: 0,
 	confirmed_count: 1,
 	closed_count: 0,
@@ -231,11 +233,14 @@ const vulnerability = {
 	is_exploited: false,
 	source_packages: ['openssl'],
 	machine_count: 1,
-	fixes
+	fixes,
+	accepted_risk: null as object | null,
+	accepted_risk_count: 0
 };
 const row = { source_package: 'openssl', vulnerability, many: null };
 const many = { ...row, vulnerability: null, many: { count: 11, machine_count: 2, fixes } };
 const list = {
+	accepted_count: 0 as number | null,
 	counts: { vulnerabilities: 12, findings: 12, machines: 2, need_attention: 0 },
 	systems: [{ id: 'debian-13', system: 'debian', release: '13', machine_count: 2 }],
 	machines: { all: 2, not_assessed: 0, waiting: 0 },
@@ -311,7 +316,8 @@ const affected = {
 	removed_packages: [],
 	offered_versions: ['3.0-2'],
 	restart: null,
-	old_versions: []
+	old_versions: [],
+	accepted_risk: null as object | null
 };
 const change = {
 	id: 'b',
@@ -399,4 +405,32 @@ test('a wrong part of an answer about one CVE is refused', () => {
 	for (const wrong of [{ text: 1 }, { source: 'suse' }, { is_shortened: undefined }])
 		expect(isVulnerabilityDescription({ description: { ...description, ...wrong } })).toBe(false);
 	expect(isVulnerabilityDescription({})).toBe(false);
+});
+
+const risk = { person: 'local_account', reason: 'Payment freeze', until: '2027-01-31' };
+
+test('an accepted risk belongs to a Finding of now, and a missing one is no answer', () => {
+	const page = (one: object) => ({ findings: [one], next_cursor: null });
+	for (const now of [finding, waiting])
+		expect(isFindingPage(page({ ...now, accepted_risk: risk }))).toBe(true);
+	for (const accepted_risk of [
+		undefined,
+		{ ...risk, person: 'somebody' },
+		{ ...risk, reason: undefined },
+		{ ...risk, until: '2027-02-31x' },
+		{ ...risk, until: '2027-01-31T00:00:00Z' }
+	])
+		expect(isFindingPage(page({ ...finding, accepted_risk }))).toBe(false);
+	expect(isFindingPage(page({ ...fixed, accepted_risk: risk }))).toBe(false);
+	expect(isVulnerabilityMachines({ machines: [{ ...affected, accepted_risk: risk }] })).toBe(true);
+	expect(isVulnerabilityMachines({ machines: [{ ...affected, accepted_risk: undefined }] })).toBe(
+		false
+	);
+	const accepted = { ...vulnerability, accepted_risk: risk, accepted_risk_count: 2 };
+	const rows = ofRows({ ...row, vulnerability: accepted });
+	expect(isFindingsByVulnerability({ ...rows, accepted_count: null })).toBe(true);
+	expect(isFindingsByVulnerability({ ...rows, accepted_count: undefined })).toBe(false);
+	const without = { ...row, vulnerability: { ...accepted, accepted_risk_count: undefined } };
+	expect(isFindingsByVulnerability(ofRows(without))).toBe(false);
+	expect(isMachineFindings({ ...counts, accepted_count: undefined, groups: [] })).toBe(false);
 });

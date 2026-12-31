@@ -10,6 +10,7 @@ use sqlx::types::Json as Stored;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use super::accepted::{AcceptedRisk, whole_machines};
 use super::answer::{Answer, ONE_MOMENT, json};
 use super::confirmation::Confirmation;
 use super::finding::{InUse, Named, Place};
@@ -57,6 +58,8 @@ struct Known {
     offered: HashMap<Uuid, BTreeSet<String>>,
     /// Of each Machine with a fixed Finding.
     waits: HashMap<Uuid, Wait>,
+    /// Of each Machine whose Findings of now are all accepted.
+    accepted: HashMap<Uuid, AcceptedRisk>,
 }
 
 #[derive(Debug, Serialize)]
@@ -85,6 +88,8 @@ struct Affected<'a> {
     restart: Option<Restart>,
     /// The old versions in use that somebody knows.
     old_versions: BTreeSet<&'a str>,
+    /// `None` while one Finding that it has now is not accepted.
+    accepted_risk: Option<&'a AcceptedRisk>,
 }
 
 #[derive(Serialize)]
@@ -175,6 +180,7 @@ fn affected<'a>(
         },
         restart: Restart::union(in_use().map(|one| &one.restart)),
         old_versions: in_use().filter_map(InUse::known_version).collect(),
+        accepted_risk: known.accepted.get(&one.id),
     })
 }
 
@@ -251,7 +257,13 @@ async fn read(pool: &PgPool, lists: &ShortLists, id: &str) -> Answer {
         .iter()
         .filter(|one| one.state == FindingState::Fixed);
     let fixed: Vec<_> = fixed.map(|one| one.machine).collect();
+    let accepted = whole_machines(&moment.pairs, number).into_iter();
+    let accepted = accepted.filter_map(|(place, decision)| {
+        let risk = moment.risks.get(decision)?;
+        Some((moment.machines.get(place)?.id, risk.clone()))
+    });
     let known = Known {
+        accepted: accepted.collect(),
         waits: machines::waits(&mut *connection, &fixed).await?,
         findings,
         entries: entries.collect(),

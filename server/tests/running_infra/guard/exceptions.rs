@@ -12,7 +12,7 @@ pub struct Exception {
 }
 
 /// NOTE: a table for data that is no change by a person, for example the reports of an Agent, needs a row here.
-pub const EXCEPTIONS: [Exception; 34] = [
+pub const EXCEPTIONS: [Exception; 35] = [
     Exception {
         table: "access.local_accounts",
         change: "UPDATE",
@@ -204,6 +204,12 @@ pub const EXCEPTIONS: [Exception; 34] = [
         change: "INSERT",
         columns: &[],
         reason: "each change of a Finding by an evaluation. Nobody can change or delete it, so it has no other exception",
+    },
+    Exception {
+        table: "findings.accepted_findings",
+        change: "UPDATE",
+        columns: &["ended_at"],
+        reason: "the end of an acceptance with its Finding in an evaluation, whose change has a row of its own",
     },
     Exception {
         table: "findings.evaluations",

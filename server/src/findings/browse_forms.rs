@@ -3,6 +3,7 @@
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::accepted::AcceptedRisk;
 use super::browse::{Counts, Place};
 use super::forms::Fixes;
 use super::groups::Group;
@@ -12,6 +13,8 @@ use super::overview::Numbers;
 #[derive(Serialize)]
 pub struct ByVulnerability<'a> {
     pub counts: Counts,
+    /// `None` for a list that leaves none out.
+    pub accepted_count: Option<usize>,
     pub systems: Vec<ShownSystem<'a>>,
     pub machines: MachineCounts,
     #[serde(flatten)]
@@ -22,6 +25,7 @@ pub struct ByVulnerability<'a> {
 #[derive(Serialize)]
 pub struct ByMachine<'a> {
     pub counts: Counts,
+    pub accepted_count: Option<usize>,
     pub systems: Vec<ShownSystem<'a>>,
     pub machines: MachineCounts,
     #[serde(flatten)]
@@ -78,6 +82,9 @@ pub struct ShownVulnerability<'a> {
     pub source_packages: Vec<&'a str>,
     pub machine_count: usize,
     pub fixes: Fixes,
+    /// The decision that ends first, among the Findings that count.
+    pub accepted_risk: Option<&'a AcceptedRisk>,
+    pub accepted_risk_count: usize,
 }
 
 #[derive(Serialize)]

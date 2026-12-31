@@ -4,6 +4,7 @@ use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use serde::{Deserialize, Serialize};
+use sqlx::types::Json as Stored;
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
@@ -16,7 +17,9 @@ const IS_ENTRY: &str = "SELECT EXISTS (SELECT FROM history.entries WHERE id = $1
 /// NOTE: the last pair is larger than each entry. With `$1 IS NULL OR ...` in its place, a later page can miss the index.
 const PAGE: &str = "SELECT entry.id::text AS id,
         to_char(entry.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS occurred_at,
-        entry.action, entry.person, entry.result, entry.refusal, entry.is_limit_reached
+        entry.action, entry.person, entry.result, entry.refusal, entry.is_limit_reached,
+        CASE WHEN entry.vulnerability_id IS NOT NULL THEN jsonb_build_object('vulnerability_id', entry.vulnerability_id,
+            'reason', entry.reason, 'until', to_char(entry.until, 'YYYY-MM-DD')) END AS accepted_risk
     FROM history.entries AS entry
     WHERE (entry.occurred_at, entry.id) < (
         SELECT last.occurred_at, last.id FROM history.entries AS last WHERE last.id = $1
@@ -40,6 +43,15 @@ struct HistoryEntry {
     result: String,
     refusal: Option<String>,
     is_limit_reached: bool,
+    accepted_risk: Option<Stored<AcceptedRisk>>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct AcceptedRisk {
+    vulnerability_id: String,
+    /// Text of a person, so a page shows it only as text.
+    reason: String,
+    until: String,
 }
 
 #[derive(Serialize)]
@@ -119,6 +131,13 @@ mod tests {
             result: refusal.map_or("done", |_| "refused").to_owned(),
             refusal: refusal.map(str::to_owned),
             is_limit_reached: refusal.is_some(),
+            accepted_risk: (action == Action::RiskAccepted).then(|| {
+                Stored(AcceptedRisk {
+                    vulnerability_id: "CVE-2025-15467".to_owned(),
+                    reason: "Payment freeze".to_owned(),
+                    until: "2027-01-31".to_owned(),
+                })
+            }),
         }
     }
 

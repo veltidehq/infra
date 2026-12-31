@@ -1,6 +1,7 @@
 <!-- The entries below a title for each day. -->
 <script lang="ts">
 	import type { HistoryEntry } from '#lib/api/client.js';
+	import { riskWords } from '#lib/risk-words.js';
 	import { dayAndTimeInWords, refusalInWords, text } from '#lib/text.js';
 
 	let { entries }: { entries: HistoryEntry[] } = $props();
@@ -33,6 +34,10 @@
 					<time datetime={new Date(row.occurred_at).toISOString()}>{row.time}</time>
 				</div>
 				<p class="mt-1">{people[row.person]}</p>
+				{#if row.accepted_risk}
+					{const { vulnerability_id, until, reason } = $derived(row.accepted_risk)}
+					<p class="mt-1 wrap-anywhere">{riskWords.entry(vulnerability_id, until, reason)}</p>
+				{/if}
 				{#if row.refusal !== null}
 					<p class="mt-1">{refusalInWords(row.refusal)}</p>
 				{/if}

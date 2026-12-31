@@ -87,7 +87,10 @@ for (const theme of ['light', 'dark']) {
 			}
 			await detail.getByRole('heading', { level: 2 }).focus();
 			const stops = await tabThrough(page);
-			expect(stops.slice(-4)).toEqual(['Now', 'Fixed 1', 'Confirmed 1', 'Closed 1']);
+			expect(stops.slice(-5)).toEqual([
+				...['Now', 'Accepted 0'],
+				...['Fixed 1', 'Confirmed 1', 'Closed 1']
+			]);
 		});
 	}
 }

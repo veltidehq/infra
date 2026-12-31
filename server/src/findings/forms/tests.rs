@@ -1,14 +1,22 @@
 //! The answers for a planted Machine: rows, collapsed rows, pages, and each form for the comparison with the contract.
 
 mod ended;
+mod risks;
+mod updates;
+
+use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
 use super::super::evaluate::tests::planted;
 use super::super::finding::{Finding as Evaluated, OfSource, Place};
 use super::super::fix::Fix;
+use super::super::update_forms::updates_answer;
 use super::*;
+use crate::inventory::PackageLists;
 use ended::{ended, silent};
+use risks::{ACCEPTED, accepted};
+use updates::{lists, saved};
 
 const SINCE: &str = "2026-12-23T00:00:00.000000Z";
 
@@ -79,39 +87,14 @@ fn waiting() -> Findings {
     machine.before()
 }
 
-fn update(name: &str, finding_count: usize, list_id: Option<i64>) -> SavedUpdate {
-    SavedUpdate {
-        name: name.to_owned(),
-        architecture: "amd64".to_owned(),
-        installed_versions: vec!["1-1".to_owned()],
-        offered_version: "1-2".to_owned(),
-        is_held: name == "openssl",
-        is_assessed: list_id.is_some(),
-        source_package: name.to_owned(),
-        finding_count,
-        list_id,
-    }
-}
-
-fn lists(findings: &Findings) -> BTreeMap<i64, Vec<Entry>> {
-    let list = |source: &str| {
-        let findings = findings[source].findings.iter();
-        findings.map(|(id, one)| Entry::of(id, one)).collect()
-    };
-    BTreeMap::from([(1, list("linux")), (2, list("openssl"))])
-}
-
-fn saved() -> Vec<SavedUpdate> {
-    vec![
-        update("linux", 11, Some(1)),
-        update("openssl", 10, Some(2)),
-        update("docker", 0, None),
-    ]
+fn nothing() -> accepted::OfMachine {
+    BTreeMap::new()
 }
 
 pub fn answer_examples() -> Vec<(&'static str, Value)> {
     let findings = machine();
-    let shown = || findings["linux"].shown(NOW);
+    let accepted = accepted();
+    let shown = || findings["linux"].shown("linux", &accepted, Wanted::all(NOW));
     let known = || PackageLists {
         missing: None,
         lists_from: Some(SINCE.to_owned()),
@@ -126,6 +109,7 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
         json!(updates_answer(
             Some(&saved),
             &findings,
+            &accepted,
             &lists(&findings),
             known
         ))
@@ -134,25 +118,55 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
     vec![
         (
             "MachineFindings",
-            json!(groups_answer(&findings, NOW, &Wait::default())),
+            json!(groups_answer(
+                &findings,
+                &nothing(),
+                Wanted::all(NOW),
+                &Wait::default()
+            )),
         ),
         (
             "MachineFindings",
-            json!(groups_answer(&Findings::new(), NOW, &Wait::default())),
+            json!(groups_answer(
+                &Findings::new(),
+                &nothing(),
+                Wanted::all(NOW),
+                &Wait::default()
+            )),
         ),
         (
             "MachineFindings",
-            json!(groups_answer(&waiting(), NOW, &Wait::default())),
-        ),
-        (
-            "MachineFindings",
-            json!(groups_answer(&ended(), &[FindingState::Fixed], &silent())),
+            json!(groups_answer(
+                &waiting(),
+                &nothing(),
+                Wanted::all(NOW),
+                &Wait::default()
+            )),
         ),
         (
             "MachineFindings",
             json!(groups_answer(
                 &ended(),
-                &[FindingState::Closed],
+                &nothing(),
+                Wanted::all(&[FindingState::Fixed]),
+                &silent()
+            )),
+        ),
+        (
+            "MachineFindings",
+            json!(groups_answer(
+                &ended(),
+                &nothing(),
+                Wanted::all(&[FindingState::Closed]),
+                &Wait::default()
+            )),
+        ),
+        (
+            "MachineFindings",
+            json!(groups_answer(
+                &findings,
+                &accepted,
+                ACCEPTED,
                 &Wait::default()
             )),
         ),
@@ -162,7 +176,11 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
         ),
         (
             "FindingPage",
-            json!(page_answer(large.shown(NOW), None, &Wait::default())),
+            json!(page_answer(
+                large.shown("xz", &accepted, Wanted::all(NOW)),
+                None,
+                &Wait::default()
+            )),
         ),
         ("MachineUpdates", updates(known())),
         ("MachineUpdates", updates(PackageLists::default())),
@@ -171,6 +189,7 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
             json!(updates_answer(
                 None,
                 &findings,
+                &accepted,
                 &BTreeMap::new(),
                 missing("no_package_lists")
             )),
@@ -181,7 +200,12 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
 #[test]
 fn more_than_10_findings_of_a_package_are_one_row_and_each_one_counts() {
     let findings = machine();
-    let answer = json!(groups_answer(&findings, NOW, &Wait::default()));
+    let answer = json!(groups_answer(
+        &findings,
+        &nothing(),
+        Wanted::all(NOW),
+        &Wait::default()
+    ));
     let groups: Vec<_> = answer["groups"].as_array().unwrap().iter().collect();
     let shown: Vec<_> = groups
         .iter()
@@ -223,43 +247,18 @@ fn more_than_10_findings_of_a_package_are_one_row_and_each_one_counts() {
     let second = &openssl["findings"][1];
     let expected = json!({"id": "CVE-2024-0001", "severity": "high", "score": null, "is_exploited": false, "fix": "held",
         "state": "open", "since": SINCE, "came_back": false, "confirmation": null, "closed_by": null, "removed_packages": [], "packages": [{"name": "a", "version": "1-1", "architecture": "amd64"}],
-        "restart": null, "old_versions": []});
+        "restart": null, "old_versions": [], "accepted_risk": null});
     assert_eq!(*second, expected);
 }
 
 #[test]
-fn an_update_shows_the_findings_that_it_closes() {
-    let findings = machine();
-    let saved = saved();
-    let answer = updates_answer(
-        Some(&saved),
-        &findings,
-        &lists(&findings),
-        PackageLists::default(),
-    );
-    let answer = json!(answer);
-    let update = |place: usize| &answer["updates"][place];
-    assert_eq!(
-        (&update(0)["finding_count"], &update(0)["findings"]),
-        (&json!(11), &json!(null))
-    );
-    assert_eq!(update(1)["findings"].as_array().unwrap().len(), 10);
-    assert_eq!(
-        (&update(2)["is_assessed"], &update(2)["findings"]),
-        (&json!(false), &json!([]))
-    );
-    // Only the ones of its list.
-    let list = &lists(&findings)[&1][3..5];
-    let ids: Vec<_> = closed_by(&findings, &saved[0], list)
-        .iter()
-        .map(|one| one.id.to_owned())
-        .collect();
-    assert_eq!(ids, ["CVE-2024-0003", "CVE-2024-0004"]);
-}
-
-#[test]
 fn a_finding_that_needs_a_restart_says_what_to_restart() {
-    let answer = json!(groups_answer(&waiting(), NOW, &Wait::default()));
+    let answer = json!(groups_answer(
+        &waiting(),
+        &nothing(),
+        Wanted::all(NOW),
+        &Wait::default()
+    ));
     let package = &answer["groups"][0]["packages"][0];
     assert_eq!(package["fixes"]["installed"], 2);
     let first = &package["findings"][0];

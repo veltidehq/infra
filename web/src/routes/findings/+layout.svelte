@@ -5,7 +5,9 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import type { Path } from '$app/types';
+	import { getAttentionStatus } from '#lib/attention.svelte.js';
 	import { browseWords as words, findingWords } from '#lib/finding-words.js';
+	import { riskWords } from '#lib/risk-words.js';
 	import Columns from '#lib/shell/Columns.svelte';
 	import DataLine from '#lib/shell/DataLine.svelte';
 	import Pager from '#lib/shell/Pager.svelte';
@@ -15,6 +17,7 @@
 	import { Button } from '#lib/ui/button/index.js';
 	import { vulnerabilityWords } from '#lib/vulnerability-words.js';
 	import { tabOf } from './[id]/tabs';
+	import AcceptedLine from './AcceptedLine.svelte';
 	import { type Filter, endedOf, hasOnlyFixed, isWhole, queryOf, readFilter } from './filter';
 	import Filters from './Filters.svelte';
 	import { FindingsList, type Shown } from './findings-list.svelte.js';
@@ -28,7 +31,12 @@
 
 	let { children } = $props();
 	const findings = new FindingsList();
-	const opened = new OpenVulnerability();
+	const attention = getAttentionStatus();
+	const opened = new OpenVulnerability((sentence) => {
+		say(sentence);
+		findings.renew();
+		attention.askAtOnce();
+	});
 	setOpenVulnerability(opened);
 	/** What the fields show. The address gets a search some time later. */
 	let filter = $state.raw(readFilter(page.url.searchParams));
@@ -58,8 +66,14 @@
 		shown?.answer.row_count === 0 && !isWhole(shown.filter) ? shown.filter : undefined
 	);
 	const haveEnded = $derived(shown !== undefined && endedOf(shown.filter) !== undefined);
+	/** The Main List is empty only because somebody accepted all of it, and no number may make this look good. */
+	const areAllAccepted = $derived(
+		shown !== undefined && isWhole(shown.filter) && !newest?.row_count && newest?.accepted_count
+	);
 	const summary = $derived(
-		isKnown && newest ? words.numbers(newest.counts, haveEnded) : words.summary
+		isKnown && newest && !areAllAccepted
+			? words.numbers(newest.counts, haveEnded || shown?.filter.state === 'accepted')
+			: words.summary
 	);
 
 	/** Opens the list of the filter, and says its number when a person asked for it. */
@@ -232,7 +246,9 @@
 					</a>
 				</p>
 			{:else if shown}
-				{#if isKnown && isWhole(shown.filter)}<p class="px-list-gutter">{words.none}</p>{/if}
+				{#if isKnown && isWhole(shown.filter)}
+					<p class="px-list-gutter">{areAllAccepted ? riskWords.list.onlyAccepted : words.none}</p>
+				{/if}
 			{:else if findings.failures}
 				<div
 					class="flex flex-wrap items-center gap-x-6 gap-y-3 bg-clay-wash px-list-gutter py-[18px]"
@@ -258,6 +274,9 @@
 						</div>
 					{/each}
 				</div>
+			{/if}
+			{#if shown && newest?.machines.all && newest.accepted_count !== null}
+				<AcceptedLine count={newest.accepted_count} filter={shown.filter} {path} />
 			{/if}
 		</div>
 	{/snippet}

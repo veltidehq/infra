@@ -63,6 +63,7 @@ export const finding = (id: string, change: Partial<Finding> = {}): Finding => (
 	removed_packages: [],
 	restart: null,
 	old_versions: [],
+	accepted_risk: null,
 	...change
 });
 
@@ -171,6 +172,7 @@ export class PretendFindings {
 					packages: Object.entries(packages).map(([source, all]) => ofPackage(source, all))
 				}));
 				const counts = {
+					accepted_count: countOf(inState(all, 'accepted')),
 					fixed_count: countOf(inState(all, 'fixed')),
 					confirmed_count: countOf(inState(all, 'confirmed')),
 					closed_count: countOf(inState(all, 'closed'))
@@ -208,8 +210,11 @@ const countOf = (of: OfMachine) =>
 
 /** The groups and the packages that have a Finding for this value of the parameter `state`. */
 function inState(of: OfMachine, state: string): OfMachine {
-	const isIn = (one: Finding) =>
-		state === 'main_list' ? ['open', 'restart_needed'].includes(one.state) : one.state === state;
+	const isIn = (one: Finding) => {
+		const isNow = ['open', 'restart_needed'].includes(one.state);
+		if (state === 'main_list') return isNow && !one.accepted_risk;
+		return state === 'accepted' ? isNow && one.accepted_risk !== null : one.state === state;
+	};
 	const some = <T>(all: Record<string, T>, isThere: (one: T) => boolean) =>
 		Object.fromEntries(Object.entries(all).filter(([, one]) => isThere(one)));
 	const groups = Object.entries(of).map(([group, packages]) => {

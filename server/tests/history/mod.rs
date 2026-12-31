@@ -5,6 +5,7 @@ mod protected;
 mod refused;
 pub mod saved_together;
 
+use serde_json::json;
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
@@ -27,7 +28,7 @@ const NOW: &str = "SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::big
 /// Without the entry of the first start, which is older than the first question of a test.
 const TIMES: &str = "SELECT (extract(epoch FROM occurred_at) * 1000000)::bigint
     FROM history.entries WHERE action <> 'server_identity_created'";
-/// No other column, so an entry has no address, no header and no text of a request.
+/// No other column, so an entry has no address and no header. The reason of an accepted risk is its only text of a request.
 const COLUMNS: &str = "SELECT string_agg(column_name::text, ' ' ORDER BY column_name)
     FROM information_schema.columns WHERE table_schema = 'history' AND table_name = 'entries'";
 const ROWS: &str = "SELECT string_agg(entry::text, ' ') FROM history.entries AS entry";
@@ -102,7 +103,7 @@ async fn container_each_change_has_one_entry() -> TestResult {
     let times: Vec<i64> = sqlx::query_scalar(TIMES).fetch_all(pool).await?;
     let is_from_the_database = times.iter().all(|time| (before..=after).contains(time));
     assert!(is_from_the_database, "{before} {times:?} {after}");
-    let columns = "action id is_limit_reached machine_id occurred_at person refusal result";
+    let columns = "action id is_limit_reached machine_id occurred_at person reason refusal result until vulnerability_id";
     assert_eq!(infra.database.text(COLUMNS).await?, columns);
     let rows = infra.database.text(ROWS).await?;
     let secrets = secrets(&[&old, &new], &[&browser, &other]);
@@ -220,6 +221,13 @@ async fn container_the_guard_names_a_change_without_an_entry() -> TestResult {
     infra.stop_without_a_secret_in_the_log(&[password]).await
 }
 
+/// An open Finding of a Machine, as an evaluation saves it.
+const FINDING: &str = "WITH list AS (INSERT INTO findings.lists (digest, findings)
+        VALUES (sha256('a'), '[{\"id\": \"CVE-1\", \"severity\": \"High\", \"fix\": \"held\"}]') RETURNING id)
+    INSERT INTO findings.findings (machine_id, source_package, state, since, packages, list_id)
+    SELECT $1, 'openssl', 'open', now(), '[]', id FROM list";
+const TOMORROW: &str = "SELECT to_char(now() AT TIME ZONE 'UTC' + interval '1 day', 'YYYY-MM-DD')";
+
 /// A later story adds an action to `HistoryAction`. This test then fails until it can do that action too.
 #[tokio::test]
 async fn container_each_action_of_the_contract_has_an_entry() -> TestResult {
@@ -311,6 +319,22 @@ async fn container_each_action_of_the_contract_has_an_entry() -> TestResult {
                 let proof = joining::new_proof(&mut browser, &infra.database, "7 days").await?;
                 let (agent, joined) = machines::join(&infra, &proof.token, "web-01").await?;
                 machines::open_one_session_two_times(&infra, &agent, &joined).await?;
+                proofs.extend(proof.secrets());
+                proofs.extend(agent.secrets());
+                browsers.push(browser);
+            }
+            "risk_accepted" => {
+                let password = passwords.last().ok_or("no password")?;
+                let mut browser = signed_in_browser(&infra, password).await?;
+                let proof = joining::new_proof(&mut browser, &infra.database, "7 days").await?;
+                let (agent, joined) = machines::join(&infra, &proof.token, "web-01").await?;
+                let finding = sqlx::query(FINDING).bind(joined.machine_id);
+                finding.execute(&infra.database.pool).await?;
+                let body = json!({"machine_ids": [joined.machine_id.to_string()], "reason": "Payment freeze",
+                    "until": infra.database.text(TOMORROW).await?});
+                let path = "/api/v1/vulnerabilities/CVE-1/acceptances";
+                let accepted = browser.send_json("POST", path, &body.to_string()).await?;
+                assert_eq!(accepted.status, 200, "{accepted:?}");
                 proofs.extend(proof.secrets());
                 proofs.extend(agent.secrets());
                 browsers.push(browser);

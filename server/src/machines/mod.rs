@@ -38,7 +38,7 @@ pub use join::join;
 pub use list::{Machine, NameOfAny, is_known, list, names, names_of_any};
 pub use presence::{keep as keep_presence, record as record_presence};
 pub use replacement::{Question, continue_record, question_of};
-pub use reporting::{Proof, Wait, hold, proof_of, record_report, waits};
+pub use reporting::{Proof, Wait, hold, hold_all, proof_of, record_report, waits};
 pub use sessions::{Numbered, admit, open_session};
 
 /// For the tests of the Agent port, which need a join too.

@@ -14,7 +14,7 @@
 		filter: Filter;
 	}
 	let { rows, newest, filter }: Props = $props();
-	const query = $derived(queryOfState(endedOf(filter)));
+	const query = $derived(queryOfState(filter.state === 'accepted' ? 'accepted' : endedOf(filter)));
 	const newestRows = $derived(new Map(newest.map((row) => [row.id, row])));
 
 	function secondLine({ system, release, attention_count }: Rows[number]): string {

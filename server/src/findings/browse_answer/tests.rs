@@ -1,5 +1,6 @@
 //! The answers for planted Machines: the numbers for each filter, the vendors, and each form for the comparison with the contract.
 
+mod accepted;
 mod ended;
 
 use std::sync::Arc;
@@ -16,6 +17,7 @@ use super::super::overview::tests::{KERNEL, LINUX, entry, in_state, pair};
 use super::super::state::FindingState;
 use super::*;
 use crate::vulndata::Severity;
+use accepted::with_accepted;
 use ended::with_ended;
 
 /// `CVE-2024-0` is High on Ubuntu, Medium on Debian and Low on Rocky Linux, and the last Machine has no saved system.
@@ -62,6 +64,7 @@ fn moment() -> Moment {
         ids: (0..21)
             .map(|one| Arc::from(format!("CVE-2024-{one}")))
             .collect(),
+        risks: Vec::new(),
     }
 }
 
@@ -111,6 +114,18 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
             read(with_ended().vulnerability("CVE-2024-0")),
         ),
         (
+            "FindingsByVulnerability",
+            read(with_accepted().by_vulnerability(&with_state(ListState::Accepted))),
+        ),
+        (
+            "FindingsByMachine",
+            read(with_accepted().by_machine(&with_state(ListState::Accepted))),
+        ),
+        (
+            "VulnerabilityDetail",
+            read(with_accepted().vulnerability("CVE-2024-0")),
+        ),
+        (
             "FindingsByMachine",
             read(with_ended().by_machine(&with_state(ListState::Closed))),
         ),
@@ -146,7 +161,8 @@ fn the_numbers_count_what_fits_the_filter() {
     let high = &answer["groups"][1]["rows"][0]["vulnerability"];
     let expected = json!({"id": "CVE-2024-0", "severity": "high", "score": 7.8, "is_exploited": false,
         "source_packages": ["linux", "kernel"], "machine_count": 5,
-        "fixes": {"installed": 0, "available": 1, "held": 2, "not_in_sources": 0, "not_released": 2, "refused": 0}});
+        "fixes": {"installed": 0, "available": 1, "held": 2, "not_in_sources": 0, "not_released": 2, "refused": 0},
+        "accepted_risk": null, "accepted_risk_count": 0});
     assert_eq!(*high, expected);
 
     let numbers = |filter: Filter| {
@@ -256,40 +272,4 @@ fn the_detail_names_each_vendor() {
             "{id}"
         );
     }
-}
-
-/// One Machine has the vulnerability in an installed version, and two of them only need a restart.
-#[test]
-fn the_state_restart_needed_selects_findings() {
-    let high = |fix| [entry(0, Severity::High, fix)];
-    let moment = Moment {
-        pairs: vec![
-            pair(LINUX, &[0], &high(Fix::Available)),
-            pair(LINUX, &[1, 2], &high(Fix::Installed)),
-            pair(KERNEL, &[2], &[entry(3, Severity::High, Fix::Held)]),
-        ],
-        ..moment()
-    };
-    let restart = Filter {
-        state: ListState::RestartNeeded,
-        ..first()
-    };
-    let answer = read(moment.by_vulnerability(&restart));
-    let counts = json!({"vulnerabilities": 1, "findings": 2, "machines": 2, "need_attention": 0});
-    assert_eq!(answer["counts"], counts);
-    let fixes = &answer["groups"][0]["rows"][0]["vulnerability"]["fixes"];
-    assert_eq!(
-        (&fixes["installed"], &fixes["available"]),
-        (&json!(2), &json!(0))
-    );
-    let machines = read(moment.by_machine(&restart));
-    let machines: Vec<_> = machines["rows"].as_array().unwrap().iter().collect();
-    let numbers = machines
-        .iter()
-        .map(|one| (one["name"].clone(), one["finding_count"].clone()));
-    let expected = ["web-1", "web-2"].map(|name| (json!(name), json!(1)));
-    assert_eq!(numbers.collect::<Vec<_>>(), expected);
-    // The main list has both states.
-    let all = read(moment.by_vulnerability(&first()));
-    assert_eq!(all["counts"]["findings"], 4);
 }

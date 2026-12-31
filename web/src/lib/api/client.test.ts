@@ -29,7 +29,13 @@ const entry = {
 	person: 'local_account',
 	result: 'done',
 	refusal: null,
-	is_limit_reached: false
+	is_limit_reached: false,
+	accepted_risk: null
+};
+const accepted_risk = {
+	vulnerability_id: 'CVE-1',
+	reason: '<b>Freeze</b>',
+	until: '2027-01-31'
 };
 const pageWith = (change: object) => ({
 	history_entries: [entry, { ...entry, ...change }],
@@ -39,6 +45,7 @@ const pageWith = (change: object) => ({
 test.each([
 	['a change', pageWith({})],
 	['a refusal', pageWith({ result: 'refused', refusal: 'a_later_code', is_limit_reached: true })],
+	['an accepted risk', pageWith({ action: 'risk_accepted', accepted_risk })],
 	['a cursor', { ...pageWith({}), next_cursor: entry.id }],
 	['no entry', { history_entries: [], next_cursor: null }]
 ])('the page takes %s', async (_, answer) => {
@@ -55,6 +62,16 @@ test.each([
 	['result', pageWith({ result: 'later' })],
 	['refusal', pageWith({ refusal: undefined })],
 	['is_limit_reached', pageWith({ is_limit_reached: 'false' })],
+	['accepted_risk that is absent', pageWith({ accepted_risk: undefined })],
+	['accepted_risk without its action', pageWith({ accepted_risk })],
+	['action without its accepted_risk', pageWith({ action: 'risk_accepted' })],
+	[
+		'end of an accepted risk',
+		pageWith({
+			action: 'risk_accepted',
+			accepted_risk: { ...accepted_risk, until: '2027-01-31T00:00Z' }
+		})
+	],
 	['next_cursor', { ...pageWith({}), next_cursor: 25 }],
 	['history_entries', { history_entries: entry, next_cursor: null }]
 ])('the page refuses an answer with a wrong %s', async (_, answer) => {

@@ -8,6 +8,7 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::Error;
+use super::accepted::{self, AcceptedRisk};
 use super::answer::ONE_MOMENT;
 use super::machine_set::MachineSet;
 use super::overview::Pair;
@@ -70,6 +71,8 @@ pub struct Moment {
     pub sources: Vec<String>,
     /// The ID for each number in the lists.
     pub ids: Vec<Arc<str>>,
+    /// Each decision that accepts a risk now. The one that ends first is first.
+    pub risks: Vec<AcceptedRisk>,
 }
 
 impl Moment {
@@ -112,22 +115,31 @@ impl Moment {
         let used: BTreeSet<_> = rows.iter().map(|one| one.list).collect();
         let (lists, ids) = lists.load(connection, &used).await?;
         let machines = read_machines(connection, known, &rows).await?;
+        let accepted = match about {
+            // An ended Finding has no accepted risk.
+            About::States(states, _) if states.iter().all(|one| one.has_ended()) => Vec::new(),
+            About::States(..) => accepted::of_all(connection, None).await?,
+            About::Vulnerability(id) => accepted::of_all(connection, Some(id)).await?,
+        };
 
         let sources: BTreeSet<_> = rows.iter().map(|one| one.source.clone()).collect();
         let sources = Vec::from_iter(sources);
         let numbers: BTreeMap<_, _> = sources.iter().zip(0..).collect();
         let places = machines.all.iter().enumerate();
         let places: HashMap<_, _> = places.map(|(place, one)| (one.id, place)).collect();
+        let (risks, accepted) = accepted::by_source(accepted, &numbers, &ids, &places);
         let pair = |row: &Row| {
             let machines = row.machines.iter();
             let machines = machines.filter_map(|id| places.get(id).copied());
+            let source = *numbers.get(&row.source)?;
             Some(Pair {
-                source: *numbers.get(&row.source)?,
+                source,
                 list_id: row.list,
                 list: Arc::clone(lists.get(&row.list)?),
                 state: row.state,
                 is_found: row.is_found,
                 machines: machines.collect(),
+                accepted: accepted.get(&source).cloned(),
             })
         };
         let pairs: Option<Vec<_>> = rows.iter().map(pair).collect();
@@ -139,6 +151,7 @@ impl Moment {
             pairs,
             sources,
             ids,
+            risks,
         })
     }
 }

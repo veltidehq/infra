@@ -10,8 +10,8 @@ use crate::vulnerability_data::Site;
 use crate::vulnerability_data::matching::JOBS_LIMIT;
 use crate::vulnerability_data::reported::{facts, package};
 
-const BY_CVE: &str = "/api/v1/findings/by-vulnerability";
-const BY_MACHINE: &str = "/api/v1/findings/by-machine";
+pub const BY_CVE: &str = "/api/v1/findings/by-vulnerability";
+pub const BY_MACHINE: &str = "/api/v1/findings/by-machine";
 /// The state before the first evaluation of this version.
 const FORGET_THE_SYSTEMS: &str = "UPDATE findings.evaluations SET system = NULL, release = NULL";
 /// As if Infra found the vulnerabilities of the kernel on Ubuntu one day later in `openssl` alone.
@@ -42,7 +42,7 @@ fn short(answer: &Value) -> Vec<String> {
 }
 
 impl Site {
-    async fn list(&mut self, path: &str, query: &str) -> TestResult<Value> {
+    pub async fn list(&mut self, path: &str, query: &str) -> TestResult<Value> {
         let path = format!("{path}?{query}");
         let answer = self.browser.get(&path).await?;
         assert_eq!(answer.status, 200, "{path}: {answer:?}");
@@ -292,6 +292,7 @@ impl Site {
             "id": "CVE-2024-53104", "severity": "high", "score": 7.8, "is_exploited": true,
             "source_packages": ["linux", "kernel"], "machine_count": 4,
             "fixes": {"installed": 0, "available": 0, "held": 0, "not_in_sources": 4, "not_released": 0, "refused": 0},
+            "accepted_risk": null, "accepted_risk_count": 0,
             "states": {"open": 4, "restart_needed": 0, "fixed": 0, "confirmed": 0, "closed": 0},
             "vendors": [
                 {"vendor": "debian", "severity": "high", "score": 7.8, "machine_count": 2},

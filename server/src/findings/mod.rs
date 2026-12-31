@@ -1,6 +1,8 @@
 //! The Findings of each Machine: the two jobs that match and evaluate one Machine or all of them, and the answers for the
 //! pages of a Machine and for the page Findings.
 
+mod accept;
+mod accepted;
 mod affected;
 mod answer;
 mod assessments;
@@ -32,21 +34,23 @@ mod silent;
 mod state;
 mod steps;
 mod turns;
+mod update_forms;
 mod vulnerability;
 mod written;
 
 use std::fmt;
 use std::time::Duration;
 
+use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::time::timeout;
 
-use crate::history::Reason;
+use crate::history::{self, Reason};
 use crate::inventory;
 use crate::machines;
 use crate::vulndata;
@@ -64,6 +68,8 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 pub enum Error {
     /// A parameter that is not readable.
     InvalidRequest,
+    /// The end date is before tomorrow, or after one year.
+    EndNotPermitted,
     NoMachine,
     /// No Machine has this vulnerability.
     NoVulnerability,
@@ -73,12 +79,15 @@ pub enum Error {
     Inventory(inventory::Error),
     Data(vulndata::Error),
     Jobs(riverqueue::Error),
+    /// The entry of a change failed, so the change is not saved.
+    History(history::Error),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidRequest => formatter.write_str("the request is not readable"),
+            Self::EndNotPermitted => formatter.write_str("the end date is not permitted"),
             Self::NoMachine => formatter.write_str("no Machine has this ID"),
             Self::NoVulnerability => formatter.write_str("no Machine has this vulnerability"),
             Self::Machines(error) => error.fmt(formatter),
@@ -86,6 +95,7 @@ impl fmt::Display for Error {
             Self::Inventory(error) => error.fmt(formatter),
             Self::Data(error) => error.fmt(formatter),
             Self::Jobs(error) => write!(formatter, "River failed: {error}"),
+            Self::History(error) => error.fmt(formatter),
         }
     }
 }
@@ -129,6 +139,12 @@ impl From<riverqueue::Error> for Error {
     }
 }
 
+impl From<history::Error> for Error {
+    fn from(error: history::Error) -> Self {
+        Self::History(error)
+    }
+}
+
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, code, message) = match self {
@@ -136,6 +152,11 @@ impl IntoResponse for Error {
                 StatusCode::BAD_REQUEST,
                 "invalid_request",
                 "Infra cannot read this request.",
+            ),
+            Self::EndNotPermitted => (
+                StatusCode::BAD_REQUEST,
+                "end_not_permitted",
+                "The end date must be a day from tomorrow to the same day of the next year.",
             ),
             Self::NoMachine => (
                 StatusCode::NOT_FOUND,
@@ -149,7 +170,7 @@ impl IntoResponse for Error {
             ),
             Self::Machines(error) => return error.into_response(),
             Self::Inventory(error) => return error.into_response(),
-            Self::Data(_) | Self::Jobs(_) | Self::Database(_) => {
+            Self::Data(_) | Self::Jobs(_) | Self::Database(_) | Self::History(_) => {
                 tracing::warn!(cause = %self, "a request about Findings failed");
                 (
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -191,6 +212,10 @@ pub fn api_routes() -> Router<PgPool> {
             get(affected::machines_of_one),
         )
         .route("/vulnerabilities/{id}/changes", get(recorded::changes))
+        .route(
+            "/vulnerabilities/{id}/acceptances",
+            post(accept::accept).layer(DefaultBodyLimit::max(accept::BODY_LIMIT)),
+        )
         .layer(Extension(ShortLists::default()))
 }
 
@@ -205,5 +230,6 @@ pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
         .chain(browse_answer::tests::answer_examples())
         .chain(affected::tests::answer_examples())
         .chain(recorded::tests::answer_examples())
+        .chain(accept::answer_examples())
         .collect()
 }

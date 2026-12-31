@@ -385,6 +385,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/vulnerabilities/{id}/acceptances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept the risk of one vulnerability on some Machines until a day
+         * @description Covers each Finding of the vulnerability that is `open` or `restart_needed` on these Machines at this moment, and nothing later. The Findings keep their state and leave the lists of now. A Machine without such a Finding is left out, also one that somebody removed or that has only accepted ones. The acceptance of a Finding ends with it. Each Machine gets its own entry in the History.
+         */
+        post: operations["acceptRisk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/join-proofs": {
         parameters: {
             query?: never;
@@ -451,10 +471,10 @@ export interface components {
             is_recent: boolean;
         };
         /**
-         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an Agent at the Agent port. `identity_conflict` is the Server that finds two Agents with one identity there. So no operation has these four. `machine_removed` also revokes the Agent, without an entry `agent_revoked`. `record_continued` also revokes the old Agent and removes the new Machine, without entries of their own.
+         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an Agent at the Agent port. `identity_conflict` is the Server that finds two Agents with one identity there. So no operation has these four. `machine_removed` also revokes the Agent, without an entry `agent_revoked`. `record_continued` also revokes the old Agent and removes the new Machine, without entries of their own. `risk_accepted` has one entry for each Machine.
          * @enum {string}
          */
-        HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created" | "machine_joined" | "agent_revoked" | "machine_removed" | "identity_conflict" | "record_continued" | "replacement_declined";
+        HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created" | "machine_joined" | "agent_revoked" | "machine_removed" | "identity_conflict" | "record_continued" | "replacement_declined" | "risk_accepted";
         HistoryEntry: {
             /** Format: uuid */
             id: string;
@@ -475,6 +495,17 @@ export interface components {
             refusal: string | null;
             /** @description Whether more refusals with this code can follow without an entry, until 10 minutes after the first one. */
             is_limit_reached: boolean;
+            /** @description Only for `risk_accepted` with the result `done`. */
+            accepted_risk: {
+                vulnerability_id: string;
+                /** @description The text of the person. Show it only as text. */
+                reason: string;
+                /**
+                 * Format: date
+                 * @description A day in UTC. From its first moment on, the risk is not accepted any more.
+                 */
+                until: string;
+            } | null;
         };
         HistoryPage: {
             history_entries: components["schemas"]["HistoryEntry"][];
@@ -563,7 +594,7 @@ export interface components {
             state: "waiting" | "assessed" | "no_data" | "no_packages";
             /** @description The vendor gives no more security updates to the release of this Machine. */
             is_release_ended: boolean;
-            /** @description How many Findings the Machine has now, without the ended ones. `null` when nobody knows it. Without an answer, the Findings of an earlier evaluation stay, and then this is their number. */
+            /** @description How many Findings the Machine has now, without the ended ones and without the ones with an accepted risk. `null` when nobody knows it. Without an answer, the Findings of an earlier evaluation stay, and then this is their number. */
             finding_count: number | null;
             /** @description How many packages have an offered update. `null` when nobody knows it. */
             update_count: number | null;
@@ -581,6 +612,8 @@ export interface components {
             restart: components["schemas"]["FindingRestart"];
         };
         MachineFindings: {
+            /** @description The Findings of now with an accepted risk, which `main_list` leaves out. */
+            accepted_count: number;
             /** @description The Findings in the state `fixed`, also when the groups have other ones. */
             fixed_count: number;
             confirmed_count: number;
@@ -632,6 +665,8 @@ export interface components {
             /** @description The vulnerabilities that are critical or actively exploited in this list. */
             need_attention: number;
         };
+        /** @description How many Findings with an accepted risk this list leaves out: the number of `findings` in the list `accepted` with the same other parameters. `null` for each list that leaves none out. */
+        AcceptedCount: number | null;
         ListedSystem: {
             id: string;
             /** @description The `ID` of `os-release`, for example `ubuntu`. */
@@ -649,6 +684,7 @@ export interface components {
         };
         FindingsByVulnerability: {
             counts: components["schemas"]["ListCounts"];
+            accepted_count: components["schemas"]["AcceptedCount"];
             /** @description Each supported system that a Machine has, for the filter `system`. For the whole install, not for the filter. */
             systems: components["schemas"]["ListedSystem"][];
             machines: components["schemas"]["MachineCounts"];
@@ -683,6 +719,10 @@ export interface components {
                 source_packages: string[];
                 machine_count: number;
                 fixes: components["schemas"]["Fixes"];
+                /** @description Of the Findings in this list, so it is `null` in each list that leaves the accepted ones out. The one that ends first. */
+                accepted_risk: components["schemas"]["AcceptedRisk"];
+                /** @description How many decisions accept Findings of this row. */
+                accepted_risk_count: number;
             } | null;
             /** @description More than 10 vulnerabilities of the package in this group. The parameter `source_package` gives them. */
             many: {
@@ -694,6 +734,7 @@ export interface components {
         };
         FindingsByMachine: {
             counts: components["schemas"]["ListCounts"];
+            accepted_count: components["schemas"]["AcceptedCount"];
             /** @description Each supported system that a Machine has, for the filter `system`. For the whole install, not for the filter. */
             systems: components["schemas"]["ListedSystem"][];
             machines: components["schemas"]["MachineCounts"];
@@ -731,6 +772,9 @@ export interface components {
             /** @description The Machines that have it now. With 0, the other parts are from the last Findings. */
             machine_count: number;
             fixes: components["schemas"]["Fixes"];
+            /** @description The one that ends first, also when only some Findings are accepted. The Machines say which ones. */
+            accepted_risk: components["schemas"]["AcceptedRisk"];
+            accepted_risk_count: number;
             /** @description The Machines in each state, also the removed ones. Each Machine counts one time, with its first state in this order. */
             states: {
                 open: number;
@@ -795,6 +839,8 @@ export interface components {
             offered_versions: string[] | null;
             restart: components["schemas"]["FindingRestart"];
             old_versions: components["schemas"]["OldVersionsInUse"];
+            /** @description The one that ends first. `null` while one Finding that the Machine has now is not accepted. */
+            accepted_risk: components["schemas"]["AcceptedRisk"];
         };
         VulnerabilityChanges: {
             changes: components["schemas"]["VulnerabilityChange"][];
@@ -883,6 +929,34 @@ export interface components {
             removed_packages: components["schemas"]["RemovedPackages"];
             restart: components["schemas"]["FindingRestart"];
             old_versions: components["schemas"]["OldVersionsInUse"];
+            accepted_risk: components["schemas"]["AcceptedRisk"];
+        };
+        /** @description Who lives with a vulnerability, why and until when. `null` without one, and for a Finding that ended. */
+        AcceptedRisk: {
+            /** @enum {string} */
+            person: "local_account";
+            /** @description The text of the person. Show it only as text. */
+            reason: string;
+            /**
+             * Format: date
+             * @description A day in UTC. From its first moment on, the Finding is in the lists of now again.
+             */
+            until: string;
+        } | null;
+        NewRiskAcceptance: {
+            /** @description Each Machine that the person chose, because Infra chooses none. */
+            machine_ids: string[];
+            /**
+             * Format: date
+             * @description A day in UTC, from tomorrow to the same day of the next year.
+             */
+            until: string;
+            /** @description Spaces around it do not count. */
+            reason: string;
+        };
+        RiskAcceptance: {
+            /** @description The Machines with a Finding that this request accepted. */
+            machine_count: number;
         };
         /**
          * @description `open`: an installed package has the vulnerability. `restart_needed`: only an old version has it, which a process still uses after an update or a removal, or the kernel that runs until the next reboot, or nobody knows if a process uses it. `fixed`: a report showed that no version with it is installed or in use. `confirmed`: it stayed fixed for 24 hours of reports. `closed`: `closed_by` says why, and neither reason proves a fix.
@@ -1223,10 +1297,10 @@ export interface components {
         };
     };
     parameters: {
-        /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has Machines that somebody removed, and Findings that new Vulnerability Data does not have any more. A Finding that ended never needs attention. */
-        FindingState: "main_list" | "needs_attention" | "restart_needed" | "fixed" | "confirmed" | "closed";
-        /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. Else only the Findings in this state. */
-        StateOnMachine: "main_list" | "fixed" | "confirmed" | "closed";
+        /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. `restart_needed`: only the Findings in this state. These three leave out each Finding with an accepted risk, and `accepted` has only them. Each other value: only the Findings in this state. `closed` has Machines that somebody removed, and Findings that new Vulnerability Data does not have any more. A Finding that ended never needs attention. */
+        FindingState: "main_list" | "needs_attention" | "restart_needed" | "accepted" | "fixed" | "confirmed" | "closed";
+        /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart, without an accepted risk. `accepted`: the ones with an accepted risk. Else only the Findings in this state. */
+        StateOnMachine: "main_list" | "accepted" | "fixed" | "confirmed" | "closed";
         /** @description Only Findings with this word of the vendor. */
         FindingSeverity: components["schemas"]["Severity"];
         FindingIsExploited: boolean;
@@ -1635,7 +1709,7 @@ export interface operations {
     getMachineFindings: {
         parameters: {
             query?: {
-                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. Else only the Findings in this state. */
+                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart, without an accepted risk. `accepted`: the ones with an accepted risk. Else only the Findings in this state. */
                 state?: components["parameters"]["StateOnMachine"];
             };
             header?: never;
@@ -1679,7 +1753,7 @@ export interface operations {
                 source_package: string;
                 /** @description The `group` of the row. */
                 group: components["schemas"]["FindingGroup"];
-                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. Else only the Findings in this state. */
+                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart, without an accepted risk. `accepted`: the ones with an accepted risk. Else only the Findings in this state. */
                 state?: components["parameters"]["StateOnMachine"];
                 /** @description The `next_cursor` of the page before. Without it, the page has the first Findings. */
                 cursor?: string;
@@ -1817,7 +1891,7 @@ export interface operations {
     listFindingsByVulnerability: {
         parameters: {
             query?: {
-                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has Machines that somebody removed, and Findings that new Vulnerability Data does not have any more. A Finding that ended never needs attention. */
+                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. `restart_needed`: only the Findings in this state. These three leave out each Finding with an accepted risk, and `accepted` has only them. Each other value: only the Findings in this state. `closed` has Machines that somebody removed, and Findings that new Vulnerability Data does not have any more. A Finding that ended never needs attention. */
                 state?: components["parameters"]["FindingState"];
                 /** @description Only Findings with this word of the vendor. */
                 severity?: components["parameters"]["FindingSeverity"];
@@ -1858,7 +1932,7 @@ export interface operations {
     listFindingsByMachine: {
         parameters: {
             query?: {
-                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. Each other value: only the Findings in this state. `closed` has Machines that somebody removed, and Findings that new Vulnerability Data does not have any more. A Finding that ended never needs attention. */
+                /** @description `main_list`, also without this parameter: each Finding that is open or needs a restart. `needs_attention`: only the vulnerabilities of them that are critical or actively exploited. `restart_needed`: only the Findings in this state. These three leave out each Finding with an accepted risk, and `accepted` has only them. Each other value: only the Findings in this state. `closed` has Machines that somebody removed, and Findings that new Vulnerability Data does not have any more. A Finding that ended never needs attention. */
                 state?: components["parameters"]["FindingState"];
                 /** @description Only Findings with this word of the vendor. */
                 severity?: components["parameters"]["FindingSeverity"];
@@ -2045,6 +2119,56 @@ export interface operations {
             401: components["responses"]["SignedOut"];
             403: components["responses"]["Forbidden"];
             /** @description `not_found`: the ID has other signs than an ID, or more than 100. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    acceptRisk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The CVE, or the advisory of the vendor when it names none. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description At most 256 KiB. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRiskAcceptance"];
+            };
+        };
+        responses: {
+            /** @description How many Machines were accepted. With 0, nothing is saved. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskAcceptance"];
+                };
+            };
+            /** @description `invalid_request`: Infra cannot read the body, or a part of it is empty or too long. `end_not_permitted`: the end date is before tomorrow, or after the same day of the next year, in UTC. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["ForbiddenChange"];
+            /** @description `not_found`: Infra never found this vulnerability, or the ID has other signs than an ID, or more than 100. */
             404: {
                 headers: {
                     [name: string]: unknown;

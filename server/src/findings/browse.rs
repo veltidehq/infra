@@ -17,7 +17,7 @@ use crate::vulndata::Severity;
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub struct Counts {
     vulnerabilities: usize,
-    findings: usize,
+    pub findings: usize,
     machines: usize,
     need_attention: usize,
 }
@@ -108,6 +108,7 @@ pub fn has_state(one: &Vulnerability, state: ListState) -> bool {
         // The choice of the Findings is done.
         ListState::MainList
         | ListState::RestartNeeded
+        | ListState::Accepted
         | ListState::Fixed
         | ListState::Confirmed
         | ListState::Closed => true,

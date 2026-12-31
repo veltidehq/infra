@@ -4,6 +4,7 @@
 	import { type MachineFindings, getFindingPage, getMachineFindings } from '#lib/api/client.js';
 	import { findingWords as words } from '#lib/finding-words.js';
 	import { countInWords } from '#lib/report-words.js';
+	import { riskWords } from '#lib/risk-words.js';
 	import ExploitedText from '#lib/shell/ExploitedText.svelte';
 	import Severity from '#lib/shell/Severity.svelte';
 	import AnswerFrame from '../AnswerFrame.svelte';
@@ -19,11 +20,19 @@
 		onanswer: (answer: MachineFindings) => void;
 	}
 	let { id, choice, onanswer }: Props = $props();
-	const ended = untrack(() => (choice === 'now' ? undefined : choice));
-	const answer = untrack(() => new MachineAnswer(id, (id) => getMachineFindings(id, ended)));
+	/** `undefined` for the list of now. */
+	const other = untrack(() => (choice === 'now' ? undefined : choice));
+	const answer = untrack(() => new MachineAnswer(id, (id) => getMachineFindings(id, other)));
 	const isAssessed = $derived(answer.machine?.assessment.state === 'assessed');
 	const order = $derived(isAssessed ? words.findings.order : words.findings.earlier);
-	const none = $derived(isAssessed ? words.findings.none : words.findings.notAssessed);
+	const about = { ...words.findings.about, accepted: riskWords.machine.about };
+	const noneOf = { ...words.findings.noneWith, accepted: riskWords.machine.none };
+	const none = $derived.by(() => {
+		if (other) return noneOf[other];
+		// Else an empty list would look good by mistake.
+		if (answer.latest?.accepted_count) return riskWords.machine.onlyAccepted;
+		return isAssessed ? words.findings.none : words.findings.notAssessed;
+	});
 	const name = $derived(answer.machine?.name ?? '');
 	$effect(() => {
 		if (answer.latest) onanswer(answer.latest);
@@ -34,9 +43,9 @@
 	{#snippet children({ groups })}
 		{#if groups.length}
 			<p class="mt-5 max-w-[58ch] text-text-2">
-				{ended ? words.findings.about[ended] : order}
+				{other ? about[other] : order}
 			</p>
-			{#if !ended && isAssessed && answer.machine?.assessment.update_count === null}
+			{#if !other && isAssessed && answer.machine?.assessment.update_count === null}
 				<p class="mt-2 max-w-[58ch] text-text-2">{words.findings.unknownUpdates}</p>
 			{/if}
 			{#each groups as { group, count, packages } (group)}
@@ -64,7 +73,7 @@
 											title={`${source_package} · ${words.collapsed(count, fixes)}`}
 											source={source_package}
 											machine={name}
-											ask={(cursor) => getFindingPage(id, source_package, group, cursor, ended)}
+											ask={(cursor) => getFindingPage(id, source_package, group, cursor, other)}
 										/>
 									{/key}
 								</li>
@@ -74,9 +83,7 @@
 				</section>
 			{/each}
 		{:else}
-			<p class="mt-5 max-w-[58ch] text-text-2">
-				{ended ? words.findings.noneWith[ended] : none}
-			</p>
+			<p class="mt-5 max-w-[58ch] text-text-2">{none}</p>
 		{/if}
 	{/snippet}
 </AnswerFrame>

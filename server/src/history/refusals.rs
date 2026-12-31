@@ -80,7 +80,7 @@ async fn save(
     pool: &PgPool,
     action: Action,
     person: Person,
-    outcome: Outcome,
+    outcome: Outcome<'_>,
 ) -> Result<(), Error> {
     let mut transaction = pool.begin().await?;
     record(&mut transaction, action, person, outcome).await?;
