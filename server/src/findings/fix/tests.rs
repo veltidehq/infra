@@ -34,6 +34,43 @@ fn the_fix_has_one_of_five_words() {
 }
 
 #[test]
+fn an_offer_that_nobody_knows_now_takes_no_fix_away() {
+    let one = || Machine::default().with(OPENSSL, assessed(&["CVE-1"]));
+    let offered = || one().offered("3.0-2", assessed(&[]));
+    let next = |earlier: Machine, machine: Machine| {
+        machine.evaluate(&earlier.before()).findings["openssl"].findings["CVE-1"].fix
+    };
+    assert_eq!(
+        next(offered(), one().with_unknown_updates()),
+        Fix::Available
+    );
+    let held = offered().held();
+    assert_eq!(next(held, one().with_unknown_updates()), Fix::Held);
+    let failed = one().offered("3.0-3", PackageAnswer::MatchFailed);
+    assert_eq!(next(offered(), failed), Fix::Available);
+    // Each known answer decides, also the one that no update is there.
+    assert_eq!(next(offered(), one()), Fix::NotInSources);
+    let still = one().offered("3.0-3", assessed(&["CVE-1"]));
+    assert_eq!(next(offered(), still), Fix::NotInSources);
+    assert_eq!(next(one(), one().with_unknown_updates()), Fix::NotInSources);
+}
+
+/// The database and the contract have both.
+#[test]
+fn a_fix_has_one_word_everywhere() {
+    for fix in [
+        Fix::Installed,
+        Fix::Available,
+        Fix::Held,
+        Fix::NotInSources,
+        Fix::NotReleased,
+        Fix::Refused,
+    ] {
+        assert_eq!(serde_json::to_value(fix).unwrap(), fix.word());
+    }
+}
+
+#[test]
 fn each_package_of_a_finding_needs_its_offer() {
     let first = || {
         Machine::default()

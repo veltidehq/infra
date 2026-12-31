@@ -262,7 +262,7 @@ fn a_machine_has_the_restarts_of_its_facts_and_of_its_findings() {
     let earlier = old.evaluate(&Findings::new()).findings;
     let restart = |software: &Software, earlier: &Findings| {
         let proof = Proof::default();
-        let news = News::Report(&proof);
+        let news = News::Report(Some(&proof));
         evaluate(earlier, software, &[], source_of, news, NOW).restart
     };
     assert_eq!(restart(&software, &Findings::new()), None);

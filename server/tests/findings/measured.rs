@@ -45,7 +45,9 @@ const FIXED_BY_DATA: &str =
 const SPACE: &str = "SELECT string_agg(format('%s %s kB', name, pg_total_relation_size(name::regclass) / 1024), ', ')
     FROM unnest(ARRAY['findings.findings', 'findings.lists', 'findings.changes', 'inventory.inventories', 'inventory.evaluated']) AS name";
 /// With all real data, the match alone needs up to 12 minutes.
-const LONGEST: Duration = Duration::from_secs(25 * 60);
+const LONGEST: Duration = Duration::from_secs(10 * 60);
+/// New data needs each match again.
+const LONGEST_NEW_DATA: Duration = Duration::from_secs(25 * 60);
 /// The limit of the Server for one answer.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
@@ -115,7 +117,10 @@ impl Site {
         };
         let mut evaluated: i64 = 0;
         while evaluated < 1000 {
-            assert!(begin.elapsed() < LONGEST, "{evaluated} evaluations");
+            assert!(
+                begin.elapsed() < LONGEST_NEW_DATA,
+                "{evaluated} evaluations"
+            );
             tokio::time::sleep(Duration::from_millis(100)).await;
             evaluated = is_there().await?;
         }

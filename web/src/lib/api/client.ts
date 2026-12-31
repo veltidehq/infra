@@ -17,11 +17,11 @@ import {
 	isMachineFindings,
 	isMachineUpdates,
 	isRestart,
-	isVulnerabilityChanges,
 	isVulnerabilityDescription,
 	isVulnerabilityDetail,
 	isVulnerabilityMachines
 } from './finding-checks.js';
+import { isVulnerabilityChanges } from './change-checks.js';
 import type { components, paths } from './generated/schema.js';
 
 export type Session = components['schemas']['Session'];

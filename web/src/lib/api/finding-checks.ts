@@ -25,7 +25,7 @@ const reasons: Record<Schemas['Assessment']['not_assessed'][number]['reason'], t
 	no_data: true,
 	match_failed: true
 };
-const severities: Record<Finding['severity'], true> = {
+export const severities: Record<Finding['severity'], true> = {
 	critical: true,
 	high: true,
 	medium: true,
@@ -34,7 +34,7 @@ const severities: Record<Finding['severity'], true> = {
 	unknown: true
 };
 const groups: Record<Schemas['FindingGroup'], true> = { exploited: true, ...severities };
-const states: Record<Finding['state'], true> = {
+export const states: Record<Finding['state'], true> = {
 	open: true,
 	restart_needed: true,
 	fixed: true,
@@ -66,14 +66,6 @@ const fixes: Record<NonNullable<Finding['fix']>, true> = {
 	not_released: true,
 	refused: true
 };
-/** "Installed" is no other fix, because the state says it. */
-const changedFixes: Record<NonNullable<Schemas['ChangedFix']>, true> = {
-	available: true,
-	held: true,
-	not_in_sources: true,
-	not_released: true,
-	refused: true
-};
 const vendors: Record<Schemas['VulnerabilityDetail']['vendors'][number]['vendor'], true> = {
 	ubuntu: true,
 	debian: true,
@@ -85,11 +77,6 @@ const sources: Record<
 	NonNullable<Schemas['VulnerabilityDescription']['description']>['source'],
 	true
 > = { nvd: true, ...vendors };
-const causes: Record<Schemas['VulnerabilityChange']['cause'], true> = {
-	outside_infra: true,
-	new_data: true,
-	machine_removed: true
-};
 const missing: Record<NonNullable<Schemas['MachineUpdates']['missing']>, true> = {
 	failed: true,
 	no_package_lists: true,
@@ -284,27 +271,3 @@ export const isVulnerabilityMachines = (data: unknown): data is Schemas['Vulnera
 			isListOrNull(isText, one.offered_versions),
 		data.machines
 	);
-
-/** The old and the new value of a change, or `null` for both. */
-const isPair = (isValue: (data: unknown) => boolean, old: unknown, now: unknown) =>
-	old === null ? now === null : isValue(old) && isValue(now);
-
-const isStateOrNull = (data: unknown) => data === null || isWordOf(states, data);
-
-export const isVulnerabilityChanges = (data: unknown): data is Schemas['VulnerabilityChanges'] =>
-	isObject(data) &&
-	isListOf(
-		(one) =>
-			hasTexts(one, 'id', 'machine_id', 'machine_name', 'source_package') &&
-			typeof one.is_machine_removed === 'boolean' &&
-			isStateOrNull(one.old_state) &&
-			isStateOrNull(one.new_state) &&
-			isPair((fix) => isWordOf(changedFixes, fix), one.old_fix, one.new_fix) &&
-			isPair((word) => isWordOf(severities, word), one.old_severity, one.new_severity) &&
-			isPair((is) => typeof is === 'boolean', one.old_is_exploited, one.new_is_exploited) &&
-			isWordOf(causes, one.cause) &&
-			(one.data_published_at === null || isTime(one.data_published_at)) &&
-			isTime(one.changed_at),
-		data.changes
-	) &&
-	isTextOrNull(data.next_cursor);

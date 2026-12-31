@@ -220,7 +220,7 @@ fn only_a_whole_report_after_24_hours_confirms_it() {
         &Machine::software(None),
         &[],
         source_of,
-        News::Report(&proof),
+        News::Report(Some(&proof)),
         LATER,
     );
     assert_eq!(nothing.findings, found);

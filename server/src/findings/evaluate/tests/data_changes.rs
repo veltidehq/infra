@@ -80,11 +80,14 @@ fn new_data_never_proves_a_fix() {
     let silent = failed.evaluate(&before()).findings;
     let after = updated(&[]).with_new_data(&silent);
     assert_eq!(after, silent, "nothing proves it yet");
+    // A start of the Server evaluates the last report again, and that is no new one.
+    assert_eq!(updated(&[]).again(&after), silent);
     let fixed = updated(&[]).evaluate(&after).findings;
     assert_only_ended(&fixed, &FIXED, "the next report");
     // Also the 24 hours are only for a report.
     let still = updated(&[]).confirms(NOW).with_new_data(&fixed);
     assert_eq!(still, fixed);
+    assert_eq!(updated(&[]).confirms(NOW).again(&fixed), fixed);
 }
 
 /// New data and a new report wait together.

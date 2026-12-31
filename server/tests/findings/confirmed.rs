@@ -17,6 +17,9 @@ const CONFLICT: &str = "UPDATE machines.identities SET conflict_at = now() WHERE
 const REVOKED: &str = "UPDATE machines.identities SET revoked_at = now() WHERE machine_id = $1";
 const NO_CONFLICT: &str =
     "UPDATE machines.identities SET conflict_at = NULL, revoked_at = NULL WHERE machine_id = $1";
+/// As if no evaluation used the last report yet. Only such a report proves something.
+const UNUSED: &str =
+    "UPDATE inventory.evaluated SET reported_at = reported_at - interval '1 second'";
 /// The report that arrived before Infra found the conflict.
 const UPDATED: &str = "UPDATE inventory.inventories SET facts = $2 WHERE machine_id = $1";
 /// The Server was away for 10 hours, until 2 hours ago.
@@ -77,6 +80,7 @@ async fn container_24_hours_of_reports_confirm_it() -> TestResult {
 
     // More than 24 hours after the fix, but the last report came before. A start alone confirms nothing.
     site.let_pass(2 * HOUR, 2 * HOUR).await?;
+    site.infra.database.change(UNUSED).await?;
     site.evaluate_again().await?;
     assert_eq!(site.state_on(ID, machine).await?, "fixed");
     // The same for new data.
@@ -198,6 +202,7 @@ async fn container_a_conflict_proves_nothing() -> TestResult {
     for machine in [fixed, open] {
         sqlx::query(CONFLICT).bind(machine).execute(&pool).await?;
     }
+    site.infra.database.change(UNUSED).await?;
     site.evaluate_again().await?;
     assert_eq!(site.state_on(ID, fixed).await?, "fixed, identity_conflict");
     assert_eq!(site.state_on(ID, open).await?, "open");
@@ -205,16 +210,22 @@ async fn container_a_conflict_proves_nothing() -> TestResult {
     for machine in [fixed, open] {
         sqlx::query(REVOKED).bind(machine).execute(&pool).await?;
     }
+    site.infra.database.change(UNUSED).await?;
     site.evaluate_again().await?;
     assert_eq!(site.state_on(ID, fixed).await?, "fixed, agent_revoked");
     assert_eq!(site.state_on(ID, open).await?, "open");
-    // The control: the same reports without the conflict prove both.
+    // Without the conflict, a start proves nothing with a report that an evaluation used before.
     for machine in [fixed, open] {
         sqlx::query(NO_CONFLICT)
             .bind(machine)
             .execute(&pool)
             .await?;
     }
+    site.evaluate_again().await?;
+    assert_eq!(site.state_on(ID, fixed).await?, "fixed");
+    assert_eq!(site.state_on(ID, open).await?, "open");
+    // The control: the same reports prove both when they are new.
+    site.infra.database.change(UNUSED).await?;
     site.evaluate_again().await?;
     assert_eq!(site.state_on(ID, fixed).await?, "confirmed");
     assert_eq!(site.state_on(ID, open).await?, "fixed");

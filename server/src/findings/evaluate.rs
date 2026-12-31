@@ -45,8 +45,8 @@ pub struct Evaluation {
 pub enum News<'a> {
     /// New Vulnerability Data, with the last evaluated Inventory. It proves no fix.
     Data,
-    /// A report, with what it proves.
-    Report(&'a Proof),
+    /// A report, with what it proves. `None` for one that an evaluation used before, because it proves nothing new.
+    Report(Option<&'a Proof>),
 }
 
 /// `answers` belongs to `Software::of_vendor`, in the same order. `now` is the date of each new Finding and of each new state.
@@ -116,7 +116,7 @@ pub fn evaluate(
     let findings = by_source.into_iter().map(|(source, own)| {
         let earlier = earlier.get(source).unwrap_or(&nothing);
         let still = earlier.without_ended();
-        let mut found = of_source(&own, &still, now);
+        let mut found = of_source(&own, &still, software.are_updates_known, now);
         found.keep_removed(&still, source, &known, software);
         found.conclude(earlier, &own, &present, news, now);
         (source.to_owned(), found)
@@ -160,7 +160,8 @@ fn list_of(answer: &PackageAnswer) -> Option<&[Vulnerability]> {
 }
 
 /// What the Machine has now. `known` are all installed packages of one source, and `earlier` has no Finding that ended.
-fn of_source(known: &[&Known], earlier: &OfSource, now: &str) -> OfSource {
+fn of_source(known: &[&Known], earlier: &OfSource, are_updates_known: bool, now: &str) -> OfSource {
+    let are_offers_known = are_updates_known && known.iter().all(|one| one.is_offer_answered());
     // The worst answer for each vulnerability, and the packages that have it.
     let mut worst: BTreeMap<&str, (Vulnerability, Vec<usize>)> = BTreeMap::new();
     for (place, one) in known.iter().enumerate() {
@@ -178,7 +179,10 @@ fn of_source(known: &[&Known], earlier: &OfSource, now: &str) -> OfSource {
         }
     }
     let findings = worst.into_iter().map(|(id, (worst, places))| {
-        let fix = fix(known, &places, id, worst.fix);
+        let mut fix = fix(known, &places, id, worst.fix);
+        if !are_offers_known {
+            fix = earlier.last_known_fix(id, fix);
+        }
         let finding = Finding {
             severity: worst.severity,
             score: worst.score,

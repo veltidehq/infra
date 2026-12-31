@@ -23,6 +23,7 @@ pub struct Machine {
     /// The uses of packages that somebody removed.
     removed: BTreeMap<(String, String), Vec<OldInUse>>,
     are_uses_unknown: bool,
+    are_updates_unknown: bool,
     proof: Proof,
 }
 
@@ -166,6 +167,12 @@ impl Machine {
         self
     }
 
+    /// The Agent does not know the updates.
+    pub fn with_unknown_updates(mut self) -> Self {
+        self.are_updates_unknown = true;
+        self
+    }
+
     pub fn in_conflict(mut self) -> Self {
         self.proof.is_in_conflict = true;
         self
@@ -227,25 +234,27 @@ impl Machine {
     }
 
     pub fn evaluate_at(self, earlier: &Findings, now: &str) -> Evaluation {
-        self.step(earlier, now, false)
+        self.step(earlier, now, |proof| News::Report(Some(proof)))
     }
 
     /// New data comes with this Inventory. It proves nothing, so the planted proof is not used.
     pub fn with_new_data(self, earlier: &Findings) -> Findings {
-        self.step(earlier, NOW, true).findings
+        self.step(earlier, NOW, |_| News::Data).findings
     }
 
-    fn step(self, earlier: &Findings, now: &str, is_data: bool) -> Evaluation {
+    /// An evaluation used this report before, for example at a start of the Server.
+    pub fn again(self, earlier: &Findings) -> Findings {
+        self.step(earlier, NOW, |_| News::Report(None)).findings
+    }
+
+    fn step(self, earlier: &Findings, now: &str, news: fn(&Proof) -> News) -> Evaluation {
         let mut software = Self::software(Some(self.installed));
+        software.are_updates_known &= !self.are_updates_unknown;
         software.removed_in_use = self.removed;
         software.are_removed_packages_known = !self.are_uses_unknown;
         assert_eq!(software.of_vendor().count(), self.answers.len());
         let answers = &self.answers;
-        let news = if is_data {
-            News::Data
-        } else {
-            News::Report(&self.proof)
-        };
+        let news = news(&self.proof);
         evaluate(earlier, &software, answers, source_of, news, now)
     }
 

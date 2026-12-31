@@ -131,7 +131,7 @@ async fn container_a_withdrawn_cve_is_closed() -> TestResult {
 }
 
 /// The values of each change of a Machine on the page of the CVE, the newest first.
-async fn values_on(site: &mut Site, machine: Uuid) -> TestResult<Vec<[Value; 8]>> {
+async fn values_on(site: &mut Site, machine: Uuid) -> TestResult<Vec<[Value; 9]>> {
     let (status, answer) = site.one(ID, "changes").await?;
     assert_eq!(status, 200, "{answer}");
     let changes = answer["changes"].as_array().ok_or("no changes")?.iter();
@@ -145,6 +145,7 @@ async fn values_on(site: &mut Site, machine: Uuid) -> TestResult<Vec<[Value; 8]>
         "new_severity",
         "old_is_exploited",
         "new_is_exploited",
+        "data_published_at",
     ];
     Ok(own.map(|one| names.map(|name| one[name].clone())).collect())
 }
@@ -159,9 +160,10 @@ async fn container_new_data_changes_the_values() -> TestResult {
         site.report_and_wait(web, &of(VULNERABLE)).await?;
     }
     let since = site.row_on(ID, first.machine()).await?["since"].clone();
-    site.new_data(&Data::with_other_values(ago(days(2))?)?)
-        .await?;
-    let opened = json!([null, "open", null, null, null, null, null, null]);
+    let newer = Data::with_other_values(ago(days(2))?)?;
+    site.new_data(&newer).await?;
+    let published = |data: &Data| data.published_at.strftime("%Y-%m-%dT%H:%M:%S.000000Z");
+    let opened = json!([null, "open", null, null, null, null, null, null, null]);
     let worse = json!([
         "open",
         "open",
@@ -170,7 +172,8 @@ async fn container_new_data_changes_the_values() -> TestResult {
         "medium",
         "high",
         false,
-        true
+        true,
+        published(&newer).to_string()
     ]);
     for web in [&first, &second] {
         let values = values_on(&mut site, web.machine()).await?;
@@ -188,7 +191,8 @@ async fn container_new_data_changes_the_values() -> TestResult {
     assert_eq!(shown["groups"][0]["group"], "exploited");
 
     // The way back is a change too.
-    site.new_data(&Data::new(ago(days(1))?)?).await?;
+    let newest = Data::new(ago(days(1))?)?;
+    site.new_data(&newest).await?;
     let better = json!([
         "open",
         "open",
@@ -197,7 +201,8 @@ async fn container_new_data_changes_the_values() -> TestResult {
         "high",
         "medium",
         true,
-        false
+        false,
+        published(&newest).to_string()
     ]);
     let values = values_on(&mut site, first.machine()).await?;
     assert_eq!(json!(values), json!([better, worse, opened]));
@@ -214,6 +219,7 @@ async fn container_new_data_changes_the_values() -> TestResult {
         "open",
         "not_in_sources",
         "available",
+        null,
         null,
         null,
         null,
@@ -241,10 +247,7 @@ async fn container_a_closed_finding_opens_again() -> TestResult {
     let closed = site.row_on(ID, open.machine()).await?;
     assert_eq!(closed["state"], "closed");
 
-    // Without the evaluated Inventory, the data comes first with the current one.
-    site.infra.database.change(NOTHING_EVALUATED).await?;
     site.new_data(&Data::new(ago(days(2))?)?).await?;
-    assert_eq!(site.infra.database.number(NOT_EVALUATED).await?, 0);
     let back = site.row_on(ID, open.machine()).await?;
     assert_eq!(
         (&back["state"], &back["came_back"], &back["closed_by"]),
@@ -252,17 +255,19 @@ async fn container_a_closed_finding_opens_again() -> TestResult {
     );
     assert!(text(&back["since"]) > text(&closed["since"]));
     let changes = site.changes(open.machine()).await?;
-    let opened = format!("openssl: closed to open, new_data, {ID}");
-    assert!(
-        changes.starts_with(&before) && changes.contains(&opened),
-        "{changes}"
+    let expected = format!(
+        "{before}; openssl: open to closed, new_data, {OTHER_ID}; openssl: closed to open, new_data, {ID}"
     );
+    assert_eq!(changes, expected);
 
     // The version with the fix has it too, so a Fixed one opens again without a report.
     let before = site.changes(fixed.machine()).await?;
     assert_eq!(site.state_on(ID, fixed.machine()).await?, "fixed");
+    // Without the evaluated Inventory, the data comes first with the current one.
+    site.infra.database.change(NOTHING_EVALUATED).await?;
     site.new_data(&Data::with_a_later_fix(ago(days(1))?)?)
         .await?;
+    assert_eq!(site.infra.database.number(NOT_EVALUATED).await?, 0);
     let back = site.row_on(ID, fixed.machine()).await?;
     assert_eq!(
         (&back["state"], &back["came_back"]),

@@ -14,10 +14,11 @@ use super::finding::Findings;
 use super::fix::Update;
 use super::lists::{Digest, Entry, Lists, id_in};
 use super::rows::{load, rows_of};
+use super::steps::{Assessed, Steps};
 use super::written::{Because, Cause, moment, save_changes, save_rows};
-use crate::inventory::{self, Reported, Software, SystemRelease, release_of};
+use crate::inventory::{self, Reported, SystemRelease, release_of};
 use crate::machines;
-use crate::vulndata::{Assessment, Severity, source_in_data};
+use crate::vulndata::{Severity, source_in_data};
 
 const LAST_DATA: &str = "SELECT data_version_id FROM findings.evaluations WHERE machine_id = $1";
 const WAS_ENDED: &str =
@@ -46,19 +47,6 @@ pub struct SavedUpdate {
     pub finding_count: usize,
     /// The Findings that it closes. `None` when it closes none.
     pub list_id: Option<i64>,
-}
-
-/// An Inventory with what the data says about its packages.
-pub struct Assessed<'a> {
-    pub software: &'a Software,
-    pub assessment: Assessment,
-}
-
-/// The steps of one evaluation, which run in this order. At least one is there.
-pub struct Steps<'a> {
-    /// New data, with the last evaluated Inventory.
-    pub data: Option<&'a Assessed<'a>>,
-    pub report: Option<&'a Assessed<'a>>,
 }
 
 impl Assessed<'_> {
@@ -96,22 +84,19 @@ pub async fn save_evaluation(
         .data
         .map(|one| one.evaluate(&earlier, News::Data, &now));
     let after_data = of_data.as_ref().map_or(&earlier, |one| &one.findings);
-    let of_report = match steps.report {
-        Some(one) => {
-            let fixed: Vec<_> = fixed_dates(after_data).into_iter().collect();
-            let proof = machines::proof_of(&mut transaction, machine, &report.at, &fixed).await?;
-            Some(one.evaluate(after_data, News::Report(&proof), &now))
-        }
-        None => None,
+    let proof = if steps.is_report_new {
+        let fixed: Vec<_> = fixed_dates(after_data).into_iter().collect();
+        Some(machines::proof_of(&mut transaction, machine, &report.at, &fixed).await?)
+    } else {
+        None
     };
+    let of_report = steps
+        .report
+        .map(|one| one.evaluate(after_data, News::Report(proof.as_ref()), &now));
     let last = steps.report.zip(of_report.as_ref());
     let Some((last, evaluation)) = last.or(steps.data.zip(of_data.as_ref())) else {
         return Ok(());
     };
-    // Without a package of the vendor, the last answer stays.
-    let is_ended = [steps.data, steps.report].into_iter().flatten();
-    let mut is_ended = is_ended.filter_map(|one| one.assessment.is_release_ended);
-    let is_ended = is_ended.next_back().or(was_ended).unwrap_or(false);
 
     let mut lists = Lists::default();
     let new_rows = rows_of(&evaluation.findings, &mut lists)?;
@@ -147,7 +132,7 @@ pub async fn save_evaluation(
     });
     let state = SavedState {
         data_version,
-        is_release_ended: is_ended,
+        is_release_ended: steps.is_release_ended(was_ended),
         release: release_of(&last.software.system),
         updates: updates.transpose()?,
     };

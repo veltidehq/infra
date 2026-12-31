@@ -17,8 +17,11 @@ ALTER TABLE findings.changes
         AND (old_severity IS NULL) = (new_severity IS NULL) AND (old_is_exploited IS NULL) = (new_is_exploited IS NULL)),
     ADD CONSTRAINT changes_have_other_values
         CHECK (old_fix <> new_fix AND old_severity <> new_severity AND old_is_exploited <> new_is_exploited),
+    -- An ended Finding has only the last values from before its end. NOTE: a check permits NULL, so it needs the `coalesce`.
+    ADD CONSTRAINT changes_have_values_of_now CHECK (num_nonnulls(old_fix, old_severity, old_is_exploited) = 0
+        OR coalesce(old_state IN ('open', 'restart_needed') AND new_state IN ('open', 'restart_needed'), false)),
     ADD CONSTRAINT changes_have_open_fixes CHECK (old_fix IS NULL OR (old_state = 'open' AND new_state = 'open')),
     -- Before, a change always had two states.
     DROP CONSTRAINT changes_have_two_states,
     ADD CONSTRAINT changes_have_news CHECK (old_state IS DISTINCT FROM new_state
-        OR (old_state IS NOT NULL AND num_nonnulls(old_fix, old_severity, old_is_exploited) > 0));
+        OR num_nonnulls(old_fix, old_severity, old_is_exploited) > 0);

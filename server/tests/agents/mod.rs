@@ -56,11 +56,11 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(100);
 const AT_ONCE: Duration = Duration::from_secs(5);
 /// A computer that runs many tests together is slow.
 const EVALUATION_LIMIT: Duration = Duration::from_secs(20);
-/// The reports that no evaluation used yet. Nothing evaluates a Machine that somebody removed.
+/// The reports with packages that no evaluation used yet. Nothing evaluates a Machine that somebody removed.
 const NOT_EVALUATED: &str = "SELECT count(*) FROM inventory.inventories AS report
     JOIN machines.machines AS machine ON machine.id = report.machine_id AND machine.removed_at IS NULL
     LEFT JOIN inventory.evaluated AS last ON last.machine_id = report.machine_id
-    WHERE last.reported_at IS DISTINCT FROM report.reported_at";
+    WHERE last.reported_at IS DISTINCT FROM report.reported_at AND report.facts #>> '{packages,state}' = 'known'";
 const IDENTITY: &str = "SELECT id FROM machines.identities WHERE machine_id = $1";
 
 /// The rows of `crate::ROWS` without the sessions: a request that Infra refuses can still note its number there.

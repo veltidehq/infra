@@ -254,7 +254,7 @@ impl OfSource {
                 News::Data => is_there.then_some(FindingState::Closed),
                 // The version is still there, so only the answer changed, and that proves no fix.
                 News::Report(_) if is_there => continue,
-                News::Report(proof) => old.proven(proof, has_each_answer),
+                News::Report(proof) => proof.and_then(|proof| old.proven(proof, has_each_answer)),
             };
             let places = earlier.places_of(old);
             let mut finding = match end {

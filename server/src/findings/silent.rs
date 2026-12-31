@@ -1,4 +1,4 @@
-//! The Findings of a package that has no answer now: they stay, because only an answer ends them.
+//! The Findings of a package that has no answer now: they stay, because only an answer ends them. The same for a fix that was offered.
 
 use super::finding::{Finding, Named, OfSource, Place};
 use super::fix::{Fix, Known};
@@ -14,6 +14,14 @@ fn is_silent_about(now: &Known, had: &Named) -> bool {
 }
 
 impl OfSource {
+    /// While nobody knows each offer, a fix that was there stays, or the History would say that somebody took it away.
+    pub fn last_known_fix(&self, id: &str, now: Fix) -> Fix {
+        let was_offered = |fix: &Fix| matches!(fix, Fix::Available | Fix::Held);
+        let had = self.findings.get(id).map(|one| one.fix);
+        had.filter(|had| was_offered(had) && !was_offered(&now))
+            .unwrap_or(now)
+    }
+
     /// The place of a package without an answer, which remembers the version that had the vulnerability.
     fn silent_place(&mut self, place: usize, had: &[&Place]) -> usize {
         let now = &self.packages[place].installed;

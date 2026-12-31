@@ -6,7 +6,7 @@ use riverqueue::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::saved::{Assessed, Steps};
+use super::steps::{Assessed, New, Steps};
 use super::turns::Turns;
 use super::{Error, lists, saved};
 use crate::inventory::{self, ReportSaved, Reported, Software};
@@ -93,12 +93,8 @@ impl Jobs {
             return Ok(());
         };
         let data = current.assessment.data_version;
-        // Without an evaluation, nobody knows which data the evaluated Inventory had.
-        let is_data_new =
-            last_data.map_or_else(|| report.evaluated.is_some(), |last_data| last_data != data);
-        let is_report_new = report.evaluated.is_none_or(|last| !last.is_this_report);
-        let has_older = report.evaluated.is_some_and(|last| !last.has_these_facts);
-        let older = if is_data_new && is_report_new && has_older {
+        let new = New::of(last_data, data, report.evaluated);
+        let older = if new.needs_older {
             inventory::evaluated_software(&self.pool, machine).await?
         } else {
             None
@@ -112,8 +108,9 @@ impl Jobs {
             None => None,
         };
         let steps = Steps {
-            data: is_data_new.then(|| older.as_ref().unwrap_or(&current)),
-            report: (is_report_new || !is_data_new).then_some(&current),
+            data: new.is_data_new.then(|| older.as_ref().unwrap_or(&current)),
+            report: new.has_report_step().then_some(&current),
+            is_report_new: new.is_report_new,
         };
         saved::save_evaluation(&self.pool, machine, report, &steps).await
     }

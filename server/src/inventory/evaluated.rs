@@ -30,6 +30,7 @@ pub struct Reported {
     facts: String,
 }
 
+/// How the last evaluated Inventory differs from the last report.
 #[derive(Clone, Copy)]
 pub struct Evaluated {
     /// No other report came since then.
@@ -65,8 +66,7 @@ pub async fn evaluated_software(pool: &PgPool, machine: Uuid) -> Result<Option<S
     Ok(facts.map(|Json(facts)| Software::from(facts)))
 }
 
-/// Keeps the facts of `report`, because a newer report can have their place already. One without its packages has nothing to evaluate,
-/// so the Inventory from before stays for the next data.
+/// Keeps the facts of `report`, because a newer report can have their place already.
 /// NOTE: only in the transaction of the evaluation, after it took the Machine. An evaluation never takes the row of the report.
 pub async fn save_evaluated(
     connection: &mut PgConnection,
@@ -74,6 +74,7 @@ pub async fn save_evaluated(
     report: &Reported,
 ) -> Result<(), Error> {
     let save = match report.evaluated {
+        // Without its packages, it has nothing to evaluate, so the Inventory from before stays for the next data.
         _ if report.software.installed.is_none() => return Ok(()),
         Some(last) if last.is_this_report => return Ok(()),
         Some(last) if last.has_these_facts => sqlx::query(SAVE_TIME).bind(machine).bind(&report.at),

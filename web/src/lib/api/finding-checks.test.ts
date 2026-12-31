@@ -1,5 +1,6 @@
 // Tests that the page takes the answers about Findings of the contract, and refuses each other one.
 import { expect, test } from 'vitest';
+import { isVulnerabilityChanges } from './change-checks';
 import {
 	isAssessment,
 	isFindingPage,
@@ -7,7 +8,6 @@ import {
 	isFindingsByVulnerability,
 	isMachineFindings,
 	isMachineUpdates,
-	isVulnerabilityChanges,
 	isVulnerabilityDescription,
 	isVulnerabilityDetail,
 	isVulnerabilityMachines

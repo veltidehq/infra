@@ -69,6 +69,10 @@ pub struct OldVersion<'a> {
 }
 
 impl Known<'_> {
+    pub fn is_offer_answered(&self) -> bool {
+        self.installed.offer_of_vendor().is_none() || self.offered.is_some()
+    }
+
     fn is_fixed_by_offer(&self, id: &str) -> bool {
         self.offered.is_some_and(|list| !has(list, id))
     }

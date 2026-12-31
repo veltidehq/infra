@@ -151,7 +151,7 @@ fn without_an_answer_the_earlier_findings_stay() {
         &Machine::software(None),
         &[],
         source_of,
-        News::Report(&Proof::default()),
+        News::Report(Some(&Proof::default())),
         NOW,
     );
     assert_eq!(
