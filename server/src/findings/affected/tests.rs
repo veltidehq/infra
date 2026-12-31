@@ -135,6 +135,17 @@ fn no_update_and_an_unknown_one_are_different() {
         let answer = shown(&machines, &known);
         assert_eq!(answer["machines"][0]["offered_versions"], expected, "{why}");
     }
+    // The newer kernel is there, and another source package has a worse word.
+    let both = vec![
+        found(1, LATE, &OPENSSL, ALL),
+        found(1, LATE, &OPENSSL, NO_FIX),
+    ];
+    let answer = shown(&machines, &known(both, &[(1, &[])]));
+    let row = &answer["machines"][0];
+    assert_eq!(
+        (&row["fix"], &row["offered_versions"]),
+        (&json!("not_released"), &json!(null))
+    );
 }
 
 #[test]

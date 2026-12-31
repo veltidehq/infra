@@ -120,18 +120,23 @@ test('new values come in place, and another set of Machines waits for a person',
 	await expect(names(page)).toHaveText(['db-01', 'web-9', 'web-10']);
 	const { findings, machines } = server.allFindings;
 	findings[3] = { ...findings[3]!, fix: 'refused' };
-	const box = await table(page).boundingBox();
 	await letTimePass(page, MINUTE);
 	await expect(row(page, 'db-01')).toContainText('The vendor will not fix this');
 	await expect(names(page)).toHaveText(['db-01', 'web-9', 'web-10']);
 	const changed = detail(page).getByText('The Machines changed.', { exact: true });
 	await expect(changed).toHaveCount(0);
 
+	findings[2] = { ...findings[2]!, fix: 'held' };
+	await letTimePass(page, MINUTE);
+	await expect(row(page, 'web-9')).toContainText('Blocked by a hold on the Machine');
+	const box = await table(page).boundingBox();
 	machines.push(assessed('app-01'));
 	findings.splice(2, 1, known('CVE-1', { on: ['app-01'] }));
 	await letTimePass(page, MINUTE);
 	await expectSeen(changed);
 	await expect(names(page)).toHaveText(['db-01', 'web-9', 'web-10']);
+	// It left, and its last values stay.
+	await expect(row(page, 'web-9')).toContainText('Blocked by a hold on the Machine');
 	expect(await table(page).boundingBox()).toEqual(box);
 	await detail(page).getByRole('button', { name: 'Update the table' }).click();
 	await expect(names(page)).toHaveText(['app-01', 'web-10', 'db-01']);

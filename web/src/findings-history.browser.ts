@@ -2,6 +2,8 @@
 import type { Page } from '@playwright/test';
 import { change, assessed, known } from './all-findings';
 import { answers, expect, expectSeen, test } from './built-interface';
+import { refuse } from './join-proofs';
+import { refusals } from './server-answers';
 
 const PATH = '/findings/CVE-1/history';
 const detail = (page: Page) => page.locator('main');
@@ -73,6 +75,16 @@ test('"Show more" adds the next changes, and a failure keeps the rows', async ({
 	await expect(detail(page).getByRole('button')).toHaveCount(0);
 	// The two pages have the same day, so there is one title.
 	await expect(detail(page).getByRole('heading', { level: 3 })).toHaveCount(1);
+});
+
+test('an ID that no vulnerability can have has no change, and no failure', async ({
+	page,
+	server
+}) => {
+	server.allFindings.changesAnswer = refuse(refusals.noVulnerability);
+	await page.goto('/findings/CVE%201/history');
+	await expectSeen(detail(page).getByText('Infra has no change of this vulnerability.'));
+	await expect(alert(page)).toHaveCount(0);
 });
 
 test('a CVE without a change says so, and a first answer that fails has "Try again"', async ({

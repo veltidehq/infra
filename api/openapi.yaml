@@ -731,6 +731,7 @@ paths:
           description: The CVE, or the advisory of the vendor when it names none.
           schema:
             type: string
+            maxLength: 100
       responses:
         "200":
           description: Its numbers without a filter, and the word of each vendor.
@@ -746,7 +747,7 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
-          description: "`not_found`: no Machine has this vulnerability, or the ID has other signs than an ID."
+          description: "`not_found`: no Machine has this vulnerability, or the ID has other signs than an ID, or more than 100."
           content:
             application/json:
               schema:
@@ -829,7 +830,7 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
-          description: "`not_found`: no Machine has this vulnerability, or the ID has other signs than an ID."
+          description: "`not_found`: no Machine has this vulnerability, or the ID has other signs than an ID, or more than 100."
           content:
             application/json:
               schema:

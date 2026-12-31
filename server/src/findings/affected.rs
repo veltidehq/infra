@@ -93,6 +93,7 @@ fn rows<'a>(machines: &'a [Machine], known: &'a Known) -> Vec<Affected<'a>> {
         let release = one.release.as_ref();
         let fix = own.iter().map(|(_, entry)| entry.fix).max()?;
         let offered = known.offered.get(&one.id);
+        let is_fixed_somewhere = own.iter().any(|(_, entry)| entry.fix == Fix::Available);
         Some(Affected {
             id: one.id,
             name: &one.name,
@@ -106,7 +107,7 @@ fn rows<'a>(machines: &'a [Machine], known: &'a Known) -> Vec<Affected<'a>> {
                 .flat_map(|(found, entry)| packages_of(found, entry))
                 .collect(),
             // NOTE: a newer kernel can be installed already. Then there is a fix without an update, and "none" would be wrong.
-            offered_versions: offered.filter(|all| fix != Fix::Available || !all.is_empty()),
+            offered_versions: offered.filter(|all| !is_fixed_somewhere || !all.is_empty()),
         })
     };
     let mut rows: Vec<_> = machines.iter().filter_map(row).collect();
@@ -139,6 +140,7 @@ async fn read_offered(
     Ok(offered)
 }
 
+// ponytail: an open page asks for all Machines of the CVE each minute, 0.2 s with 1,000 of them. More need pages.
 async fn read(pool: &PgPool, lists: &ShortLists, id: &str) -> Answer {
     let mut connection = pool.begin_with(ONE_MOMENT).await?;
     let moment = Moment::read_in(&mut connection, lists, None).await?;

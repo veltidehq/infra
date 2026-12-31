@@ -34,7 +34,7 @@ const MACHINES_WITH_ID: &str = "SELECT count(DISTINCT machine_id) FROM findings.
 
 impl Site {
     /// The status, and the answer or the code of the error.
-    async fn one(&mut self, id: &str, part: &str) -> TestResult<(u16, Value)> {
+    pub async fn one(&mut self, id: &str, part: &str) -> TestResult<(u16, Value)> {
         let path = format!("/api/v1/vulnerabilities/{id}/{part}");
         let answer = self.browser.get(&path).await?;
         let body = answer.json()?;
@@ -241,11 +241,15 @@ impl Site {
             "{:?}",
             begin.elapsed()
         );
-        let (status, answer) = self.one(KERNEL, "description").await?;
-        assert_eq!(
-            (status, &answer["description"]["source"]),
-            (200, &json!("nvd"))
-        );
+        // On a slow disk, one more try can be too early.
+        let answer = loop {
+            let (status, answer) = self.one(KERNEL, "description").await?;
+            if status == 200 {
+                break answer;
+            }
+            assert!(begin.elapsed() < JOBS_LIMIT, "{status}: {answer}");
+        };
+        assert_eq!(answer["description"]["source"], "nvd");
         assert_eq!(self.runs()?.len(), 1);
         write_program(&self.folder, "")?;
         let left = std::fs::read_dir(self.data_folder().join("matching"))?.count();

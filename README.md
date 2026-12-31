@@ -208,7 +208,7 @@ Infra uses the database of [Grype](https://github.com/anchore/grype), unchanged.
 - **Disk:** one version needs about 4 GB. While the Server changes to a new one, it needs about 9 GB, so give the folder 12 GB. In the Compose file, this is the volume `vulnerability-data`. It needs no backup: when it is lost, the Server gets the same or newer data again.
 - **Network:** the Server connects to `grype.anchore.io` with HTTPS, about 250 MB for each new version. It uses no HTTP proxy, because it connects only to an address that it checked itself. It never connects to a link-local address or to the metadata service of a cloud, also not after a redirect. It cannot recognise such an address behind a NAT64 gateway with a prefix of its own, so a firewall must stop it there.
 - **Your own copy:** set `INFRA_DATA_SOURCE` to the address of a listing on your web server. Copy `latest.json` and the file that it names from <https://grype.anchore.io/databases/v6/latest.json> into one folder there, the listing last. The Server must trust the certificate of the web server, from the certificate authorities of its system.
-- **Grype gets no data from outside:** it runs without a network request, without the environment of the Server, and with limits for time, memory (4 GiB of address space), output and the size of a file (16 GiB).
+- **Grype gets no data from outside:** it runs without a network request, without the environment of the Server, and with limits for time, memory (4 GiB of address space), output and the size of a file (16 GiB). For [the description of a CVE](#one-cve), it gets the ID from the address of the page, which the Server checks first.
 - **The History has no entry for new data,** because no person makes it.
 
 ### How packages are matched
@@ -222,7 +222,7 @@ After each report and after each new version of the Vulnerability Data, the Serv
 - **Extended updates:** the fixes of Ubuntu Pro (ESM) and of RHEL EUS count only for a package that comes from there, which its version shows.
 - **Limits of the data:** Oracle Linux and Amazon Linux publish only vulnerabilities with a fix. A CVE can have several versions with a fix, because several advisories repaired it, and the CVE has the highest severity of them.
 - **Time:** the kernels need most of it. The first match of 1,000 test Machines with 4 Linux releases and 3,711 different packages needed between 6 and 12 minutes on a server with 12 CPUs. More releases and more kernels need more. After that, a report needs only the packages that are new, and a new version of the data, which comes each day, needs all of them again.
-- **Memory:** at most two runs of Grype work at the same time, with about 500 MB each. So give the Server 1 GB more than without them.
+- **Memory:** at most two runs of Grype for a match work at the same time, with about 500 MB each. One more can read a description, with about 75 MB. So give the Server 1 GB more than without them.
 - **Space in the database:** about 4 MB for each version of the data in this test. Infra keeps the results of the active version and of the one before.
 - **When Grype itself does not work,** Infra saves nothing, writes the cause to the log and tries again. After a stop or a crash, the matches go on with the next start.
 - **Data of a Machine** goes to Grype only in a file that the Server wrote after a check of each text, and never in an argument.

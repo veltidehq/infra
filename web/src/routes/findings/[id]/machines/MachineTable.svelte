@@ -16,14 +16,16 @@
 	const words = vulnerabilityWords.machines;
 	let order = $state.raw<Order>({ column: 'name', isDescending: false });
 	let shown = $state.raw(untrack(() => sorted(latest, order)));
-	const newest = $derived(new Map(latest.map((one) => [one.id, one])));
-	/** A Machine that left keeps its last values until the update. */
-	const rows = $derived(shown.map((one) => newest.get(one.id) ?? one));
+	/** The new values in the old places. A Machine that left keeps its last ones until the update. */
+	$effect.pre(() => {
+		const newest = new Map(latest.map((one) => [one.id, one]));
+		shown = untrack(() => shown).map((one) => newest.get(one.id) ?? one);
+	});
 	const hasChanged = $derived(hasOthers(shown, latest));
 
 	function sortBy(column: Column) {
 		order = { column, isDescending: order.column === column && !order.isDescending };
-		shown = sorted(rows, order);
+		shown = sorted(shown, order);
 	}
 
 	async function update() {
@@ -90,7 +92,7 @@
 			</tr>
 		</thead>
 		<tbody>
-			{#each rows as row (row.id)}
+			{#each shown as row (row.id)}
 				{const versions = $derived(versionsOf(row.installed))}
 				<tr class="border-t border-rule align-top wrap-anywhere">
 					<th scope="row" class="px-3 py-table-cell-y font-medium">

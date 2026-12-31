@@ -1789,7 +1789,7 @@ export interface operations {
             };
             401: components["responses"]["SignedOut"];
             403: components["responses"]["Forbidden"];
-            /** @description `not_found`: no Machine has this vulnerability, or the ID has other signs than an ID. */
+            /** @description `not_found`: no Machine has this vulnerability, or the ID has other signs than an ID, or more than 100. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1869,7 +1869,7 @@ export interface operations {
             };
             401: components["responses"]["SignedOut"];
             403: components["responses"]["Forbidden"];
-            /** @description `not_found`: no Machine has this vulnerability, or the ID has other signs than an ID. */
+            /** @description `not_found`: no Machine has this vulnerability, or the ID has other signs than an ID, or more than 100. */
             404: {
                 headers: {
                     [name: string]: unknown;
