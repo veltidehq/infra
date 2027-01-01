@@ -154,6 +154,9 @@ async fn container_an_update_still_shows_what_it_closes() -> TestResult {
     let update = &answer["updates"][0];
     assert_eq!(update["finding_count"], 1);
     assert_eq!(update["findings"][0]["accepted_risk"]["reason"], REASON);
+    let page = "updates/findings?name=openssl&architecture=amd64";
+    let page = site.read(machine, page).await?;
+    assert_eq!(page["findings"][0]["accepted_risk"]["reason"], REASON);
     // The Main List is empty, and its number says why.
     let main = site.list(BY_CVE, "").await?;
     assert_eq!(

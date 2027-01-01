@@ -305,7 +305,7 @@ A person who decides to live with a CVE for some time opens it and presses "Acce
 - **What it covers:** each Finding of the CVE that is open or needs a restart on the chosen Machines at this moment. The same CVE on a Machine that gets it later, or in another source package of the same Machine, is a new Finding in the Main List.
 - **What changes:** the Findings leave the Main List, "Needs attention", "Restart needed", the badge and the count of the Machine. They keep their state, and they have the chip "Risk accepted". A line below each of these lists always says how many it leaves out, and "Show them" opens exactly these, with the person, the reason and the end date. For a Machine, they are below "Accepted".
 - **The end date** is a day in UTC, from tomorrow to the same day of the next year. From the first moment of this day on, the Findings are in the Main List again.
-- **An earlier end:** the acceptance of a Finding ends with it, also when somebody removes the Machine. When the Finding comes back, it is in the Main List. The form also names two other ends, for a CVE that becomes actively exploited or gets a higher severity. This version does not have these two yet, and nobody can end an acceptance by hand.
+- **An earlier end:** the acceptance of a Finding ends with it, also when somebody removes the Machine. When the Finding comes back, it is in the Main List. A CVE that becomes actively exploited or gets a higher severity stays accepted in this version, and nobody can end an acceptance by hand.
 - **The History** has one entry for each Machine, with the person, the CVE, the reason and the end date. The reason stays there, so write no secret in it.
 
 ### One CVE

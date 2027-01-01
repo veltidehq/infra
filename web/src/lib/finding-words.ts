@@ -145,7 +145,6 @@ export const browseWords = {
 	summary: 'What to fix first, and where.',
 	numbers: (
 		counts: { vulnerabilities: number; machines: number; need_attention: number },
-		/** Findings that ended, or with an accepted risk. */
 		needNothing = false
 	) => {
 		const all = `${ofVulnerabilities(counts.vulnerabilities)} on ${ofMachines(counts.machines)}.`;

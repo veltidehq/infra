@@ -99,6 +99,30 @@ test('a Machine that is fixed leaves the choice, and a new one does not come in'
 	expect(server.allFindings.acceptances[0]?.machine_ids).toEqual(ids);
 });
 
+test('when one Machine is left, the form does not choose it', async ({ page, server }) => {
+	const start = Date.parse(NOW);
+	await page.clock.install({ time: start });
+	await page.clock.pauseAt(start + 1000);
+	plant(server, ['web-01', 'web-02']);
+	await open(page);
+	await some(page).check();
+	await detail(page)
+		.getByRole('checkbox', { name: /^web-01/ })
+		.check();
+	await day(page).fill('2026-03-31');
+	await why(page).fill('Freeze');
+	server.allFindings.findings = [
+		known('CVE-1', { on: ['web-02'] }),
+		known('CVE-1', { on: ['web-01'], state: 'fixed' })
+	];
+	await letTimePass(page, 60_000);
+	await expect(detail(page).getByRole('checkbox')).toHaveCount(1);
+	await expect(detail(page).getByRole('checkbox')).not.toBeChecked();
+	await expect(send(page)).toHaveAccessibleDescription('Choose at least one Machine.');
+	await send(page).click({ force: true });
+	expect(server.allFindings.acceptances).toHaveLength(0);
+});
+
 test('nothing left to accept, and an answer that is lost, ask for the Machines again', async ({
 	page,
 	server

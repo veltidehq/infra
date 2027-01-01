@@ -29,9 +29,8 @@ export const riskWords = {
 	chip: 'Risk accepted',
 	/** The other decisions about the same row, after the one that ends first. */
 	more: (count: number) => `and ${countInWords(count)} more`,
-	/** In the History, below "Risk accepted". */
-	entry: (id: string, until: string, reason: string) =>
-		`${id}, until ${untilInWords(until)}: ${reason}`,
+	/** In the History, below "Risk accepted". Always with the year, because an entry stays there after the day. */
+	entry: (id: string, until: string, reason: string) => `${id}, until ${lastDay(until)}: ${reason}`,
 	/** "On 2 of 3 Machines" */
 	on: (accepted: number, all: number) =>
 		accepted === all
@@ -46,6 +45,17 @@ export const riskWords = {
 				: `${countInWords(count)} Accepted Findings are not in this list.`;
 		},
 		show: 'Show them',
+		/** With the Findings first, because this is the number of the line that opens the list. */
+		numbers: (counts: { findings: number; vulnerabilities: number; machines: number }) => {
+			const { findings, vulnerabilities } = counts;
+			const all =
+				findings === 1 ? '1 Accepted Finding' : `${countInWords(findings)} Accepted Findings`;
+			const ids =
+				vulnerabilities === 1
+					? '1 vulnerability'
+					: `${countInWords(vulnerabilities)} vulnerabilities`;
+			return `${all}: ${ids} on ${ofMachines(counts.machines)}.`;
+		},
 		/** In place of the sentence that no vulnerability is open. */
 		onlyAccepted: 'Each open vulnerability that Infra knows has an accepted risk.'
 	},
@@ -68,15 +78,14 @@ export const riskWords = {
 		updateOfOne:
 			'An update is available for this Machine. It removes the risk, and an acceptance only hides it.',
 		where: 'Where do you accept the risk?',
-		onAll: (count: number) => `On all ${ofMachines(count)}`,
+		/** The other ones can be fixed while the form is open. */
+		onAll: (count: number) => (count === 1 ? 'On 1 Machine' : `On all ${ofMachines(count)}`),
 		onSome: 'Only on some Machines',
 		machines: 'Machines',
 		until: (last: string) => `Until when, a day in UTC, at most ${lastDay(last)}`,
 		why: 'Why? At most 1,000 characters, shown in the History',
-		earlier: (isExploited: boolean) =>
-			isExploited
-				? 'It ends earlier if the Finding is Fixed, or if its severity increases.'
-				: 'It ends earlier if the Finding is Fixed, if it becomes actively exploited, or if its severity increases.',
+		/** NOTE: only the ends that Infra has. Story 2.11 adds a higher severity and the exploited mark. */
+		earlier: 'It ends earlier if the Finding is Fixed or Closed.',
 		/** Without a chosen Machine, the button has no number. */
 		submit: (count: number) => (count ? `Accept on ${ofMachines(count)}` : 'Accept the risk'),
 		saved: 'Saved with your name in the History.',

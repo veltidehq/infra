@@ -251,7 +251,8 @@ pub async fn record(
         .bind(risk.map(|one| one.until))
         .execute(&mut **transaction)
         .await?;
-    if written.rows_affected() == ids.len() as u64 {
+    // A change of no Machine has no entry, and then nothing may be saved.
+    if !ids.is_empty() && written.rows_affected() == ids.len() as u64 {
         Ok(())
     } else {
         Err(Error::NotWritten)

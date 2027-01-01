@@ -47,7 +47,7 @@ test('a line below each list gives the number, and "Show them" opens exactly the
 		/CVE-2\s+Restart needed\s+Risk accepted Local account, until 31 Mar: Payment freeze\s+1 Machine$/
 	]);
 	await expect(list(page).locator('header').getByRole('paragraph')).toHaveText(
-		'2 vulnerabilities on 2 Machines.'
+		'3 Accepted Findings: 2 vulnerabilities on 2 Machines.'
 	);
 	await expect(list(page).getByText(/this list/)).toHaveCount(0);
 

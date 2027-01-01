@@ -417,7 +417,9 @@ test('an accepted risk belongs to a Finding of now, and a missing one is no answ
 		undefined,
 		{ ...risk, person: 'somebody' },
 		{ ...risk, reason: undefined },
-		{ ...risk, until: '2027-02-31x' },
+		{ ...risk, until: '2027-01-31x' },
+		{ ...risk, until: '2027-02-31' },
+		{ ...risk, until: '2027-13-01' },
 		{ ...risk, until: '2027-01-31T00:00:00Z' }
 	])
 		expect(isFindingPage(page({ ...finding, accepted_risk }))).toBe(false);

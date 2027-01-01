@@ -17,7 +17,7 @@ const RECORD_REPORT: &str = "UPDATE machines.machines SET last_reported_at = $2:
 // NOTE: not `FOR KEY SHARE`, which does not wait for the end of the Machine.
 const HOLD: &str = "SELECT removed_at IS NULL FROM machines.machines WHERE id = $1 FOR SHARE";
 
-// NOTE: `FOR NO KEY UPDATE` waits for `HOLD`, and each transaction takes several Machines in this order.
+// NOTE: `FOR NO KEY UPDATE` waits for `HOLD`. A takeover takes two Machines, the older one first, which has the lower ID.
 const HOLD_ALL: &str = "SELECT id FROM machines.machines WHERE id = ANY ($1) AND removed_at IS NULL
     ORDER BY id FOR NO KEY UPDATE";
 

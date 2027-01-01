@@ -1,6 +1,6 @@
 <!-- The form for an accepted risk: on which Machines, until when and why. It chooses nothing for the person. -->
 <script lang="ts">
-	import { type Snippet, tick } from 'svelte';
+	import { type Snippet, tick, untrack } from 'svelte';
 	import type { AffectedMachine } from '#lib/api/client.js';
 	import { systemInWords } from '#lib/finding-words.js';
 	import { riskWords } from '#lib/risk-words.js';
@@ -13,11 +13,10 @@
 	interface Props {
 		/** Each one has a Finding without an accepted risk. One that has it no more leaves this list. */
 		machines: AffectedMachine[];
-		isExploited: boolean;
 		send: (machines: string[], until: string, reason: string) => Promise<'wrong day' | undefined>;
 		oncancel: () => void;
 	}
-	let { machines, isExploited, send, oncancel }: Props = $props();
+	let { machines, send, oncancel }: Props = $props();
 	const words = riskWords.form;
 	const id = $props.id();
 	let where = $state<Answers['where']>();
@@ -34,7 +33,9 @@
 	let form = $state<HTMLFormElement>();
 
 	const days = $derived(daysFrom(now));
-	const only = $derived(machines.length === 1 ? machines[0] : undefined);
+	/** NOTE: only from the start. When one is left later, the person possibly chose another one. */
+	const isOnlyOne = untrack(() => machines.length === 1);
+	const only = $derived(isOnlyOne ? machines[0] : undefined);
 	/** Without a Machine that left the list. */
 	const chosen = $derived.by(() => {
 		const all = machines.map(({ id }) => id);
@@ -191,7 +192,7 @@
 		class={['py-2', fieldClass]}></textarea>
 	{@render message('reason')}
 
-	<p class="mt-6 text-text-2">{words.earlier(isExploited)}</p>
+	<p class="mt-6 text-text-2">{words.earlier}</p>
 	<!-- What the button still needs, before anybody presses it. -->
 	{#if problem}<p id="{id}-needs" class="mt-6 text-second-line text-text-2">{problem.words}</p>{/if}
 	<div class={['flex flex-wrap gap-3', problem ? 'mt-3' : 'mt-6']}>

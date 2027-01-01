@@ -1,6 +1,6 @@
 // Browser tests: a person accepts the risk of a CVE on some or on all Machines, and what the pages say after it.
 import type { Page } from '@playwright/test';
-import { assessed, known, risk } from './all-findings';
+import { assessed, known } from './all-findings';
 import {
 	type Server,
 	administrator,
@@ -64,11 +64,7 @@ test('on some Machines: the form chooses nothing, and the lists change at once',
 	await expect(day).toHaveAttribute('max', '2027-03-10');
 	await expect(detail(page).getByLabel(/^Why/)).toHaveValue('');
 	await expectSeen(detail(page).getByText(/^An update is available for 2 of these Machines\./));
-	await expectSeen(
-		detail(page).getByText(
-			'It ends earlier if the Finding is Fixed, if it becomes actively exploited, or if its severity increases.'
-		)
-	);
+	await expectSeen(detail(page).getByText('It ends earlier if the Finding is Fixed or Closed.'));
 
 	await detail(page).getByRole('radio', { name: 'Only on some Machines' }).check();
 	const boxes = detail(page).getByRole('checkbox');
@@ -106,23 +102,29 @@ test('on some Machines: the form chooses nothing, and the lists change at once',
 	await expectSeen(list(page).getByText('2 Accepted Findings are not in this list.'));
 	await expect(detail(page).locator('dl')).toContainText(/Risk accepted\s*On 2 of 3 Machines/);
 	await expect(badge(page)).toHaveText('1');
+	const first = detail(page).getByRole('list', { name: 'Machines' }).getByRole('listitem');
+	const own = first.filter({ hasText: 'web-01' });
+	await expect(own).toContainText('Risk accepted');
+	const path = `/machines/${idOf(server, 'web-01')}/findings?findings=accepted`;
+	await expect(own.getByRole('link')).toHaveAttribute('href', path);
+	await expect(first.filter({ hasText: 'web-02' })).not.toContainText('Risk accepted');
 
 	await tab(page, 'Machines, 3').click();
 	const row = detail(page).getByRole('row', { name: /^web-01/ });
 	await expect(row).toContainText(/Open since 23 Dec\s+Risk accepted/);
 	await expect(row).toContainText('Local account, until 31 Mar: Payment <b>freeze</b>');
-	const path = `/machines/${idOf(server, 'web-01')}/findings?findings=accepted`;
 	await expect(row.getByRole('link')).toHaveAttribute('href', path);
 	await expect(detail(page).getByRole('row', { name: /^web-02/ })).not.toContainText('Risk');
 });
 
-test('on all Machines: the badge asks at once, and nothing is left to accept', async ({
+test('on all Machines: the badge asks at once, also with a filter, and nothing is left to accept', async ({
 	page,
 	server
 }) => {
 	await useServerClock(page);
 	plant(server);
-	await page.goto('/findings/CVE-1/accept');
+	// With a filter, the list has no number for the badge.
+	await page.goto('/findings/CVE-1/accept?q=cve-1');
 	await expect(badge(page)).toHaveText('1');
 	await detail(page).getByRole('radio', { name: 'On all 3 Machines' }).check();
 	await detail(page)
@@ -133,13 +135,13 @@ test('on all Machines: the badge asks at once, and nothing is left to accept', a
 	server.allFindings.machines.push(assessed('web-04'));
 	server.allFindings.findings.push(known('CVE-1', { severity: 'low', on: ['web-04'] }));
 	await button(page, 'Accept on 3 Machines').click();
-	await expect(page).toHaveURL('/findings/CVE-1');
+	await expect(page).toHaveURL('/findings/CVE-1?q=cve-1');
 	expect(server.allFindings.acceptances[0]?.machine_ids).toHaveLength(3);
 	await expect(rows(page)).toHaveText([/CVE-1\s+Update available 1 Machine$/]);
 	await expect(badge(page)).toHaveCount(0);
 
 	server.allFindings.findings.pop();
-	await page.reload();
+	await page.goto('/findings/CVE-1');
 	await expect(detail(page).locator('dl')).toContainText(/Risk accepted\s*On 3 Machines/);
 	await expect(button(page, 'Accept the risk')).toHaveCount(0);
 	await expectSeen(
@@ -154,19 +156,16 @@ test('on all Machines: the badge asks at once, and nothing is left to accept', a
 	await expect(page).toHaveURL('/findings/CVE-1');
 });
 
-test('with one Machine there is no choice, and an exploited CVE has a shorter sentence', async ({
+test('with one Machine there is no choice, and one press sends one request', async ({
 	page,
 	server
 }) => {
 	await useServerClock(page);
 	server.allFindings.machines = [assessed('web-01')];
-	server.allFindings.findings = [known('CVE-1', { is_exploited: true })];
+	server.allFindings.findings = [known('CVE-1')];
 	await page.goto('/findings/CVE-1/accept');
 	await expectSeen(detail(page).getByText('web-01', { exact: true }));
 	await expect(detail(page).getByRole('radio')).toHaveCount(0);
-	await expectSeen(
-		detail(page).getByText('It ends earlier if the Finding is Fixed, or if its severity increases.')
-	);
 	await expectSeen(detail(page).getByText(/^An update is available for this Machine\./));
 	// The first press sends one request, also when a person presses again.
 	const late = hold(answers.databaseDown);
@@ -214,8 +213,7 @@ test('the History has the CVE, the end date and the reason as text', async ({ pa
 	];
 	await page.goto('/history');
 	await expect(rows(page)).toHaveText([
-		/^Risk accepted 09:12 Local account CVE-1, until 31 Mar: Payment <b>freeze<\/b>\s*$/,
+		/^Risk accepted 09:12 Local account CVE-1, until 31 March 2026: Payment <b>freeze<\/b>\s*$/,
 		/^Acceptance of a risk refused 09:11 Not signed in\s+There was no session\.\s*$/
 	]);
-	expect(risk().person).toBe('local_account');
 });

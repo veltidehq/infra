@@ -72,7 +72,9 @@
 	);
 	const summary = $derived(
 		isKnown && newest && !areAllAccepted
-			? words.numbers(newest.counts, haveEnded || shown?.filter.state === 'accepted')
+			? shown?.filter.state === 'accepted'
+				? riskWords.list.numbers(newest.counts)
+				: words.numbers(newest.counts, haveEnded)
 			: words.summary
 	);
 

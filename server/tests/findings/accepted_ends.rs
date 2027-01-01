@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use sqlx::Connection;
 
-use super::accepted::{ACCEPTED_NOW, ID, IT_ENDS_TODAY, SAVED, body, day, of};
+use super::accepted::{ID, SAVED, body, day, of};
 use super::data_changes::OTHER_ID;
 use super::{FIXED, VULNERABLE};
 use crate::TestResult;
@@ -17,6 +17,8 @@ use serde_json::json;
 const OPEN_ACCEPTANCES: &str =
     "SELECT count(*) FROM findings.accepted_findings WHERE ended_at IS NULL";
 const WAITING: &str = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+/// An evaluation takes this row after the Machine, so a test can stop it there.
+const EVALUATION: &str = "SELECT FROM findings.evaluations WHERE machine_id = $1 FOR UPDATE";
 const LOCK: &str = "SELECT FROM machines.machines WHERE id = $1 FOR SHARE";
 
 #[tokio::test]
@@ -53,7 +55,8 @@ async fn container_an_acceptance_ends_with_its_finding() -> TestResult {
 
 impl Site {
     async fn wait_for_a_lock(&self, number: i64) -> TestResult {
-        for _ in 0..150 {
+        // The match before an evaluation needs some seconds.
+        for _ in 0..1000 {
             if self.infra.database.number(WAITING).await? >= number {
                 return Ok(());
             }
@@ -63,16 +66,15 @@ impl Site {
     }
 }
 
-/// Two people at one moment, and an evaluation that has the Machine: each one waits for the other one.
+/// Two people at one moment: the second one waits, and then finds nothing.
 #[tokio::test]
 async fn container_two_acceptances_at_one_moment_are_one() -> TestResult {
     let mut site = Site::start("accepted_together", &Data::new(ago(days(1))?)?).await?;
     assert_eq!(site.first_check().await?, "activated");
-    let mut web = site.open_ones(&["web-01"]).await?.remove(0);
-    let machine = web.machine();
-    // The same lock as an evaluation has.
-    let mut evaluation = sqlx::PgConnection::connect(&site.infra.database.url).await?;
-    let mut transaction = evaluation.begin().await?;
+    let machine = site.open_ones(&["web-01"]).await?.remove(0).machine();
+    // While something else has the Machine, both wait.
+    let mut other = sqlx::PgConnection::connect(&site.infra.database.url).await?;
+    let mut transaction = other.begin().await?;
     sqlx::query(LOCK)
         .bind(machine)
         .execute(&mut *transaction)
@@ -95,26 +97,44 @@ async fn container_two_acceptances_at_one_moment_are_one() -> TestResult {
         }
     );
     waited?;
-    evaluation.close().await?;
     let mut counts = [one?.json()?, two?.json()?].map(|one| one["machine_count"].as_i64());
     counts.sort();
     assert_eq!(counts, [Some(0), Some(1)]);
     assert_eq!(site.infra.database.text(SAVED).await?, "1 1 1");
+    other.close().await?;
+    site.stop().await
+}
 
-    // The report that fixes it waits for an acceptance, and then ends it.
-    site.infra.database.change(IT_ENDS_TODAY).await?;
-    let (accepted, reported) = {
-        let facts = of(FIXED);
-        let [first, _] = &mut browsers;
-        tokio::join!(
-            first.send_json("POST", &path, &body),
-            site.report(&mut web, &facts)
-        )
-    };
-    assert_eq!(accepted?.status, 200);
-    reported?;
+/// The evaluation of a report that fixes the Finding has the Machine, and the person presses the button now.
+#[tokio::test]
+async fn container_an_evaluation_and_an_acceptance_wait_for_each_other() -> TestResult {
+    let mut site = Site::start("accepted_evaluated", &Data::new(ago(days(1))?)?).await?;
+    assert_eq!(site.first_check().await?, "activated");
+    let mut web = site.open_ones(&["web-01"]).await?.remove(0);
+    let machine = web.machine();
+    let mut other = sqlx::PgConnection::connect(&site.infra.database.url).await?;
+    let mut transaction = other.begin().await?;
+    sqlx::query(EVALUATION)
+        .bind(machine)
+        .execute(&mut *transaction)
+        .await?;
+    site.report(&mut web, &of(FIXED)).await?;
+    site.wait_for_a_lock(1).await?;
+    let path = format!("/api/v1/vulnerabilities/{ID}/acceptances");
+    let body = body(&[machine], &day(30)?).to_string();
+    let mut browser = site.infra.browser();
+    browser.cookies.clone_from(&site.browser.cookies);
+    let (accepted, waited) = tokio::join!(browser.send_json("POST", &path, &body), async {
+        site.wait_for_a_lock(2).await?;
+        transaction.commit().await?;
+        TestResult::Ok(())
+    });
+    waited?;
+    other.close().await?;
+    // It waited until the Finding was Fixed, so there was nothing to accept.
+    assert_eq!(accepted?.json()?, json!({"machine_count": 0}));
     site.wait_for_jobs(JOBS_LIMIT).await?;
     assert_eq!(site.state_on(ID, machine).await?, "fixed");
-    assert_eq!(site.infra.database.number(ACCEPTED_NOW).await?, 0);
+    assert_eq!(site.infra.database.text(SAVED).await?, "0 0 0");
     site.stop().await
 }

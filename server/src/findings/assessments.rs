@@ -79,10 +79,11 @@ impl From<Row> for MachineAssessment {
         let not_assessed = reasons.into_iter().filter(|(_, count)| *count > 0);
         let not_assessed = not_assessed.map(|(reason, count)| NotAssessed { reason, count });
         // Earlier Findings stay without an answer, and then their number is known.
-        let is_known = row.state == "assessed" || row.finding_count > 0;
+        let left = (row.finding_count - row.accepted_count).max(0);
+        let is_known = row.state == "assessed" || left > 0;
         Self {
             is_release_ended: row.is_release_ended,
-            finding_count: is_known.then_some((row.finding_count - row.accepted_count).max(0)),
+            finding_count: is_known.then_some(left),
             update_count: row.update_count,
             not_assessed: not_assessed.collect(),
             state: row.state,
@@ -128,13 +129,13 @@ mod tests {
 
     #[test]
     fn an_unknown_number_is_never_zero() {
-        let count = |state: &str, finding_count| {
+        let with_accepted = |state: &str, finding_count, accepted_count| {
             let row = Row {
                 machine: String::new(),
                 state: state.to_owned(),
                 is_release_ended: false,
                 finding_count,
-                accepted_count: finding_count / 2,
+                accepted_count,
                 update_count: None,
                 no_data_count: 0,
                 match_failed_count: 3,
@@ -144,11 +145,14 @@ mod tests {
             };
             json!(MachineAssessment::from(row))
         };
+        let count = |state, number| with_accepted(state, number, number / 2);
         assert_eq!(count("assessed", 0)["finding_count"], 0);
+        assert_eq!(with_accepted("assessed", 2, 2)["finding_count"], 0);
         for state in ["no_data", "no_packages"] {
             assert_eq!(count(state, 0)["finding_count"], json!(null), "{state}");
             assert_eq!(count(state, 7)["finding_count"], 4, "{state}");
-            assert_eq!(count(state, 1)["finding_count"], 1, "{state}");
+            let all_accepted = with_accepted(state, 2, 2);
+            assert_eq!(all_accepted["finding_count"], json!(null), "{state}");
         }
         let expected = json!([{"reason": "match_failed", "count": 3}]);
         assert_eq!(count("assessed", 0)["not_assessed"], expected);

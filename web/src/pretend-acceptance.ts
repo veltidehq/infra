@@ -26,7 +26,7 @@ export function risksOf(findings: Known[]): Risk[] {
 	return known.sort((one, other) => (one.until < other.until ? -1 : 1));
 }
 
-/** `undefined` when one Finding of now on this Machine is not accepted. */
+/** `null` when one Finding of now on this Machine is not accepted. */
 export function riskOn(name: string, findings: Known[]): Risk | null {
 	const own = findings.filter((one) => isNow(one) && one.on.includes(name));
 	const isWhole = own.length > 0 && own.every(({ accepted }) => name in accepted);

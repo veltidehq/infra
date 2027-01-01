@@ -164,6 +164,11 @@ fn is_there(findings: &Findings, source: &str, id: &str) -> bool {
     finding.is_some_and(|one| !one.state.has_ended())
 }
 
+/// A Finding that ended in one step and is there again after the next one came back, so its acceptance is over too.
+fn stays(steps: &[&Findings], source: &str, id: &str) -> bool {
+    steps.iter().all(|findings| is_there(findings, source, id))
+}
+
 /// Ends each acceptance whose Finding ended or is gone after one of these steps, so that it does not hide one that comes back.
 /// NOTE: call it in the transaction that has the lock of the Machine. Without an acceptance, it only reads.
 pub async fn end_with_findings(
@@ -173,11 +178,9 @@ pub async fn end_with_findings(
 ) -> Result<(), Error> {
     let covered = sqlx::query_as(COVERED).bind(machine);
     let covered: Vec<(Uuid, String, String)> = covered.fetch_all(&mut *connection).await?;
-    let gone = covered.into_iter().filter(|(_, source, id)| {
-        let mut steps = steps.iter();
-        steps.any(|findings| !is_there(findings, source, id))
-    });
+    let gone = covered.into_iter();
     let (acceptances, sources): (Vec<_>, Vec<_>) = gone
+        .filter(|(_, source, id)| !stays(steps, source, id))
         .map(|(acceptance, source, _)| (acceptance, source))
         .unzip();
     if acceptances.is_empty() {

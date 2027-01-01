@@ -90,4 +90,8 @@ fn only_an_open_finding_keeps_its_acceptance() {
     assert!(!is_there(&open, "linux", "CVE-1"));
     let closed = super::super::closing::closed(&open, "2026-12-23T00:00:00.000000Z");
     assert!(!is_there(&closed, "openssl", "CVE-1"));
+    // New data closed it, and the report of the same evaluation opened it again.
+    let stays = |steps: &[&Findings]| stays(steps, "openssl", "CVE-1");
+    assert!(stays(&[&open]) && stays(&[&open, &open]));
+    assert!(!stays(&[&closed, &open]) && !stays(&[&open, &closed]));
 }

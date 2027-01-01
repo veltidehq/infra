@@ -90,12 +90,7 @@
 	{#if !session.canAcceptRisk}
 		<p class="mt-5">{words.noRight}</p>
 	{:else if machines?.length}
-		<AcceptForm
-			{machines}
-			isExploited={detail.latest?.is_exploited ?? false}
-			{send}
-			oncancel={openOverview}
-		/>
+		<AcceptForm {machines} {send} oncancel={openOverview} />
 	{:else if machines}
 		<p class="mt-5">{words.nothingLeft}</p>
 		<Button variant="secondary" class="mt-5" onclick={openOverview}>{words.back}</Button>

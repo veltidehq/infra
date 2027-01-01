@@ -12,6 +12,9 @@ test('the end date is a day in UTC, with its year only when it is far away', () 
 	expect(riskWords.form.until('2027-12-31')).toContain('at most 31 December 2027');
 	const risk = { person: 'local_account', reason: 'Payment freeze', until: '2027-01-31' } as const;
 	expect(riskInWords(risk)).toBe('Local account, until 31 Jan: Payment freeze');
+	expect(riskWords.entry('CVE-1', '2026-03-31', 'Freeze')).toBe(
+		'CVE-1, until 31 March 2026: Freeze'
+	);
 });
 
 test('the number of the accepted ones is always a sentence', () => {
@@ -21,6 +24,9 @@ test('the number of the accepted ones is always a sentence', () => {
 		'1 Accepted Finding is not in this list.',
 		'1,400 Accepted Findings are not in this list.'
 	]);
+	expect(riskWords.list.numbers({ findings: 3, vulnerabilities: 2, machines: 1 })).toBe(
+		'3 Accepted Findings: 2 vulnerabilities on 1 Machine.'
+	);
 	expect(riskWords.on(2, 3)).toBe('On 2 of 3 Machines');
 	expect(riskWords.on(1, 1)).toBe('On 1 Machine');
 });
