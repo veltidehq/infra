@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import { known, risk } from './all-findings';
 import { type Server, expect, expectSeen, test } from './built-interface';
 import { NOW, useServerClock } from './join-proofs';
-import { askedAbout, machine, report, reportedAgo } from './machines';
+import { askedAbout, letTimePass, machine, report, reportedAgo } from './machines';
 import { plantHome } from './pretend-home';
 
 const list = (page: Page) => page.locator('section#list');
@@ -122,12 +122,18 @@ test('End now changes the numbers, the badge and the rows at once', async ({ pag
 	);
 });
 
-test('a risk that somebody accepted is gone from Home at once', async ({ page, server }) => {
+test('a risk that the person accepts from Home is gone from it', async ({ page, server }) => {
+	await useServerClock(page);
 	plant(server);
 	await page.goto('/?cve=CVE-2');
 	await expect(row(page, /CVE-/)).toHaveCount(2);
 	await button(page, 'Accept the risk').click();
-	server.allFindings.findings[1]!.accepted = { 'web-01': risk() };
+	await detail(page)
+		.getByLabel(/^Until when/)
+		.fill('2026-03-31');
+	await detail(page).getByLabel(/^Why/).fill('Payment freeze');
+	await button(page, 'Accept on 1 Machine').click();
+	await expect(page).toHaveURL('/findings/CVE-2');
 	await badge(page, 'Home').click();
 	await expect(row(page, /CVE-/)).toHaveCount(1);
 	await expect(sentence(page)).toContainText('1 vulnerability needs attention.');
@@ -196,5 +202,44 @@ for (const width of [1440, 320]) {
 			await expectSeen(title(page, 'Infra did not find this.'));
 			await expect(title(page, 'Across all Machines')).toBeVisible();
 		}
+	});
+}
+
+test('after Remove, the detail is one that a row still has', async ({ page, server }) => {
+	const [edge, web] = [reportedAgo(machine('edge-07'), 5), reportedAgo(machine('web-01'), 1)];
+	plantHome(
+		server,
+		[edge, web],
+		[
+			known('CVE-1', { severity: 'critical', is_exploited: true, on: ['edge-07'] }),
+			known('CVE-2', { severity: 'critical' })
+		]
+	);
+	await page.goto('/');
+	await row(page, /^edge-07/).click();
+	await button(page, 'More for edge-07').click();
+	await page.getByRole('menuitem', { name: 'Remove the Machine' }).click();
+	server.allFindings.machines = server.allFindings.machines.filter(({ id }) => id !== edge.id);
+	await button(page, 'Confirm').click();
+	await expect(row(page, /CVE-/)).toHaveText([/CVE-2/]);
+	await expectSeen(title(page, 'CVE-2'));
+});
+
+for (const width of [1440, 320]) {
+	test(`a Machine that another person removed gives its focus to the words about it, in a window of ${width}px`, async ({
+		page,
+		server
+	}) => {
+		const start = Date.parse(NOW);
+		await page.clock.install({ time: start });
+		await page.clock.pauseAt(start + 1000);
+		await page.setViewportSize({ width, height: 900 });
+		const { edge } = plant(server);
+		await page.goto(`/?machine=${edge.id}`);
+		await expect(detail(page).locator('dl')).toBeVisible();
+		server.machines.remove(edge.id);
+		await letTimePass(page, 65_000);
+		await expect(title(page, 'Infra did not find this.')).toBeFocused();
+		if (width === 1440) await expect(row(page, /^edge-07/)).toContainText('Removed');
 	});
 }

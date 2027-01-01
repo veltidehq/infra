@@ -122,7 +122,7 @@ export class HomeLists {
 		this.#status.drop(id);
 		this.update();
 		await Promise.all([this.renew(), this.#status.ask()]);
-		if (this.#isAlive) this.#take();
+		if (this.#isAlive) this.update();
 	}
 
 	/** Rows that are there never move by themselves. */
@@ -130,7 +130,7 @@ export class HomeLists {
 		const isEmpty = !this.rows?.length && !this.machines?.length;
 		if (rows && (!this.rows || isEmpty)) this.rows = rows;
 		if (machines && (!this.machines || isEmpty)) this.machines = machines;
-		// A Machine is the first row only when no vulnerability is above it.
+		// A Machine can be the first one only when the vulnerabilities are known.
 		if (rows || hasFailed) this.first ??= this.#firstRow();
 	}
 
@@ -139,7 +139,7 @@ export class HomeLists {
 		this.machines = this.#newestMachines ?? this.machines;
 	}
 
-	/** A collapsed row opens its CVEs in place, and no detail. */
+	/** The first row with a detail. A collapsed one opens its CVEs in place, so it has none. */
 	#firstRow(): Choice | undefined {
 		const cve = this.rows?.find(({ row }) => row.vulnerability)?.row.vulnerability;
 		if (cve) return { kind: 'cve', id: cve.id };

@@ -17,19 +17,21 @@ const UPDATES: &str = "/api/v1/machines/019b5000-0000-7000-8000-000000000001/upd
 const UPDATE_PAGE: &str = "/api/v1/machines/019b5000-0000-7000-8000-000000000001/updates/findings?name=linux&architecture=amd64";
 
 const BY_VULNERABILITY: &str = "/api/v1/findings/by-vulnerability?state=needs_attention&severity=high&is_exploited=true&system=ubuntu-24.04&search=libssl&group=exploited&source_package=linux&page=2";
+const SUMMARY: &str = "/api/v1/findings/summary";
 const BY_MACHINE: &str = "/api/v1/findings/by-machine?system=rocky-9&page=2";
 const VULNERABILITY: &str = "/api/v1/vulnerabilities/CVE-2024-53104";
 const AFFECTED: &str = "/api/v1/vulnerabilities/CVE-2024-53104/machines";
 const CHANGES: &str =
     "/api/v1/vulnerabilities/CVE-2024-53104/changes?cursor=019b5000-0000-7000-8000-000000000001";
 
-const OPERATIONS_ABOUT_MACHINES: [(Method, &str); 15] = [
+const OPERATIONS_ABOUT_MACHINES: [(Method, &str); 16] = [
     (Method::GET, MACHINES),
     (Method::GET, INVENTORY),
     (Method::GET, FINDINGS),
     (Method::GET, FINDINGS_PAGE),
     (Method::GET, UPDATES),
     (Method::GET, UPDATE_PAGE),
+    (Method::GET, SUMMARY),
     (Method::GET, BY_VULNERABILITY),
     (Method::GET, BY_MACHINE),
     (Method::GET, VULNERABILITY),
@@ -181,6 +183,7 @@ async fn a_filter_of_the_findings_that_infra_cannot_read_is_refused_before_the_d
         "by-vulnerability?tag=web",
         "by-machine?group=high",
         "by-machine?page=0",
+        "summary?state=needs_attention",
     ] {
         let path = format!("/api/v1/findings/{query}");
         let request = api_request(Method::GET, &path, &[], None);

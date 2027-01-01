@@ -102,3 +102,19 @@ test('the all-clear opens all Machines', async ({ page, server }) => {
 	await expect(page).toHaveURL('/machines');
 	await expect(rows(page)).toHaveCount(3);
 });
+
+for (const [count, name] of [
+	[1, 'Check 1 Machine'],
+	[6, 'Check 6 Machines'],
+	[6, 'All 6 Machines to check']
+] as const)
+	test(`"${name}" opens the Machines to check`, async ({ page, server }) => {
+		const silent = Array.from({ length: count }, (_, place) =>
+			reportedAgo(machine(`s-${place}`), 5)
+		);
+		plantHome(server, [good('web-01'), ...silent]);
+		await page.goto('/');
+		await shown(page).getByRole('link', { name, exact: true }).click();
+		await expect(page).toHaveURL('/machines?state=to-check');
+		await expect(rows(page)).toHaveCount(count);
+	});

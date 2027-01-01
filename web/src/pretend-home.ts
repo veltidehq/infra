@@ -1,8 +1,7 @@
 // The pretend numbers of Home, and Machines that are the same ones in each answer, for the browser tests.
 import type { components } from '#lib/api/generated/schema.js';
-import { type Known, assessed } from './all-findings';
 import type { Server } from './built-interface';
-import { SEVERITIES } from './listed-findings';
+import { type Known, SEVERITIES, assessed } from './listed-findings';
 import type { Machine } from './machines';
 
 type Schemas = components['schemas'];

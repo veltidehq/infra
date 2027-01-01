@@ -7,7 +7,13 @@
 	import TroubleText from '#lib/shell/TroubleText.svelte';
 	import { homeWords } from '#lib/home-words.js';
 	import { restartInWords } from '#lib/restart-words.js';
-	import { agoInWords, dayAndTimeInWords, momentInWords, text, timeInWords } from '#lib/text.js';
+	import {
+		agoInWords,
+		dayAndTimeInWords,
+		momentInWords,
+		shortDayInWords,
+		text
+	} from '#lib/text.js';
 
 	import { groupOf, unknownOf } from './rows';
 
@@ -24,7 +30,6 @@
 		isOnHome?: boolean;
 	}
 	let { machine, isRemoved, olderName, query, isSelected, isOnHome = false }: Props = $props();
-	const since = (time: string) => timeInWords(Date.parse(time), Date.now());
 	const words = text.machines;
 	const ago = $derived(
 		machine.seconds_since_report === null ? undefined : agoInWords(machine.seconds_since_report)
@@ -58,13 +63,16 @@
 	{:else if machine.conflict_since !== null}
 		<TroubleText
 			words={isOnHome
-				? homeWords.check.since(words.inConflict, since(machine.conflict_since))
+				? homeWords.check.since(words.inConflict, shortDayInWords(machine.conflict_since))
 				: words.inConflict}
 		/>
 	{:else if olderName !== undefined}
 		{#if isOnHome}
 			<QuestionText
-				words={homeWords.check.joined(words.isTheNew(olderName), since(machine.joined_at))}
+				words={homeWords.check.joined(
+					words.isTheNew(olderName),
+					shortDayInWords(machine.joined_at)
+				)}
 			/>
 		{:else}
 			<QuestionText words={words.isTheNew(olderName)} isCut />

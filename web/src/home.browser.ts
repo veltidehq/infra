@@ -107,10 +107,10 @@ test('a Machine to check says what is wrong and since when', async ({ page, serv
 	plantHome(server, [old, conflict, gone, never, again, silent('web-05'), sixth]);
 	await page.goto('/');
 	await expect(toCheck(page).getByRole('listitem')).toHaveText([
-		/^web-02\s+Two Agents use this identity, since 8 Mar, 09:12\s*$/,
+		/^web-02\s+Two Agents use this identity, since 8 Mar\s*$/,
 		/^web-03\s+Agent revoked on 10 March 2026\s*$/,
 		/^web-04\s+Not reporting\. No report since it joined\s*$/,
-		/^web-09\s+Is this the new web-09\? Joined 9 Mar, 14:30\s*$/,
+		/^web-09\s+Is this the new web-09\? Joined 9 Mar\s*$/,
 		/^web-05\s+Not reporting\. Last report 5 h ago\s*$/
 	]);
 	await expectSeen(list(page).getByRole('link', { name: 'All 6 Machines to check' }));
@@ -120,8 +120,14 @@ test('many CVEs of one package are one row, which opens them in place', async ({
 	page,
 	server
 }) => {
-	plantHome(server, [good('web-01')], many(12, { severity: 'critical', source: 'linux' }));
+	plantHome(
+		server,
+		[good('web-01'), silent('edge-07')],
+		many(12, { severity: 'critical', source: 'linux' })
+	);
 	await page.goto('/');
+	// The first row that has a detail.
+	await expectSeen(page.locator('main').getByRole('heading', { level: 2, name: 'edge-07' }));
 	await expect(sentence(page)).toContainText('12 vulnerabilities need attention.');
 	const row = attention(page).getByRole('button', { name: /^linux · 12 vulnerabilities/ });
 	await row.click();
@@ -200,6 +206,22 @@ test('no row moves before the person updates the list, and the numbers are the n
 	await expect(toCheck(page).getByRole('listitem')).toHaveText([/^db-01/, /^edge-07/]);
 	await expect(changed(page)).toHaveCount(0);
 	await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeFocused();
+});
+
+test('the all-clear waits until the person updates the rows from before', async ({
+	page,
+	server
+}) => {
+	plantHome(server, [good('web-01')], [known('CVE-1', { severity: 'critical' })]);
+	await openWithClock(page);
+	await expect(attention(page).getByRole('listitem')).toHaveCount(1);
+	server.allFindings.findings = [];
+	await letTimePass(page, MINUTE);
+	await expect(sentence(page)).toHaveText(
+		'No vulnerability needs attention. No Machine needs a check.'
+	);
+	await list(page).getByRole('button', { name: 'Update the list' }).click();
+	await expect(sentence(page)).toHaveText('Nothing needs you today. This covers 1 Machine.');
 });
 
 test('at 320px the lists are first, then all Machines and the age of the facts', async ({

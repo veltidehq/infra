@@ -120,4 +120,8 @@ test('an answer that is missing is never good', () => {
 	expect(said({ findings: findings(2, some(2)), data })[0]).toBe(
 		'[2 vulnerabilities] need attention.'
 	);
+	// Possibly the data is old.
+	expect(said({ findings: findings(0, some(2)), machines: some(2) })).toEqual([
+		'No vulnerability needs attention. No Machine needs a check.'
+	]);
 });

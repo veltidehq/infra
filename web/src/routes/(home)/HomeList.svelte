@@ -29,6 +29,10 @@
 	const newestRows = $derived(new Map(lists.newest.map((one) => [idOf(one), one])));
 	const hasRows = $derived(Boolean(lists.rows?.length || lists.machines?.length));
 	const openCve = $derived(selected?.kind === 'cve' ? selected.id : undefined);
+	/** Not while the answer about the vulnerabilities is still to come, because it can bring the other action. */
+	const canCheck = $derived(
+		Boolean(facts.toCheck && !facts.isNew && (lists.latest || lists.failures))
+	);
 	const olderNameOf = (id: string) =>
 		newestMachines.get(newestMachines.get(id)?.possible_replacement_of ?? '')?.name;
 
@@ -188,15 +192,15 @@
 			<FindingNumbers numbers={lists.latest} />
 		</div>
 	{/if}
-	{#if facts.attention || (facts.toCheck && !facts.isNew && (facts.attention === 0 || !lists.latest))}
+	{#if facts.attention || canCheck}
 		<div class="mt-9 px-list-gutter">
 			{#if facts.attention}
 				<ButtonLink {...links.needsAttention} class="w-full shrink py-2 whitespace-normal">
 					{words.attention.review(facts.attention)}
 				</ButtonLink>
-			{:else if facts.toCheck}
+			{:else}
 				<ButtonLink {...links.machines('to-check')} class="w-full shrink py-2 whitespace-normal">
-					{words.check.check(facts.toCheck)}
+					{words.check.check(facts.toCheck ?? 0)}
 				</ButtonLink>
 			{/if}
 		</div>

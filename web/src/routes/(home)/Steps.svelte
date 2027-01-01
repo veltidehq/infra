@@ -15,8 +15,18 @@
 	const words = homeWords.steps;
 	const session = getSessionStatus();
 	const steps = $derived([
-		{ ...words.data, isDone: hasData, path: 'settings/vulnerability-data' as Path },
-		{ ...words.machine, isDone: hasMachine, path: 'machines' as Path }
+		{
+			...words.data,
+			isDone: hasData,
+			canDo: session.canManageSettings,
+			path: 'settings/vulnerability-data' as Path
+		},
+		{
+			...words.machine,
+			isDone: hasMachine,
+			canDo: session.canManageMachines,
+			path: 'machines' as Path
+		}
 	]);
 	/** No later step is the first open one while nobody knows the state of an earlier one. */
 	const first = $derived(steps.find(({ isDone }) => !isDone));
@@ -36,7 +46,7 @@
 			</h3>
 			<p class="mt-2 text-text-2">{step.detail}</p>
 			{#if step.isDone === false}
-				{#if session.canManageMachines}
+				{#if step.canDo}
 					<ButtonLink
 						path={step.path}
 						variant={step === first ? 'default' : 'secondary'}

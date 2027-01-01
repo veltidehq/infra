@@ -45,7 +45,8 @@ export function factsOf({ findings, machines, data }: Answers): Facts {
 		toCheck,
 		all,
 		assessed: assessed ?? 0,
-		isAllClear: attention === 0 && toCheck === 0 && Boolean(assessed)
+		// Without the age of the data, nobody knows what is missing.
+		isAllClear: Boolean(data) && attention === 0 && toCheck === 0 && Boolean(assessed)
 	};
 }
 
@@ -68,7 +69,7 @@ export function summaryOf(facts: Facts): Part[] {
 	else if (!isNew && all && !assessed)
 		sentences.push(counted(words.notAssessed(all), lists.machines('not-assessed')));
 	if (toCheck) sentences.push(counted(words.needCheck(toCheck), lists.machines('to-check')));
-	else if (toCheck === 0 && attention) sentences.push([words.noneNeedsCheck]);
+	else if (toCheck === 0 && attention !== undefined) sentences.push([words.noneNeedsCheck]);
 	if (!sentences.length) return [isNew ? words.start : words.summary];
 	return sentences.flatMap((parts, place) => (place ? [' ', ...parts] : parts));
 }

@@ -1,7 +1,7 @@
 // Browser tests: when nothing is left on Home, how many Machines this covers, and what Infra does not know.
 import type { Page } from '@playwright/test';
 import { known, risk } from './all-findings';
-import { countLime, expect, expectSeen, test } from './built-interface';
+import { answers, countLime, expect, expectSeen, test } from './built-interface';
 import { assessment } from './findings';
 import { type Machine, machine, reportedAgo } from './machines';
 import { plantHome } from './pretend-home';
@@ -116,4 +116,26 @@ test('old data is said beside the all-clear', async ({ page, server }) => {
 		list(page).getByText('The data is 9 days old. Newer vulnerabilities are missing here.')
 	);
 	await expectSeen(detail(page).getByText('Vulnerability Data 9 days old'));
+});
+
+test('without an assessed Machine, a Machine to check still has the lime action', async ({
+	page,
+	server
+}) => {
+	const silent = { ...without('fed-01', 'no_data'), is_reporting: false };
+	plantHome(server, [silent]);
+	await page.goto('/');
+	await expect(sentence(page)).toContainText('1 Machine needs a check.');
+	expect(await countLime(list(page).getByRole('link', { name: 'Check 1 Machine' }))).toBe(1);
+	expect(await countLime(lime(page))).toBe(1);
+});
+
+test('without the age of the data, there is no all-clear', async ({ page, server }) => {
+	plantHome(server, good(2));
+	server.data.answer = answers.databaseDown;
+	await page.goto('/');
+	await expect(sentence(page)).toHaveText(
+		'No vulnerability needs attention. No Machine needs a check.'
+	);
+	await expect(page.getByText(/Nothing needs you/)).toHaveCount(0);
 });

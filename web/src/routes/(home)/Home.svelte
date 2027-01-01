@@ -101,12 +101,12 @@
 	hasClosedRows
 >
 	{#snippet summary()}
-		{#each summaryOf(facts) as part, place (place)}{#if typeof part === 'string'}{part}{:else}<NumberLink
+		{#each summaryOf( { ...facts, isAllClear } ) as part, place (place)}{#if typeof part === 'string'}{part}{:else}<NumberLink
 					{...part}
 				/>{/if}{/each}
 	{/snippet}
 	{#snippet list()}
-		<DataLine hasAge hasOwnStep onanswer={(active) => (data = active)} />
+		<DataLine hasAge hasOwnStep={facts.isNew && !shown} onanswer={(active) => (data = active)} />
 		<HomeList {lists} {facts} {selected} />
 	{/snippet}
 	{#if shown && !isPossible(shown)}

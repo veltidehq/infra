@@ -36,6 +36,8 @@ for (const width of [1440, 320]) {
 		expect(await countLime(lime(page))).toBe(1);
 		expect(await countLime(action(page, DATA))).toBe(1);
 		await expect(action(page, ADD)).toBeVisible();
+		// Only the step has it.
+		await expect(list(page).getByRole('link', { name: DATA })).toHaveCount(0);
 		await expect(
 			page.locator('section#list, main').getByText(/\b0\b|Nothing needs|No vulnerability needs/)
 		).toHaveCount(0);
@@ -89,6 +91,17 @@ test('a person without the right has no button', async ({ page, server }) => {
 	await page.goto('/');
 	await expect(steps(page)).toHaveCount(2);
 	await expect(detail(page).getByText('Ask an Administrator.', { exact: true })).toHaveCount(2);
+	await expect(list(page).getByText('Ask an Administrator.')).toHaveCount(0);
 	await expect(detail(page).getByRole('link')).toHaveCount(0);
 	expect(await countLime(lime(page))).toBe(0);
+});
+
+test('with an open Machine, the list says what to do without data', async ({ page, server }) => {
+	server.data.forget();
+	plantHome(server, [noData('web-01')]);
+	await page.goto(`/?machine=${server.machines.all[0]!.id}`);
+	await expectSeen(detail(page).getByRole('heading', { level: 2, name: 'web-01' }));
+	await expect(steps(page).filter({ hasText: /^1\./ })).toHaveCount(0);
+	await list(page).getByRole('link', { name: DATA }).click();
+	await expect(page).toHaveURL('/settings/vulnerability-data');
 });
