@@ -31,6 +31,7 @@ const RETURN_ALL: &str =
         AND one.acceptance_id = current.acceptance_id AND one.source_package = current.source_package";
 const DECISION: &str = "SELECT reason, to_char(until, 'YYYY-MM-DD') FROM findings.acceptances
     WHERE id = $1 AND vulnerability_id = $2";
+/// NOTE: a scope that is smaller than all Machines must also choose here.
 const COVERED: &str =
     "SELECT DISTINCT machine_id FROM findings.accepted_now WHERE acceptance_id = $1";
 const RETURN_DECISION: &str =

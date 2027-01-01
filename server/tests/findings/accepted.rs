@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::restart::{used, with_uses};
+use super::returned::RETURNED_NOW;
 use super::{FIXED, VULNERABLE, deb, openssl, text};
 use crate::TestResult;
 use crate::pretend_data::{Data, ago, days};
@@ -235,6 +236,11 @@ async fn container_a_new_machine_is_not_accepted() -> TestResult {
     assert_eq!(site.accept(ID, &ids[..1]).await?, 1);
     assert_eq!(site.infra.database.number(ACCEPTED_NOW).await?, 2);
     assert!(!site.row_on(ID, ids[0]).await?["accepted_risk"].is_null());
+    // After the end date, one request accepts both source packages again.
+    site.infra.database.change(IT_ENDS_TODAY).await?;
+    assert_eq!(site.accept(ID, &ids[..1]).await?, 1);
+    assert_eq!(site.infra.database.number(ACCEPTED_NOW).await?, 2);
+    assert_eq!(site.infra.database.number(RETURNED_NOW).await?, 0);
     site.stop().await
 }
 
@@ -269,5 +275,24 @@ async fn container_an_acceptance_covers_only_its_vulnerability() -> TestResult {
     assert_eq!(site.short_assessment(machine).await?, "assessed 28");
     assert_eq!(site.counts("needs_attention").await?, [0; 4]);
     assert_eq!(site.counts("accepted").await?, [1, 1, 1, 1]);
+
+    // The page of a CVE has only its own decision, also when another CVE of the same package has one.
+    assert_eq!(site.accept("CVE-2024-26922", &[machine]).await?, 1);
+    let path = "/api/v1/vulnerabilities/CVE-2024-53104";
+    let detail = site.list(path, "").await?;
+    assert_eq!(detail["acceptances"].as_array().map(Vec::len), Some(1));
+    // Both are back, and the one that somebody accepts again leaves the other one as it is.
+    site.infra.database.change(IT_ENDS_TODAY).await?;
+    assert_eq!(site.accept("CVE-2024-26922", &[machine]).await?, 1);
+    for (id, cause) in [
+        ("CVE-2024-53104", json!("time")),
+        ("CVE-2024-26922", json!(null)),
+    ] {
+        assert_eq!(
+            site.row_on(id, machine).await?["returned_risk"]["cause"],
+            cause,
+            "{id}"
+        );
+    }
     site.stop().await
 }

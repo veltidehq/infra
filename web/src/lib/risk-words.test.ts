@@ -53,10 +53,10 @@ test('"Back since" has the day, the reason, and the Machines when only some are 
 test('the form names each end, and not the exploited mark of a CVE that has it', () => {
 	const { earlier } = riskWords.form;
 	expect(earlier(false)).toBe(
-		'It ends earlier if the Finding is Fixed or Closed, if the CVE becomes actively exploited, if its severity increases, or if somebody ends it.'
+		'It ends earlier if the Finding is Fixed or Closed, if the CVE becomes actively exploited, if its severity increases, if somebody ends it, or if the Machine gets a new Agent.'
 	);
 	expect(earlier(true)).toBe(
-		'It ends earlier if the Finding is Fixed or Closed, if its severity increases, or if somebody ends it.'
+		'It ends earlier if the Finding is Fixed or Closed, if its severity increases, if somebody ends it, or if the Machine gets a new Agent.'
 	);
 	expect(riskWords.limitEntry(1)).toBe('At most 1 month');
 });

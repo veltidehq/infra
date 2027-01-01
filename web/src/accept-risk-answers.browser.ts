@@ -185,6 +185,21 @@ test('a refusal says so, and the end date can be wrong by the clock of the Serve
 	await expectSeen(page.getByText('Your session ended.'));
 });
 
+test('without the longest time there is no form, and the sentence names the form', async ({
+	page,
+	server
+}) => {
+	await useServerClock(page);
+	plant(server);
+	server.allFindings.settings.answer = answers.databaseDown;
+	await page.goto('/findings/CVE-1/accept');
+	await expect(alert(page)).toHaveText('Infra cannot show this form.');
+	await expect(day(page)).toHaveCount(0);
+	server.allFindings.settings.answer = undefined;
+	await detail(page).getByRole('button', { name: 'Try again' }).click();
+	await expect(day(page)).toBeVisible();
+});
+
 test('Cancel opens the Overview, and nothing is saved', async ({ page, server }) => {
 	await useServerClock(page);
 	plant(server);

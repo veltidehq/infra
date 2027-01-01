@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::accepted::{ACCEPTED_NOW, REASON, day};
 use super::accepted_ends::EVALUATION;
-use super::ended_by_person::ENDED_ENTRIES;
+use super::ended_by_person::{ENDED_ENTRIES, ENTRIES_FAIL, ENTRIES_WORK};
 use super::returned::RETURNED_NOW;
 use super::{FIXED, VULNERABLE, openssl};
 use crate::TestResult;
@@ -30,11 +30,15 @@ impl Site {
     }
 
     async fn say_yes(&mut self, old: Uuid, new: Uuid) -> TestResult {
+        assert_eq!(self.answer_yes(old, new).await?, 204);
+        Ok(())
+    }
+
+    async fn answer_yes(&mut self, old: Uuid, new: Uuid) -> TestResult<u16> {
         let path = format!("/api/v1/machines/{new}/replacement");
         let body = json!({"machine_id": old.to_string()}).to_string();
         let answer = self.browser.send_json("POST", &path, &body).await?;
-        assert_eq!(answer.status, 204, "{answer:?}");
-        Ok(())
+        Ok(answer.status)
     }
 }
 
@@ -90,6 +94,11 @@ async fn container_a_record_that_continues_ends_its_accepted_risks() -> TestResu
     assert_eq!(site.infra.database.number(ACCEPTED_NOW).await?, 3);
 
     sqlx::query(ASK).bind(old).bind(new).execute(&pool).await?;
+    // Without its entry, the answer ends nothing.
+    sqlx::raw_sql(ENTRIES_FAIL).execute(&pool).await?;
+    assert_eq!(site.answer_yes(old, new).await?, 503);
+    assert_eq!(site.infra.database.number(ACCEPTED_NOW).await?, 3);
+    sqlx::raw_sql(ENTRIES_WORK).execute(&pool).await?;
     // While something has the jobs, no evaluation runs after the answer.
     let mut other = pool.begin().await?;
     sqlx::query(EVALUATION)

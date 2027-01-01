@@ -66,7 +66,7 @@ export const riskWords = {
 	limitEntry: (months: number) => `At most ${inMonths(months)}`,
 	/** An effect of Yes to the question if a new Machine is an older one. */
 	endsWithNewAgent: (name: string) =>
-		`Each accepted risk of ${name} ends, and its Finding is in the Main List again.`,
+		`Each accepted risk of ${name} and of this Machine ends, and its Finding is in the Main List again.`,
 	/** "On 2 of 3 Machines" */
 	on: (accepted: number, all: number) =>
 		accepted === all
@@ -122,7 +122,7 @@ export const riskWords = {
 		why: 'Why? At most 1,000 characters, shown in the History',
 		/** A CVE that is exploited already cannot end it this way. */
 		earlier: (isExploited: boolean) =>
-			`It ends earlier if the Finding is Fixed or Closed, ${isExploited ? '' : 'if the CVE becomes actively exploited, '}if its severity increases, or if somebody ends it.`,
+			`It ends earlier if the Finding is Fixed or Closed, ${isExploited ? '' : 'if the CVE becomes actively exploited, '}if its severity increases, if somebody ends it, or if the Machine gets a new Agent.`,
 		/** Without a chosen Machine, the button has no number. */
 		submit: (count: number) => (count ? `Accept on ${ofMachines(count)}` : 'Accept the risk'),
 		saved: 'Saved with your name in the History.',
@@ -141,6 +141,8 @@ export const riskWords = {
 		nothingLeft: 'No Machine has this vulnerability without an accepted risk.',
 		lost: 'Infra gave no useful answer, and possibly has the acceptance. The Machines that are still here have none.',
 		refused: 'Infra refused this and accepted nothing. Reload the page and try again.',
+		/** It needs the Machines and the longest time. */
+		failed: 'Infra cannot show this form.',
 		noRight: 'Your Roles do not permit this.',
 		back: 'Back to the Overview',
 		/** For a screen reader, after the answer. */
@@ -163,8 +165,8 @@ export const riskWords = {
 			sending: 'Ending…',
 			failed: 'Infra did not confirm the end, and possibly has it. Try again.'
 		},
-		/** For a screen reader, after the answer. */
-		ended: (count: number) => `The acceptance ended on ${ofMachines(count)}.`
+		/** For a screen reader. Without a number, because another person or an evaluation can end a part before. */
+		ended: 'The acceptance ended.'
 	},
 
 	settings: {

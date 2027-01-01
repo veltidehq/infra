@@ -60,13 +60,13 @@ fn the_detail_has_what_is_back_and_each_decision_that_counts() {
         (&detail["returned_risk"], &detail["returned_machine_count"]),
         (&newest, &json!(2))
     );
-    let decision = |reason: &str, until: &str, machine_count: u64| {
-        json!({"id": Uuid::from_u128(10), "person": "local_account", "reason": reason, "until": until,
+    let decision = |number, reason: &str, until: &str, machine_count: u64| {
+        json!({"id": Uuid::from_u128(number), "person": "local_account", "reason": reason, "until": until,
             "machine_count": machine_count})
     };
     let expected = json!([
-        decision("Payment freeze", "2027-01-31", 1),
-        decision("Only inside", "2027-02-28", 2),
+        decision(1, "Payment freeze", "2027-01-31", 1),
+        decision(2, "Only inside", "2027-02-28", 2),
     ]);
     assert_eq!(detail["acceptances"], expected);
     // No decision about Machines that nobody knows.

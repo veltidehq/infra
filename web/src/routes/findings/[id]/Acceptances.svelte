@@ -30,11 +30,11 @@
 	/** Cancel gives the focus back to the button, which is a new element then. */
 	const buttonId = (acceptance: string) => `end-${acceptance}`;
 
-	async function end({ id: acceptance, machine_count }: Acceptance) {
+	async function end({ id: acceptance }: Acceptance) {
 		const answer = await endAcceptance(id, acceptance);
 		// Also when the person opened another tab before the answer.
 		if (answer && 'data' in answer) {
-			opened.onchanged(words.ended(machine_count));
+			opened.onchanged(words.ended);
 			await Promise.all([detail.renew(), isAlive && askAgain()]);
 		}
 		return answer;

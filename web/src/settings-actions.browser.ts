@@ -123,7 +123,7 @@ test('the form for an accepted risk takes its last day from the Server', async (
 	// It is exploited already, so this cannot end it.
 	await expectSeen(
 		detail(page).getByText(
-			'It ends earlier if the Finding is Fixed or Closed, if its severity increases, or if somebody ends it.'
+			'It ends earlier if the Finding is Fixed or Closed, if its severity increases, if somebody ends it, or if the Machine gets a new Agent.'
 		)
 	);
 

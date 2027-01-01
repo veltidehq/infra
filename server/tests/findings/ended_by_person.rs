@@ -23,6 +23,15 @@ const ENTRIES: &str = "SELECT coalesce(string_agg(concat_ws(' ', machine.name, p
 const IT_ENDED: &str =
     "UPDATE findings.acceptances SET until = (now() AT TIME ZONE 'UTC')::date WHERE id = $1::uuid";
 
+/// Each entry fails until `ENTRIES_WORK`, so nothing may be saved without one.
+pub const ENTRIES_FAIL: &str = "CREATE FUNCTION history.planted() RETURNS trigger
+        LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'planted by a test'; END $$;
+    CREATE TRIGGER planted BEFORE INSERT ON history.entries FOR EACH ROW EXECUTE FUNCTION history.planted()";
+pub const ENTRIES_WORK: &str =
+    "DROP TRIGGER planted ON history.entries; DROP FUNCTION history.planted()";
+const ENTERED_NOW: &str = "SELECT count(*) FROM history.entries
+    WHERE action = 'risk_ended' AND occurred_at BETWEEN now() - interval '1 minute' AND now()";
+
 fn path(id: &str, acceptance: &str) -> String {
     format!("/api/v1/vulnerabilities/{id}/acceptances/{acceptance}")
 }
@@ -83,6 +92,13 @@ async fn container_a_person_ends_an_acceptance() -> TestResult {
     assert_eq!(shown, [decision(day(30)?, 2), decision(day(60)?, 1)]);
 
     let first = site.first_decision().await?;
+    let pool = site.infra.database.pool.clone();
+    sqlx::raw_sql(ENTRIES_FAIL).execute(&pool).await?;
+    let failed = site.end_now(ID, &first).await?;
+    assert_eq!(failed, (503, json!("not_ready")));
+    assert_eq!(site.infra.database.number(ACCEPTED_NOW).await?, 3);
+    assert_eq!(site.infra.database.number(RETURNED_NOW).await?, 0);
+    sqlx::raw_sql(ENTRIES_WORK).execute(&pool).await?;
     let done = (204, Value::Null);
     assert_eq!(site.end_now(ID, &first).await?, done);
     assert_eq!(site.in_main_list().await?, ["web-01", "web-02"]);
@@ -100,6 +116,7 @@ async fn container_a_person_ends_an_acceptance() -> TestResult {
     };
     let entries = [entry("web-01")?, entry("web-02")?].join("; ");
     assert_eq!(site.infra.database.text(ENTRIES).await?, entries);
+    assert_eq!(site.infra.database.number(ENTERED_NOW).await?, 2);
     let page = site.browser.get("/api/v1/history-entries").await?.json()?;
     let newest = &page["history_entries"][0];
     let risk = json!({"vulnerability_id": ID, "reason": REASON, "until": day(30)?});

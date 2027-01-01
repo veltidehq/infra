@@ -95,7 +95,7 @@ fn each_row_gets_its_numbers() {
 }
 
 #[test]
-fn the_database_and_the_contract_have_the_same_words() {
+fn each_cause_has_one_word_for_the_database_and_the_answer() {
     for cause in Cause::ALL {
         assert_eq!(serde_json::json!(cause), cause.word());
         let read = read(EARLY.to_owned(), cause.word()).unwrap();

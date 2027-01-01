@@ -16,7 +16,6 @@
 	import { DETAIL_TITLE, focusTitle } from '#lib/shell/titles.js';
 	import { hasEnded } from '#lib/state-words.js';
 	import { Button } from '#lib/ui/button/index.js';
-	import { vulnerabilityWords } from '#lib/vulnerability-words.js';
 	import { queryOf, readFilter } from '../../filter';
 	import { getOpenVulnerability } from '../../open-vulnerability.svelte.js';
 	import Failure from '../Failure.svelte';
@@ -117,7 +116,7 @@
 		<Button variant="secondary" class="mt-5" onclick={openOverview}>{words.back}</Button>
 	{:else if affected.failures}
 		<Failure
-			words={vulnerabilityWords.machines.failed}
+			words={words.failed}
 			failures={affected.failures}
 			isAsking={affected.isAsking}
 			ask={affected.ask}

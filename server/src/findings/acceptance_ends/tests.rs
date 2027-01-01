@@ -85,6 +85,10 @@ fn each_step_is_compared_with_the_one_before() {
         &of(Severity::High, false),
     ];
     assert_eq!(ends(&steps), Some(End::Returned(Cause::Severity)));
+    // So did a mark that was gone for one step.
+    let steps = [true, false, true].map(|one| of(Severity::High, one));
+    let steps: Vec<_> = steps.iter().collect();
+    assert_eq!(ends(&steps), Some(End::Returned(Cause::Exploited)));
     // Of two reasons in two steps, the exploited one counts.
     let steps = [
         &of(Severity::Low, false),

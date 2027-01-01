@@ -3,14 +3,14 @@
 use super::super::super::accepted::{AcceptedRisk, Decision};
 use super::*;
 
-fn decision(reason: &str, until: &str, machines: &[usize]) -> Decision {
+fn decision(number: u128, reason: &str, until: &str, machines: &[usize]) -> Decision {
     let risk = AcceptedRisk {
         person: "local_account".to_owned(),
         reason: reason.to_owned(),
         until: until.to_owned(),
     };
     Decision {
-        id: Uuid::from_u128(until.len() as u128),
+        id: Uuid::from_u128(number),
         risk,
         machines: machines.iter().copied().collect(),
     }
@@ -28,9 +28,9 @@ pub fn with_accepted() -> Moment {
         pair.accepted = (pair.source == LINUX).then(|| Arc::clone(&of_linux));
     }
     moment.decisions = vec![
-        decision("Payment freeze", "2027-01-31", &[1]),
-        decision("Only inside", "2027-02-28", &[0]),
-        decision("Nobody uses it", "2027-03-31", &[1]),
+        decision(1, "Payment freeze", "2027-01-31", &[1]),
+        decision(2, "Only inside", "2027-02-28", &[0]),
+        decision(3, "Nobody uses it", "2027-03-31", &[1]),
     ];
     moment
 }

@@ -209,7 +209,7 @@ pub const EXCEPTIONS: [Exception; 35] = [
         table: "findings.accepted_findings",
         change: "UPDATE",
         columns: &["ended_at", "returned_at", "returned_by"],
-        reason: "the end of an acceptance in an evaluation: with its Finding, or because it got worse, and the change has a row of its own",
+        reason: "the end of an acceptance in an evaluation, whose change has a row of its own. NOTE: the guard cannot see End now and Yes without an entry, so `ended_by_person.rs` and `moved.rs` plant an entry that fails",
     },
     Exception {
         table: "findings.evaluations",

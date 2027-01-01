@@ -13,6 +13,7 @@ import {
 	test
 } from './built-interface';
 import { useServerClock } from './join-proofs';
+import { affectedOf, detailOf } from './one-vulnerability';
 
 const list = (page: Page) => page.locator('section#list');
 const rows = (page: Page) => list(page).getByRole('listitem');
@@ -28,7 +29,7 @@ const badge = (page: Page) =>
 	page.getByRole('navigation', { name: 'Main' }).locator('a[href*="/findings"] span[aria-hidden]');
 const EFFECT = 'The Findings on 2 Machines are in the Main List again at once.';
 const FAILED = 'Infra did not confirm the end, and possibly has it. Try again.';
-const ENDED = 'The acceptance ended on 2 Machines.';
+const ENDED = 'The acceptance ended.';
 
 /** One decision on two Machines, and a later one on the third. */
 function plant(server: Server) {
@@ -96,6 +97,45 @@ test('a person ends one decision, and the list, the badge and the CVE follow at 
 	await button(page, 'Confirm').click();
 	await expect(decisions(page)).toHaveCount(0);
 	await expect(detail(page).getByRole('heading', { name: 'Accepted risks' })).toHaveCount(0);
+});
+
+test('an answer from before the end that comes after it changes nothing', async ({
+	page,
+	server
+}) => {
+	await useServerClock(page);
+	plant(server);
+	await page.goto('/findings/CVE-1');
+	await expect(decisions(page)).toHaveCount(2);
+	const { allFindings } = server;
+	const { findings, machines } = allFindings;
+	const before = detailOf('CVE-1', findings, machines);
+	const old = { machines: affectedOf('CVE-1', findings, machines) };
+	const late = hold((route) =>
+		route.fulfill({ json: route.request().url().endsWith('/machines') ? old : before })
+	);
+	let held = 0;
+	let given = 0;
+	allFindings.detailAnswer = allFindings.affectedAnswer = async (route) => {
+		held += 1;
+		await late.answer(route);
+		given += 1;
+	};
+	// As the question of each minute.
+	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	await expect.poll(() => held).toBe(2);
+	allFindings.detailAnswer = allFindings.affectedAnswer = undefined;
+	await endNow(page).click();
+	await button(page, 'Confirm').click();
+	await expect(decisions(page)).toHaveText([/Only inside/]);
+	const first = detail(page).getByRole('list', { name: 'Machines' }).getByRole('listitem');
+	await expect(first.filter({ hasText: 'web-01' })).toContainText('Back since 10 Mar');
+
+	late.release();
+	await expect.poll(() => given).toBe(2);
+	await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+	await expect(decisions(page)).toHaveText([/Only inside/]);
+	await expect(first.filter({ hasText: 'web-01' })).toContainText('Back since 10 Mar');
 });
 
 test('a lost answer says so, and Cancel asks what Infra has', async ({ page, server }) => {

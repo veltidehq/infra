@@ -66,7 +66,7 @@ test('on some Machines: the form chooses nothing, and the lists change at once',
 	await expectSeen(detail(page).getByText(/^An update is available for 2 of these Machines\./));
 	await expectSeen(
 		detail(page).getByText(
-			'It ends earlier if the Finding is Fixed or Closed, if the CVE becomes actively exploited, if its severity increases, or if somebody ends it.'
+			'It ends earlier if the Finding is Fixed or Closed, if the CVE becomes actively exploited, if its severity increases, if somebody ends it, or if the Machine gets a new Agent.'
 		)
 	);
 

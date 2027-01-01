@@ -25,6 +25,15 @@ export const returned = (cause: Returned['cause'] = 'time', since = '2026-03-01'
 	cause
 });
 
+/** In the order of the contract, which decides between two of one day. */
+const CAUSES: Returned['cause'][] = ['exploited', 'severity', 'person', 'record_continued', 'time'];
+const isBefore = (one: Returned, other: Returned) =>
+	one.since === other.since
+		? CAUSES.indexOf(one.cause) - CAUSES.indexOf(other.cause)
+		: one.since > other.since
+			? -1
+			: 1;
+
 /** The newest one of these Findings, and how many of their Machines have it. */
 export function newestReturned(findings: Known[]): {
 	returned_risk: Returned | null;
@@ -35,9 +44,7 @@ export function newestReturned(findings: Known[]): {
 		.flatMap(({ on, returned }) =>
 			on.flatMap((name) => (returned[name] ? [{ name, risk: returned[name] }] : []))
 		);
-	const [newest] = all
-		.map(({ risk }) => risk)
-		.sort((one, other) => (one.since > other.since ? -1 : 1));
+	const [newest] = all.map(({ risk }) => risk).sort(isBefore);
 	if (!newest) return { returned_risk: null, returned_machine_count: 0 };
 	const same = all.filter(({ risk }) => risk.since === newest.since && risk.cause === newest.cause);
 	return {
