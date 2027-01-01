@@ -257,6 +257,16 @@ fn fold(findings: &[Same], all: &[MachineSet]) -> Option<Vulnerability> {
 }
 
 impl Overview {
+    /// The Machines that have the vulnerability now without an accepted risk, for each source package.
+    pub fn not_accepted(&self, vulnerability: u32) -> impl Iterator<Item = (u32, &MachineSet)> {
+        let is_before = |one: &Same| one.vulnerability < vulnerability;
+        let start = self.findings.partition_point(is_before);
+        let own = self.findings[start..].iter();
+        own.take_while(move |one| one.vulnerability == vulnerability)
+            .filter(|one| !one.state.has_ended() && one.risks.is_empty())
+            .map(|one| (one.source, &self.machines[one.machines]))
+    }
+
     /// The numbers of each Machine, by its place, from the vulnerabilities that `is_chosen` takes.
     pub fn of_machines(
         &self,

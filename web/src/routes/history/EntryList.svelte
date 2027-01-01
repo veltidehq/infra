@@ -38,6 +38,9 @@
 					{const { vulnerability_id, until, reason } = $derived(row.accepted_risk)}
 					<p class="mt-1 wrap-anywhere">{riskWords.entry(vulnerability_id, until, reason)}</p>
 				{/if}
+				{#if row.longest_months !== null}
+					<p class="mt-1">{riskWords.limitEntry(row.longest_months)}</p>
+				{/if}
 				{#if row.refusal !== null}
 					<p class="mt-1">{refusalInWords(row.refusal)}</p>
 				{/if}

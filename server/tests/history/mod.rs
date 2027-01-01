@@ -103,7 +103,7 @@ async fn container_each_change_has_one_entry() -> TestResult {
     let times: Vec<i64> = sqlx::query_scalar(TIMES).fetch_all(pool).await?;
     let is_from_the_database = times.iter().all(|time| (before..=after).contains(time));
     assert!(is_from_the_database, "{before} {times:?} {after}");
-    let columns = "action id is_limit_reached machine_id occurred_at person reason refusal result until vulnerability_id";
+    let columns = "action id is_limit_reached longest_months machine_id occurred_at person reason refusal result until vulnerability_id";
     assert_eq!(infra.database.text(COLUMNS).await?, columns);
     let rows = infra.database.text(ROWS).await?;
     let secrets = secrets(&[&old, &new], &[&browser, &other]);
@@ -226,6 +226,7 @@ const FINDING: &str = "WITH list AS (INSERT INTO findings.lists (digest, finding
         VALUES (sha256('a'), '[{\"id\": \"CVE-1\", \"severity\": \"High\", \"fix\": \"held\"}]') RETURNING id)
     INSERT INTO findings.findings (machine_id, source_package, state, since, packages, list_id)
     SELECT $1, 'openssl', 'open', now(), '[]', id FROM list";
+const ACCEPTANCE: &str = "SELECT id::text FROM findings.acceptances";
 const TOMORROW: &str = "SELECT to_char(now() AT TIME ZONE 'UTC' + interval '1 day', 'YYYY-MM-DD')";
 
 /// A later story adds an action to `HistoryAction`. This test then fails until it can do that action too.
@@ -321,6 +322,27 @@ async fn container_each_action_of_the_contract_has_an_entry() -> TestResult {
                 machines::open_one_session_two_times(&infra, &agent, &joined).await?;
                 proofs.extend(proof.secrets());
                 proofs.extend(agent.secrets());
+                browsers.push(browser);
+            }
+            "acceptance_limit_changed" => {
+                let password = passwords.last().ok_or("no password")?;
+                let mut browser = signed_in_browser(&infra, password).await?;
+                let (path, body) = (
+                    "/api/v1/settings/accepted-risks",
+                    r#"{"longest_months": 3}"#,
+                );
+                let changed = browser.send_json("PUT", path, body).await?;
+                assert_eq!(changed.status, 204, "{changed:?}");
+                browsers.push(browser);
+            }
+            "risk_ended" => {
+                // The action before this one accepted it.
+                let password = passwords.last().ok_or("no password")?;
+                let mut browser = signed_in_browser(&infra, password).await?;
+                let id = infra.database.text(ACCEPTANCE).await?;
+                let path = format!("/api/v1/vulnerabilities/CVE-1/acceptances/{id}");
+                let ended = browser.send("DELETE", &path, &[&own]).await?;
+                assert_eq!(ended.status, 204, "{ended:?}");
                 browsers.push(browser);
             }
             "risk_accepted" => {

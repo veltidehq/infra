@@ -8,10 +8,11 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::Error;
-use super::accepted::{self, AcceptedRisk};
+use super::accepted::{self, Decision};
 use super::answer::ONE_MOMENT;
 use super::machine_set::MachineSet;
 use super::overview::Pair;
+use super::returned;
 use super::short_lists::ShortLists;
 use super::state::FindingState;
 use crate::inventory::SystemRelease;
@@ -72,7 +73,9 @@ pub struct Moment {
     /// The ID for each number in the lists.
     pub ids: Vec<Arc<str>>,
     /// Each decision that accepts a risk now. The one that ends first is first.
-    pub risks: Vec<AcceptedRisk>,
+    pub decisions: Vec<Decision>,
+    /// Each Finding of now whose acceptance ended.
+    pub returned: returned::OfAll,
 }
 
 impl Moment {
@@ -115,11 +118,19 @@ impl Moment {
         let used: BTreeSet<_> = rows.iter().map(|one| one.list).collect();
         let (lists, ids) = lists.load(connection, &used).await?;
         let machines = read_machines(connection, known, &rows).await?;
-        let accepted = match about {
-            // An ended Finding has no accepted risk.
-            About::States(states, _) if states.iter().all(|one| one.has_ended()) => Vec::new(),
-            About::States(..) => accepted::of_all(connection, None).await?,
-            About::Vulnerability(id) => accepted::of_all(connection, Some(id)).await?,
+        let only = match about {
+            About::States(..) => None,
+            About::Vulnerability(id) => Some(id),
+        };
+        let (accepted, returned) = match about {
+            // An ended Finding has neither of them.
+            About::States(states, _) if states.iter().all(|one| one.has_ended()) => {
+                Default::default()
+            }
+            _ => (
+                accepted::of_all(connection, only).await?,
+                returned::of_all(connection, only).await?,
+            ),
         };
 
         let sources: BTreeSet<_> = rows.iter().map(|one| one.source.clone()).collect();
@@ -127,7 +138,8 @@ impl Moment {
         let numbers: BTreeMap<_, _> = sources.iter().zip(0..).collect();
         let places = machines.all.iter().enumerate();
         let places: HashMap<_, _> = places.map(|(place, one)| (one.id, place)).collect();
-        let (risks, accepted) = accepted::by_source(accepted, &numbers, &ids, &places);
+        let (decisions, accepted) = accepted::by_source(accepted, &numbers, &ids, &places);
+        let returned = returned::by_number(returned, &numbers, &ids, &places);
         let pair = |row: &Row| {
             let machines = row.machines.iter();
             let machines = machines.filter_map(|id| places.get(id).copied());
@@ -151,7 +163,8 @@ impl Moment {
             pairs,
             sources,
             ids,
-            risks,
+            decisions,
+            returned,
         })
     }
 }

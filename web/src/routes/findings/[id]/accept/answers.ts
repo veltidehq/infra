@@ -21,21 +21,14 @@ const LONGEST_REASON = 1000;
 const DAY_MS = 86_400_000;
 const toDay = (time: number) => new Date(time).toISOString().slice(0, 10);
 
-/** From tomorrow to the same day of the next year, in UTC. After 29 February, this is 28 February. */
-export function daysFrom(now: number): { first: string; last: string } {
-	const [year = '', ...rest] = toDay(now).split('-');
-	const sameDay = rest.join('-');
-	return {
-		first: toDay(now + DAY_MS),
-		last: `${Number(year) + 1}-${sameDay === '02-29' ? '02-28' : sameDay}`
-	};
-}
+/** Tomorrow in UTC. */
+export const firstDay = (now: number): string => toDay(now + DAY_MS);
 
-/** The first answer that stops the button. `undefined` when the form is complete. */
-export function firstProblem(answers: Answers, now: number): Problem | undefined {
+/** The first answer that stops the button. `undefined` when the form is complete. The last day comes from the Server. */
+export function firstProblem(answers: Answers, now: number, last: string): Problem | undefined {
 	const words = riskWords.form.problems;
 	const { where, chosen, until, reason } = answers;
-	const { first, last } = daysFrom(now);
+	const first = firstDay(now);
 	// Signs count as the Server counts them, and not code units.
 	const length = [...reason.trim()].length;
 	if (!where) return { field: 'where', words: words.where };

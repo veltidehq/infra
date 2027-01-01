@@ -10,7 +10,7 @@ import {
 	isWordOf
 } from './checks.js';
 import type { components } from './generated/schema.js';
-import { isRiskOrNull } from './risk-checks.js';
+import { isAcceptance, isReturnedOrNull, isRiskOrNull } from './risk-checks.js';
 
 type Schemas = components['schemas'];
 type Finding = Schemas['Finding'];
@@ -135,8 +135,10 @@ const hasState = (data: Record<string, unknown>) =>
 		? isWordOf(fixes, data.fix)
 		: data.fix === null) &&
 	isRiskOrNull(data.accepted_risk) &&
-	// The acceptance of a Finding ends with it.
-	(data.fix !== null || data.accepted_risk === null) &&
+	isReturnedOrNull(data.returned_risk) &&
+	// Both end with the Finding, and no Finding is accepted and back.
+	(data.fix !== null || (data.accepted_risk === null && data.returned_risk === null)) &&
+	(data.accepted_risk === null || data.returned_risk === null) &&
 	(data.fix === 'installed') === (data.state === 'restart_needed') &&
 	isListOf(isInstalled, data.removed_packages) &&
 	isListOf(isText, data.old_versions);
@@ -211,7 +213,9 @@ const isVulnerability = (data: unknown): data is Record<string, unknown> =>
 	isCount(data.machine_count) &&
 	isFixes(data.fixes) &&
 	isRiskOrNull(data.accepted_risk) &&
-	isCount(data.accepted_risk_count);
+	isCount(data.accepted_risk_count) &&
+	isReturnedOrNull(data.returned_risk) &&
+	isCount(data.returned_machine_count);
 
 const isMany = (data: unknown) => hasCounts(data, 'count', 'machine_count') && isFixes(data.fixes);
 
@@ -246,6 +250,7 @@ export const isFindingsByMachine = (data: unknown): data is Schemas['FindingsByM
 export const isVulnerabilityDetail = (data: unknown): data is Schemas['VulnerabilityDetail'] =>
 	isVulnerability(data) &&
 	hasCounts(data.states, ...Object.keys(states)) &&
+	isListOf(isAcceptance, data.acceptances) &&
 	isListOf(
 		(one) =>
 			isObject(one) &&

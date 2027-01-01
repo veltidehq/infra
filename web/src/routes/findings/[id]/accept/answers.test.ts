@@ -1,22 +1,22 @@
 // Tests of the form "Accept the risk": which days are possible, and which answer it asks for first.
 import { expect, test } from 'vitest';
-import { type Answers, daysFrom, firstProblem } from './answers';
+import { type Answers, firstDay, firstProblem } from './answers';
 
 const NOW = Date.parse('2026-12-31T23:59:00Z');
+/** What the Server says for 12 months. */
+const LAST = '2027-12-31';
 const good: Answers = { where: 'some', chosen: ['a'], until: '2027-01-31', reason: 'Freeze' };
 
-test('the days go from tomorrow to the same day of the next year, in UTC', () => {
-	expect(daysFrom(NOW)).toEqual({ first: '2027-01-01', last: '2027-12-31' });
-	const leapDay = Date.parse('2028-02-29T12:00:00Z');
-	expect(daysFrom(leapDay)).toEqual({ first: '2028-03-01', last: '2029-02-28' });
-	expect(daysFrom(Date.parse('2027-02-28T00:00:00Z')).last).toBe('2028-02-28');
+test('the first day is tomorrow in UTC', () => {
+	expect(firstDay(NOW)).toBe('2027-01-01');
+	expect(firstDay(Date.parse('2028-02-28T00:00:00Z'))).toBe('2028-02-29');
 });
 
 test('the first answer that is missing or wrong stops the button', () => {
-	expect(firstProblem(good, NOW)).toBeUndefined();
-	expect(firstProblem({ ...good, where: 'all', chosen: [] }, NOW)).toBeUndefined();
+	expect(firstProblem(good, NOW, LAST)).toBeUndefined();
+	expect(firstProblem({ ...good, where: 'all', chosen: [] }, NOW, LAST)).toBeUndefined();
 	const empty: Answers = { where: undefined, chosen: [], until: '', reason: '' };
-	expect(firstProblem(empty, NOW)?.field).toBe('where');
+	expect(firstProblem(empty, NOW, LAST)?.field).toBe('where');
 	for (const [change, field] of [
 		[{ chosen: [], until: '' }, 'machines'],
 		[{ until: '', reason: '' }, 'until'],
@@ -25,12 +25,14 @@ test('the first answer that is missing or wrong stops the button', () => {
 		[{ reason: ' \n' }, 'reason'],
 		[{ reason: '😀'.repeat(1001) }, 'reason']
 	] as const)
-		expect(firstProblem({ ...good, ...change } as Answers, NOW)?.field).toBe(field);
+		expect(firstProblem({ ...good, ...change } as Answers, NOW, LAST)?.field).toBe(field);
 	// The Server counts signs, and not the spaces around them.
 	for (const change of [
 		{ reason: ` ${'😀'.repeat(1000)} ` },
 		{ until: '2027-01-01' },
 		{ until: '2027-12-31' }
 	])
-		expect(firstProblem({ ...good, ...change }, NOW)).toBeUndefined();
+		expect(firstProblem({ ...good, ...change }, NOW, LAST)).toBeUndefined();
+	// Another limit, which Infra got while the form was open.
+	expect(firstProblem(good, NOW, '2027-01-30')?.words).toContain('to 30 January 2027');
 });

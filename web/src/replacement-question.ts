@@ -11,6 +11,7 @@ export const INTRODUCTION = 'If you answer yes:';
 export const EFFECTS = [
 	'The record of web-09 continues with this Agent, and its History stays.',
 	'The old Agent of web-09 is revoked at once and for good.',
+	'Each accepted risk of web-09 ends, and its Finding is in the Main List again.',
 	'The facts of this Machine replace the old ones.',
 	'The extra record ends, and the page of web-09 opens.'
 ];

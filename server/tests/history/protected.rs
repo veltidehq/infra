@@ -159,7 +159,7 @@ const WITH_A_MACHINE: &str = "INSERT INTO history.entries
     VALUES (gen_random_uuid(), 'machine_joined', 'agent', $1, $2, gen_random_uuid())";
 
 /// An accepted risk that lacks a part, or a part on another entry. The Machine is not there, as above.
-const HALF_A_RISK: [(&str, &str); 5] = [
+const HALF_A_RISK: [(&str, &str); 7] = [
     (
         "no reason",
         "'risk_accepted', 'done', NULL, gen_random_uuid(), 'CVE-1', NULL, '2027-01-31'",
@@ -175,6 +175,14 @@ const HALF_A_RISK: [(&str, &str); 5] = [
     (
         "a refusal with a reason",
         "'risk_accepted', 'refused', 'forbidden', NULL, NULL, 'a', NULL",
+    ),
+    (
+        "an end without its reason",
+        "'risk_ended', 'done', NULL, gen_random_uuid(), 'CVE-1', NULL, '2027-01-31'",
+    ),
+    (
+        "a limit without its number",
+        "'acceptance_limit_changed', 'done', NULL, NULL, NULL, NULL, NULL",
     ),
     (
         "a removal with a vulnerability",

@@ -3,6 +3,7 @@
 	import type { Finding } from '#lib/api/client.js';
 	import { findingWords as words } from '#lib/finding-words.js';
 	import { restartInWords, restartWords } from '#lib/restart-words.js';
+	import { returnedInWords } from '#lib/risk-words.js';
 	import ExploitedText from '#lib/shell/ExploitedText.svelte';
 	import RiskText from '#lib/shell/RiskText.svelte';
 	import Severity from '#lib/shell/Severity.svelte';
@@ -49,6 +50,9 @@
 		{/if}
 		<!-- Also below an update, which closes the accepted ones too. -->
 		{#if finding.accepted_risk}<RiskText risk={finding.accepted_risk} />{/if}
+		{#if finding.returned_risk}
+			<span class="min-w-0">{returnedInWords(finding.returned_risk)}</span>
+		{/if}
 	</p>
 	{#if source !== undefined}
 		{@render packages(isNow ? words.installed : words.vulnerable, finding.packages)}

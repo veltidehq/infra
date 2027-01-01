@@ -145,7 +145,8 @@ async fn container_a_question_is_about_one_machine_that_nobody_removed() -> Test
     // The one with the same name comes before a later one.
     let third = site.join_only_on("web-09", same).await?;
     assert_eq!(site.question(&third).await?, Some(first.machine_id));
-    // Of two with the same name, the one that joined last.
+    // Of two with the same name, the one that joined last, also when an older one reported later.
+    assert_eq!(site.send_new_facts(&first).await?.status, 200);
     let fourth = site.join_only_on("web-09", same).await?;
     assert_eq!(site.question(&fourth).await?, Some(third.machine_id));
     // Without the same name, the one that joined last.

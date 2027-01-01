@@ -9,6 +9,7 @@ use super::forms::Fixes;
 use super::groups::Group;
 use super::moment::Machine;
 use super::overview::Numbers;
+use super::returned::ReturnedRisk;
 
 #[derive(Serialize)]
 pub struct ByVulnerability<'a> {
@@ -85,6 +86,10 @@ pub struct ShownVulnerability<'a> {
     /// The decision that ends first, among the Findings that count.
     pub accepted_risk: Option<&'a AcceptedRisk>,
     pub accepted_risk_count: usize,
+    /// The newest one, among the Findings that count.
+    pub returned_risk: Option<&'a ReturnedRisk>,
+    /// The Machines with the same day and the same cause.
+    pub returned_machine_count: usize,
 }
 
 #[derive(Serialize)]

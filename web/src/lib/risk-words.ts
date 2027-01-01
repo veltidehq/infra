@@ -1,5 +1,5 @@
-// The words for an accepted risk: its chip, its person, reason and end date, the form for a new one, and the lists that leave it out.
-import type { AcceptedRisk } from './api/client.js';
+// The words for an accepted risk: its person, reason and end date, its end, the form for a new one, and the longest time for one.
+import type { AcceptedRisk, ReturnedRisk } from './api/client.js';
 import { countInWords } from './report-words.js';
 
 const ofMachines = (count: number) =>
@@ -25,12 +25,48 @@ const people: Record<NonNullable<AcceptedRisk>['person'], string> = {
 export const riskInWords = ({ person, reason, until }: NonNullable<AcceptedRisk>): string =>
 	`${people[person]}, until ${untilInWords(until)}: ${reason}`;
 
+const causes: Record<NonNullable<ReturnedRisk>['cause'], string> = {
+	exploited: 'the CVE is actively exploited now.',
+	severity: 'its severity increased.',
+	person: 'somebody ended the acceptance.',
+	record_continued: 'this Machine has a new Agent.',
+	time: 'the accepted time ended.'
+};
+
+/** "Back since 31 Jan: the accepted time ended.", and "Back since 31 Jan on 2 of 5 Machines: …" for some Machines of a row. */
+export function returnedInWords(risk: NonNullable<ReturnedRisk>, count = 1, all = 1): string {
+	const where = count < all ? ` on ${countInWords(count)} of ${ofMachines(all)}` : '';
+	const isForSeveral = risk.cause === 'record_continued' && count > 1;
+	const why = isForSeveral ? 'these Machines have a new Agent.' : causes[risk.cause];
+	return `Back since ${untilInWords(risk.since)}${where}: ${why}`;
+}
+
+/** What the History says about each change of an accepted risk. */
+export const riskActions = {
+	risk_accepted: { done: 'Risk accepted', refused: 'Acceptance of a risk refused' },
+	risk_ended: {
+		done: 'Acceptance of a risk ended',
+		refused: 'End of the acceptance of a risk refused'
+	},
+	acceptance_limit_changed: {
+		done: 'Longest time for an accepted risk changed',
+		refused: 'Change of the longest time for an accepted risk refused'
+	}
+};
+
+const inMonths = (count: number) => (count === 1 ? '1 month' : `${count} months`);
+
 export const riskWords = {
 	chip: 'Risk accepted',
 	/** The other decisions about the same row, after the one that ends first. */
 	more: (count: number) => `and ${countInWords(count)} more`,
-	/** In the History, below "Risk accepted". Always with the year, because an entry stays there after the day. */
+	/** In the History, below its action. Always with the year, because an entry stays there after the day. */
 	entry: (id: string, until: string, reason: string) => `${id}, until ${lastDay(until)}: ${reason}`,
+	/** In the History, the new longest time. */
+	limitEntry: (months: number) => `At most ${inMonths(months)}`,
+	/** An effect of Yes to the question if a new Machine is an older one. */
+	endsWithNewAgent: (name: string) =>
+		`Each accepted risk of ${name} ends, and its Finding is in the Main List again.`,
 	/** "On 2 of 3 Machines" */
 	on: (accepted: number, all: number) =>
 		accepted === all
@@ -84,8 +120,9 @@ export const riskWords = {
 		machines: 'Machines',
 		until: (last: string) => `Until when, a day in UTC, at most ${lastDay(last)}`,
 		why: 'Why? At most 1,000 characters, shown in the History',
-		/** NOTE: only the ends that Infra has. Story 2.11 adds a higher severity and the exploited mark. */
-		earlier: 'It ends earlier if the Finding is Fixed or Closed.',
+		/** A CVE that is exploited already cannot end it this way. */
+		earlier: (isExploited: boolean) =>
+			`It ends earlier if the Finding is Fixed or Closed, ${isExploited ? '' : 'if the CVE becomes actively exploited, '}if its severity increases, or if somebody ends it.`,
 		/** Without a chosen Machine, the button has no number. */
 		submit: (count: number) => (count ? `Accept on ${ofMachines(count)}` : 'Accept the risk'),
 		saved: 'Saved with your name in the History.',
@@ -109,6 +146,39 @@ export const riskWords = {
 		/** For a screen reader, after the answer. */
 		done: (count: number, until: string) =>
 			`Risk accepted on ${ofMachines(count)} until ${untilInWords(until)}.`
+	},
+
+	/** The decisions that accept the risk of one CVE now. */
+	decisions: {
+		title: 'Accepted risks',
+		on: (count: number) => `On ${ofMachines(count)}`,
+		end: 'End now',
+		/** For a screen reader, because several rows can have the button. */
+		endOf: (until: string) => `End now: the acceptance until ${untilInWords(until)}`,
+		effect: (count: number) =>
+			count === 1
+				? 'The Finding on 1 Machine is in the Main List again at once.'
+				: `The Findings on ${ofMachines(count)} are in the Main List again at once.`,
+		confirmation: {
+			sending: 'Ending…',
+			failed: 'Infra did not confirm the end, and possibly has it. Try again.'
+		},
+		/** For a screen reader, after the answer. */
+		ended: (count: number) => `The acceptance ended on ${ofMachines(count)}.`
+	},
+
+	settings: {
+		title: 'Actions',
+		summary: 'Longest time for an accepted risk',
+		label: 'Longest time for an accepted risk, in months from 1 to 24',
+		effect: 'It applies to new acceptances. The ones that are there keep their end date.',
+		save: 'Save',
+		saving: 'Saving…',
+		saved: (months: number) => `Saved: at most ${inMonths(months)}.`,
+		problem: 'Enter a whole number from 1 to 24.',
+		refused: 'Infra refused this and changed nothing. Reload the page and try again.',
+		lost: 'Infra gave no useful answer, and possibly has the new number. Try again.',
+		failed: 'Infra cannot show this setting.'
 	}
 };
 

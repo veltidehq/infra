@@ -39,7 +39,7 @@ pub struct Update<'a> {
 /// the update closes them too.
 pub fn closed_by<'a>(
     findings: &'a Findings,
-    accepted: &'a accepted::OfMachine,
+    risks: &'a accepted::OfMachine,
     update: &SavedUpdate,
     list: &[Entry],
 ) -> Vec<Shown<'a>> {
@@ -47,7 +47,7 @@ pub fn closed_by<'a>(
     let of_source = findings.get(source);
     let shown = of_source
         .into_iter()
-        .flat_map(|one| one.shown(source, accepted, Wanted::all(NOW)));
+        .flat_map(|one| one.shown(source, risks, Wanted::all(NOW)));
     // The lists are in the order of the IDs.
     let is_closed = |id: &str| list.binary_search_by(|one| one.id.as_str().cmp(id)).is_ok();
     shown.filter(|one| is_closed(one.id)).collect()
@@ -56,13 +56,13 @@ pub fn closed_by<'a>(
 pub fn updates_answer<'a>(
     updates: Option<&'a [SavedUpdate]>,
     findings: &'a Findings,
-    accepted: &'a accepted::OfMachine,
+    risks: &'a accepted::OfMachine,
     lists: &BTreeMap<i64, Vec<Entry>>,
     known: PackageLists,
 ) -> Updates<'a> {
     let update = |one: &'a SavedUpdate| {
         let list = one.list_id.and_then(|id| lists.get(&id));
-        let closed = || closed_by(findings, accepted, one, list.map_or(&[][..], Vec::as_slice));
+        let closed = || closed_by(findings, risks, one, list.map_or(&[][..], Vec::as_slice));
         Update {
             name: &one.name,
             architecture: &one.architecture,

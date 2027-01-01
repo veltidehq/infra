@@ -1,6 +1,6 @@
 // Tests of the words for an accepted risk, whose end date is the same day for everybody.
 import { afterEach, expect, test, vi } from 'vitest';
-import { riskInWords, riskWords, untilInWords } from './risk-words';
+import { returnedInWords, riskInWords, riskWords, untilInWords } from './risk-words';
 
 afterEach(() => vi.useRealTimers());
 
@@ -29,4 +29,34 @@ test('the number of the accepted ones is always a sentence', () => {
 	);
 	expect(riskWords.on(2, 3)).toBe('On 2 of 3 Machines');
 	expect(riskWords.on(1, 1)).toBe('On 1 Machine');
+});
+
+test('"Back since" has the day, the reason, and the Machines when only some are back', () => {
+	vi.useFakeTimers({ now: new Date('2027-02-10T12:00:00Z') });
+	const since = '2027-01-31';
+	const back = (cause: Parameters<typeof returnedInWords>[0]['cause'], ...counts: number[]) =>
+		returnedInWords({ since, cause }, ...counts);
+	expect(back('time')).toBe('Back since 31 Jan: the accepted time ended.');
+	expect(back('exploited')).toBe('Back since 31 Jan: the CVE is actively exploited now.');
+	expect(back('severity', 5, 5)).toBe('Back since 31 Jan: its severity increased.');
+	expect(back('person', 2, 5)).toBe(
+		'Back since 31 Jan on 2 of 5 Machines: somebody ended the acceptance.'
+	);
+	expect(back('record_continued', 1, 5)).toBe(
+		'Back since 31 Jan on 1 of 5 Machines: this Machine has a new Agent.'
+	);
+	expect(back('record_continued', 2, 5)).toBe(
+		'Back since 31 Jan on 2 of 5 Machines: these Machines have a new Agent.'
+	);
+});
+
+test('the form names each end, and not the exploited mark of a CVE that has it', () => {
+	const { earlier } = riskWords.form;
+	expect(earlier(false)).toBe(
+		'It ends earlier if the Finding is Fixed or Closed, if the CVE becomes actively exploited, if its severity increases, or if somebody ends it.'
+	);
+	expect(earlier(true)).toBe(
+		'It ends earlier if the Finding is Fixed or Closed, if its severity increases, or if somebody ends it.'
+	);
+	expect(riskWords.limitEntry(1)).toBe('At most 1 month');
 });

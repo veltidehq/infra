@@ -2,7 +2,9 @@
 
 mod accepted;
 mod ended;
+mod returned;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -19,6 +21,7 @@ use super::*;
 use crate::vulndata::Severity;
 use accepted::with_accepted;
 use ended::with_ended;
+use returned::with_returned;
 
 /// `CVE-2024-0` is High on Ubuntu, Medium on Debian and Low on Rocky Linux, and the last Machine has no saved system.
 fn moment() -> Moment {
@@ -64,7 +67,8 @@ fn moment() -> Moment {
         ids: (0..21)
             .map(|one| Arc::from(format!("CVE-2024-{one}")))
             .collect(),
-        risks: Vec::new(),
+        decisions: Vec::new(),
+        returned: HashMap::new(),
     }
 }
 
@@ -129,6 +133,14 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
             "FindingsByMachine",
             read(with_ended().by_machine(&with_state(ListState::Closed))),
         ),
+        (
+            "FindingsByVulnerability",
+            read(with_returned().by_vulnerability(&first())),
+        ),
+        (
+            "VulnerabilityDetail",
+            read(with_returned().vulnerability("CVE-2024-0")),
+        ),
     ]
 }
 
@@ -162,7 +174,7 @@ fn the_numbers_count_what_fits_the_filter() {
     let expected = json!({"id": "CVE-2024-0", "severity": "high", "score": 7.8, "is_exploited": false,
         "source_packages": ["linux", "kernel"], "machine_count": 5,
         "fixes": {"installed": 0, "available": 1, "held": 2, "not_in_sources": 0, "not_released": 2, "refused": 0},
-        "accepted_risk": null, "accepted_risk_count": 0});
+        "accepted_risk": null, "accepted_risk_count": 0, "returned_risk": null, "returned_machine_count": 0});
     assert_eq!(*high, expected);
 
     let numbers = |filter: Filter| {

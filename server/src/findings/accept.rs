@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Extension, Path, State};
-use jiff::ToSpan;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -13,6 +12,7 @@ use sqlx::types::Json as Stored;
 use uuid::Uuid;
 
 use super::answer::{Answer, json};
+use super::longest_acceptance::Limit;
 use super::vulnerability::read_id;
 use super::{Error, in_time};
 use crate::history::{self, Action, Outcome, Person, Risk, Scope};
@@ -23,9 +23,13 @@ pub const BODY_LIMIT: usize = 256 * 1024;
 const MOST_MACHINES: usize = 5_000;
 const LONGEST_REASON: usize = 1_000;
 
-const TODAY: &str = "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD')";
 const SAVE: &str = "INSERT INTO findings.acceptances (id, vulnerability_id, person, reason, until)
     VALUES ($1, $2, $3, $4, $5::date)";
+// COVER takes each of these Findings again, and one Finding has only one row that did not end.
+const END_RETURNED: &str = "UPDATE findings.accepted_findings AS one SET ended_at = now()
+    FROM findings.returned_now AS back WHERE back.vulnerability_id = $1 AND back.machine_id = ANY ($2)
+        AND one.acceptance_id = back.acceptance_id AND one.machine_id = back.machine_id
+        AND one.source_package = back.source_package";
 // The index on the lists finds the few that have the vulnerability, as for its page.
 const COVER: &str = "INSERT INTO findings.accepted_findings (acceptance_id, machine_id, source_package)
     SELECT DISTINCT $1::uuid, machine_id, source_package FROM findings.findings
@@ -78,12 +82,6 @@ impl Acceptance {
     }
 }
 
-/// From tomorrow to the same day of the next year. After 29 Feb, this is 28 Feb.
-fn is_permitted(until: Date, today: Date) -> bool {
-    let last = today.checked_add(1.year());
-    until > today && last.is_ok_and(|last| until <= last)
-}
-
 async fn save(
     pool: &PgPool,
     person: Person,
@@ -91,12 +89,8 @@ async fn save(
     acceptance: &Acceptance,
 ) -> Result<Accepted, Error> {
     let mut transaction = pool.begin().await?;
-    let today: String = sqlx::query_scalar(TODAY)
-        .fetch_one(&mut *transaction)
-        .await?;
-    let today = today.parse();
-    let today = today.map_err(|_| Error::Database("the day is not readable".to_owned()))?;
-    if !is_permitted(acceptance.until, today) {
+    let limit = Limit::read(&mut transaction).await?;
+    if !limit.permits(acceptance.until)? {
         return Err(Error::EndNotPermitted);
     }
     // First the Machines, as in an evaluation. The next statement then sees what each transaction before it saved.
@@ -110,6 +104,8 @@ async fn save(
         .bind(person.name());
     let saved = saved.bind(&acceptance.reason).bind(&until);
     saved.execute(&mut *transaction).await?;
+    let returned = sqlx::query(END_RETURNED).bind(id).bind(&machines);
+    returned.execute(&mut *transaction).await?;
     let covered = sqlx::query_scalar(COVER).bind(decision).bind(&has_id);
     let covered = covered.bind(&machines).bind(id);
     let covered: Vec<Uuid> = covered.fetch_all(&mut *transaction).await?;
@@ -127,7 +123,7 @@ async fn save(
         reason: &acceptance.reason,
         until: &until,
     };
-    let outcome = Outcome::RiskAccepted(&covered, risk);
+    let outcome = Outcome::DoneToRisk(&covered, risk);
     history::record(&mut transaction, Action::RiskAccepted, person, outcome).await?;
     transaction.commit().await?;
     Ok(Accepted {
@@ -170,25 +166,6 @@ mod tests {
                 .collect(),
             until: until.to_owned(),
             reason: reason.to_owned(),
-        }
-    }
-
-    #[test]
-    fn the_last_day_is_the_same_day_of_the_next_year() {
-        let day = |text: &str| -> Date { text.parse().unwrap() };
-        for (today, until, expected) in [
-            ("2026-12-31", "2026-12-30", false),
-            ("2026-12-31", "2026-12-31", false),
-            ("2026-12-31", "2027-01-01", true),
-            ("2026-12-31", "2027-12-31", true),
-            ("2026-12-31", "2028-01-01", false),
-            ("2028-02-29", "2029-02-28", true),
-            ("2028-02-29", "2029-03-01", false),
-            ("2027-02-28", "2028-02-28", true),
-            ("2027-02-28", "2028-02-29", false),
-        ] {
-            let is_permitted = is_permitted(day(until), day(today));
-            assert_eq!(is_permitted, expected, "{today}: {until}");
         }
     }
 

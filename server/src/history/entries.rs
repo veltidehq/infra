@@ -19,7 +19,8 @@ const PAGE: &str = "SELECT entry.id::text AS id,
         to_char(entry.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS occurred_at,
         entry.action, entry.person, entry.result, entry.refusal, entry.is_limit_reached,
         CASE WHEN entry.vulnerability_id IS NOT NULL THEN jsonb_build_object('vulnerability_id', entry.vulnerability_id,
-            'reason', entry.reason, 'until', to_char(entry.until, 'YYYY-MM-DD')) END AS accepted_risk
+            'reason', entry.reason, 'until', to_char(entry.until, 'YYYY-MM-DD')) END AS accepted_risk,
+        entry.longest_months
     FROM history.entries AS entry
     WHERE (entry.occurred_at, entry.id) < (
         SELECT last.occurred_at, last.id FROM history.entries AS last WHERE last.id = $1
@@ -44,6 +45,7 @@ struct HistoryEntry {
     refusal: Option<String>,
     is_limit_reached: bool,
     accepted_risk: Option<Stored<AcceptedRisk>>,
+    longest_months: Option<i16>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -131,13 +133,16 @@ mod tests {
             result: refusal.map_or("done", |_| "refused").to_owned(),
             refusal: refusal.map(str::to_owned),
             is_limit_reached: refusal.is_some(),
-            accepted_risk: (action == Action::RiskAccepted).then(|| {
-                Stored(AcceptedRisk {
-                    vulnerability_id: "CVE-2025-15467".to_owned(),
-                    reason: "Payment freeze".to_owned(),
-                    until: "2027-01-31".to_owned(),
-                })
-            }),
+            longest_months: (action == Action::AcceptanceLimitChanged).then_some(3),
+            accepted_risk: [Action::RiskAccepted, Action::RiskEnded]
+                .contains(&action)
+                .then(|| {
+                    Stored(AcceptedRisk {
+                        vulnerability_id: "CVE-2025-15467".to_owned(),
+                        reason: "Payment freeze".to_owned(),
+                        until: "2027-01-31".to_owned(),
+                    })
+                }),
         }
     }
 

@@ -1,6 +1,6 @@
 // Browser tests: WCAG rules, the Tab order and the width of the form "Accept the risk" and of the accepted Findings.
 import { expectNoFailure, tabThrough, useTheme, windows } from './accessibility';
-import { assessed, known, risk } from './all-findings';
+import { assessed, known, returned, risk } from './all-findings';
 import { answers, countLimeButtons, expect, test } from './built-interface';
 import { assessment, finding } from './findings';
 import { useServerClock } from './join-proofs';
@@ -27,7 +27,10 @@ for (const theme of ['light', 'dark']) {
 			allFindings.machines = names.map((name) => assessed(name));
 			const long = risk(`${'word '.repeat(60)}${'x'.repeat(200)}`, '2027-03-10');
 			allFindings.findings = [
-				known('CVE-1', { on: names }),
+				known('CVE-1', {
+					on: names,
+					returned: { [LONG_NAME]: returned('record_continued'), 'db-01': returned('exploited') }
+				}),
 				known('CVE-2', { on: names, accepted: { [LONG_NAME]: long, 'db-01': risk() } })
 			];
 
@@ -56,6 +59,21 @@ for (const theme of ['light', 'dark']) {
 			await page.goto('/findings/CVE-2');
 			await expect(detail.getByText('On 2 of 3 Machines')).toBeVisible();
 			await expectState('the Overview');
+			await expect(detail.getByRole('list', { name: 'Accepted risks' })).toBeVisible();
+			await detail
+				.getByRole('button', { name: /^End now/ })
+				.last()
+				.click();
+			await expect(detail.getByText(/at once\.$/)).toBeFocused();
+			allFindings.endAnswer = answers.databaseDown;
+			await detail.getByRole('button', { name: 'Confirm' }).click();
+			await expect(detail.getByRole('alert')).toBeVisible();
+			await expectState('the confirmation of End now');
+			for (const tab of ['', '/machines']) {
+				await page.goto(`/findings/CVE-1${tab}`);
+				await expect(detail.getByText(/^Back since/)).toHaveCount(2);
+				await expectState(`a CVE that is back${tab}`);
+			}
 			await page.goto('/findings/CVE-2/machines');
 			await expect(detail.getByText('Risk accepted')).toHaveCount(2);
 			await expectState('the Machines');
@@ -77,7 +95,12 @@ for (const theme of ['light', 'dark']) {
 			server.machines.reports.set(one.id, report());
 			server.machines.assessments.set(one.id, assessment());
 			server.machines.known.findings.set(one.id, {
-				high: { openssl: [finding('CVE-2', { accepted_risk: long })] }
+				high: {
+					openssl: [
+						finding('CVE-2', { accepted_risk: long }),
+						finding('CVE-1', { returned_risk: returned() })
+					]
+				}
 			});
 			for (const query of ['', '?findings=accepted']) {
 				await page.goto(`/machines/${one.id}/findings${query}`);

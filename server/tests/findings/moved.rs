@@ -4,12 +4,16 @@
 use serde_json::json;
 use uuid::Uuid;
 
+use super::accepted::{ACCEPTED_NOW, REASON, day};
+use super::accepted_ends::EVALUATION;
+use super::ended_by_person::ENDED_ENTRIES;
+use super::returned::RETURNED_NOW;
 use super::{FIXED, VULNERABLE, openssl};
 use crate::TestResult;
 use crate::pretend_data::{Data, ago, days};
 use crate::vulnerability_data::Site;
 use crate::vulnerability_data::matching::JOBS_LIMIT;
-use crate::vulnerability_data::reported::facts;
+use crate::vulnerability_data::reported::{Reporter, facts};
 
 /// As a join with the same hardware ID makes it. The last Machine asks about the first one.
 pub const ASK: &str = "UPDATE machines.machines SET possible_replacement_of = $1 WHERE id = $2";
@@ -21,11 +25,16 @@ impl Site {
     async fn continue_record(&mut self, old: Uuid, new: Uuid) -> TestResult {
         let ask = sqlx::query(ASK).bind(old).bind(new);
         ask.execute(&self.infra.database.pool).await?;
+        self.say_yes(old, new).await?;
+        self.wait_for_jobs(JOBS_LIMIT).await
+    }
+
+    async fn say_yes(&mut self, old: Uuid, new: Uuid) -> TestResult {
         let path = format!("/api/v1/machines/{new}/replacement");
         let body = json!({"machine_id": old.to_string()}).to_string();
         let answer = self.browser.send_json("POST", &path, &body).await?;
         assert_eq!(answer.status, 204, "{answer:?}");
-        self.wait_for_jobs(JOBS_LIMIT).await
+        Ok(())
     }
 }
 
@@ -54,6 +63,56 @@ async fn container_a_record_that_continues_is_evaluated_at_once() -> TestResult 
     }
     let changes = "openssl: nothing to open, outside_infra, CVE-2025-15467; openssl: open to fixed, outside_infra, CVE-2025-15467";
     assert_eq!(site.changes(old).await?, changes);
+    site.stop().await
+}
+
+/// No ends nothing. Yes ends each accepted risk of the old record at once, before the next evaluation, and the new Machine has none.
+#[tokio::test]
+async fn container_a_record_that_continues_ends_its_accepted_risks() -> TestResult {
+    let mut site = Site::start("accepted_moved", &Data::new(ago(days(1))?)?).await?;
+    assert_eq!(site.first_check().await?, "activated");
+    let all = site.open_ones(&["web-09", "web-09", "web-09"]).await?;
+    let ids: Vec<_> = all.iter().map(Reporter::machine).collect();
+    let [old, declined, new] = ids[..] else {
+        return Err("not three Machines".into());
+    };
+    // The second one stays accepted in each step, because it is another Machine.
+    assert_eq!(site.accept(ID, &ids).await?, 3);
+    let pool = site.infra.database.pool.clone();
+    let ask = sqlx::query(ASK).bind(old).bind(declined);
+    ask.execute(&pool).await?;
+    let (own, path) = (
+        site.infra.url.clone(),
+        format!("/api/v1/machines/{declined}/replacement"),
+    );
+    let no = site.browser.send("DELETE", &path, &[&own]).await?;
+    assert_eq!(no.status, 204, "{no:?}");
+    assert_eq!(site.infra.database.number(ACCEPTED_NOW).await?, 3);
+
+    sqlx::query(ASK).bind(old).bind(new).execute(&pool).await?;
+    // While something has the jobs, no evaluation runs after the answer.
+    let mut other = pool.begin().await?;
+    sqlx::query(EVALUATION)
+        .bind(old)
+        .execute(&mut *other)
+        .await?;
+    site.say_yes(old, new).await?;
+    let back = json!({"since": day(0)?, "cause": "record_continued"});
+    let row = site.row_on(ID, old).await?;
+    assert_eq!(
+        (&row["returned_risk"], &row["accepted_risk"]),
+        (&back, &json!(null))
+    );
+    other.commit().await?;
+    site.wait_for_jobs(JOBS_LIMIT).await?;
+    // The report of the new Agent has the same version, so the Finding stays and says why it is back.
+    assert_eq!(site.row_on(ID, old).await?["returned_risk"], back);
+    assert_eq!(site.infra.database.number(ACCEPTED_NOW).await?, 1);
+    assert_eq!(site.infra.database.number(RETURNED_NOW).await?, 1);
+    let row = site.row_on(ID, declined).await?;
+    assert_eq!(row["accepted_risk"]["reason"], REASON);
+    // Only the answer has an entry.
+    assert_eq!(site.infra.database.number(ENDED_ENTRIES).await?, 0);
     site.stop().await
 }
 

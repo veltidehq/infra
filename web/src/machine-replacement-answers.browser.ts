@@ -105,6 +105,24 @@ test('No moves the focus to the title also when the button did not have it, as i
 	await expect(title(page)).toBeFocused();
 });
 
+test('a person who goes on to another control before the answer to No stays there', async ({
+	page,
+	server
+}) => {
+	const { one } = await open(page, server);
+	const slow = hold((route) => route.fulfill({ status: 204 }));
+	server.machines.declineAnswer = slow.answer;
+	await no(page).click();
+	await expect.poll(() => server.machines.refusedReplacements).toEqual([one.id]);
+	const search = list(page).getByLabel('Find a name or system');
+	await search.focus();
+	server.machines.decline(one.id);
+	slow.release();
+	await isGone(page);
+	await expect(polite(page, KEPT)).toHaveCount(1);
+	await expect(search).toBeFocused();
+});
+
 test('the question is there for an old Machine in a conflict, and Yes ends the conflict', async ({
 	page,
 	server
@@ -163,11 +181,16 @@ for (const { name, button, sent } of answersOfAPerson) {
 			// Also after the next list, a person with a keyboard is where they were.
 			await letTimePass(page);
 			await expect(button(page)).toBeFocused();
+			// A screen reader says the sentence again only when the alert is a new element.
+			const first = await alert(page).elementHandle();
+			await button(page).click();
+			await expect.poll(() => first?.evaluate((one) => one.isConnected)).toBe(false);
+			await expect(alert(page)).toHaveCount(1);
 			server.machines.continueAnswer = server.machines.declineAnswer = undefined;
 			await button(page).click();
 			await isGone(page);
 			await expect(alert(page)).toHaveCount(0);
-			expect(sent(server)).toBe(2);
+			expect(sent(server)).toBe(3);
 		});
 	}
 
@@ -295,6 +318,9 @@ for (const { choice, line } of [
 			.getByRole('button', { name: 'Cancel' })
 			.locator('xpath=following-sibling::button')
 			.dispatchEvent('click');
+		// Without the confirmation, nothing would keep a second answer back.
+		await detail(page).getByRole('button', { name: 'Cancel' }).dispatchEvent('click');
+		await page.keyboard.press('Escape');
 		slowNo.release();
 		await expect(alert(page)).toHaveCount(2);
 		expect(ends()).toEqual([one.id]);

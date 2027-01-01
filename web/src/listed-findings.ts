@@ -1,6 +1,6 @@
 // Planted Findings of all Machines, and their rows and pages in the order of the real server, for the browser tests.
 import type { components } from '#lib/api/generated/schema.js';
-import { type Risk, risksOf } from './pretend-acceptance';
+import { type Returned, type Risk, newestReturned, risksOf } from './pretend-acceptance';
 
 type Schemas = components['schemas'];
 type Severity = Schemas['Severity'];
@@ -60,6 +60,8 @@ export interface Known {
 	old: string[];
 	/** The accepted risk by the name of each Machine that has one. */
 	accepted: Record<string, Risk>;
+	/** Why it is back, by the name of each Machine whose acceptance ended. */
+	returned: Record<string, Returned>;
 }
 
 export const known = (id: string, change: Partial<Known> = {}): Known => ({
@@ -82,6 +84,7 @@ export const known = (id: string, change: Partial<Known> = {}): Known => ({
 	restart: { needs: 'service_restart', services: ['nginx'], others: [], is_old_kernel: false },
 	old: ['3.0.13-0ubuntu3'],
 	accepted: {},
+	returned: {},
 	...change
 });
 
@@ -146,7 +149,8 @@ export function rowsOf(findings: Known[]): Vulnerability[] {
 			machine_count: machines.length,
 			fixes,
 			accepted_risk: risks[0] ?? null,
-			accepted_risk_count: risks.length
+			accepted_risk_count: risks.length,
+			...newestReturned(own)
 		};
 	});
 	const placeOf = (one: Vulnerability) =>

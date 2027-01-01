@@ -5,11 +5,12 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
-use super::accepted::{self, AcceptedRisk, Which};
+use super::accepted::{self, AcceptedRisk, Risk, Which};
 use super::confirmation::Confirmation;
 use super::finding::{Findings, Named};
 use super::fix::Fix;
 use super::groups::{Cursor, Group, MOST_ROWS, OfGroup, Shown, Wanted, groups, page};
+use super::returned::ReturnedRisk;
 use super::state::{FindingState, NOW};
 use crate::inventory::Restart;
 use crate::machines::Wait;
@@ -37,6 +38,7 @@ pub struct Finding<'a> {
     /// The ones that somebody knows.
     old_versions: BTreeSet<&'a str>,
     accepted_risk: Option<&'a AcceptedRisk>,
+    returned_risk: Option<&'a ReturnedRisk>,
 }
 
 #[derive(Serialize)]
@@ -136,10 +138,15 @@ impl<'a> Finding<'a> {
             id,
             finding,
             of_source,
-            accepted,
+            risk,
         }: Shown<'a>,
         wait: &Wait,
     ) -> Self {
+        let (accepted_risk, returned_risk) = match risk {
+            Some(Risk::Accepted(one)) => (Some(one), None),
+            Some(Risk::Returned(one)) => (None, Some(one)),
+            None => (None, None),
+        };
         // A package with two old versions in use is there two times.
         let packages: BTreeSet<_> = of_source.installed_of(finding).collect();
         Self {
@@ -157,7 +164,8 @@ impl<'a> Finding<'a> {
             removed_packages: of_source.removed_of(finding).collect(),
             restart: of_source.restart_of(finding),
             old_versions: of_source.old_versions_of(finding).collect(),
-            accepted_risk: accepted,
+            accepted_risk,
+            returned_risk,
         }
     }
 }
@@ -197,16 +205,16 @@ impl<'a> ShownGroup<'a> {
 /// `wait` is how far the Machine is with the 24 hours after a fix.
 pub fn groups_answer<'a>(
     findings: &'a Findings,
-    accepted: &'a accepted::OfMachine,
+    risks: &'a accepted::OfMachine,
     wanted: Wanted,
     wait: &Wait,
 ) -> Groups<'a> {
-    let groups = groups(findings, accepted, wanted).into_iter();
+    let groups = groups(findings, risks, wanted).into_iter();
     let which = Which::Accepted;
     let left_out = Wanted { states: NOW, which };
     let accepted_count = findings
         .iter()
-        .map(|(source, one)| one.shown(source, accepted, left_out).len());
+        .map(|(source, one)| one.shown(source, risks, left_out).len());
     let count = |state| {
         let all = findings.values().flat_map(|one| one.findings.values());
         all.filter(|one| one.state == state).count()

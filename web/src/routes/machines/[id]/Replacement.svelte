@@ -9,6 +9,7 @@
 		refusalOf
 	} from '#lib/api/client.js';
 	import { getMachineStatus } from '#lib/machines.svelte.js';
+	import { riskWords } from '#lib/risk-words.js';
 	import { getSessionStatus } from '#lib/session.svelte.js';
 	import QuestionText from '#lib/shell/QuestionText.svelte';
 	import { DETAIL_TITLE, focusTitle, isControlFocused } from '#lib/shell/titles.js';
@@ -38,6 +39,8 @@
 			words.continues(old.name),
 			// NOTE: only effects that are still to come.
 			...(old.revoked_at === null ? [words.revokes(old.name)] : []),
+			// Nobody knows here if the old Machine has one.
+			riskWords.endsWithNewAgent(old.name),
 			words.replacesFacts,
 			...(one.name === old.name ? [] : [words.renames(one.name)]),
 			words.ends(old.name)

@@ -64,6 +64,7 @@ export const finding = (id: string, change: Partial<Finding> = {}): Finding => (
 	restart: null,
 	old_versions: [],
 	accepted_risk: null,
+	returned_risk: null,
 	...change
 });
 

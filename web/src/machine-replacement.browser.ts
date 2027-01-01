@@ -95,6 +95,23 @@ test('the page names no revocation when the old Agent is revoked already', async
 	await expect(effects(page)).toHaveText(EFFECTS.filter((effect) => !/ is revoked /.test(effect)));
 });
 
+test('the page and the row ask also while the old Machine reports, and when the filter hides it', async ({
+	page,
+	server
+}) => {
+	const { old } = await open(page, server, { query: '?state=to-check' });
+	server.machines.all = server.machines.all.map((one) =>
+		one.id === old.id ? reportedAgo(old, 1) : one
+	);
+	await page.reload();
+	await expectSeen(says(page, QUESTION));
+	await expectSeen(says(page, REASON.replace('5 h ago', '1 h ago')));
+	await expectSeen(yes(page));
+	await expectSeen(no(page));
+	await expect(rows(page)).toHaveCount(1);
+	await expect(rows(page)).toContainText(QUESTION);
+});
+
 test('a question about a Machine that never reported has no time of a report', async ({
 	page,
 	server
@@ -165,6 +182,11 @@ test('the row has a question mark and the question, and only the new Machine is 
 	await expect(rows(page)).toContainText(['web-10', longest, 'web-02']);
 	await expect(rows(page).nth(1)).toContainText('Last report 1 h ago');
 	await expect(list(page).getByText(/^Is this the new/)).toHaveCount(1);
+	// The page has the room for the whole name.
+	await page.goto(`/machines/${one.id}`);
+	const whole = detail(page).getByText(`Is this the new ${longest}?`, { exact: true });
+	await expectSeen(whole);
+	await expect(whole).not.toHaveCSS('text-overflow', 'ellipsis');
 });
 
 test('without the right, the question is there and has no buttons', async ({ page, server }) => {

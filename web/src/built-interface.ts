@@ -38,7 +38,8 @@ export function historyEntry(
 	person: HistoryEntry['person'],
 	refusal: string | null = null,
 	is_limit_reached = false,
-	accepted_risk: HistoryEntry['accepted_risk'] = null
+	accepted_risk: HistoryEntry['accepted_risk'] = null,
+	longest_months: HistoryEntry['longest_months'] = null
 ): HistoryEntry {
 	const id = `019b5000-0000-7000-8000-${time.replace(/\D/g, '').slice(0, 12)}`;
 	const result = refusal === null ? 'done' : 'refused';
@@ -50,7 +51,8 @@ export function historyEntry(
 		result,
 		refusal,
 		is_limit_reached,
-		accepted_risk
+		accepted_risk,
+		longest_months
 	};
 }
 
@@ -233,11 +235,16 @@ export class Server {
 				return this.#history(route, session);
 			case 'GET /api/v1/vulnerability-data':
 				return this.data.handle(route, session);
+			case 'GET /api/v1/settings/accepted-risks':
+			case 'PUT /api/v1/settings/accepted-risks':
+				return this.allFindings.settings.handle(route, session);
 			case 'GET /api/v1/machines':
 				return this.machines.handle(route, session);
 			default:
 				if (/^GET \/api\/v1\/(findings|vulnerabilities)\//.test(operation))
 					return this.allFindings.handle(route, session);
+				if (operation.startsWith('DELETE /api/v1/vulnerabilities/'))
+					return this.allFindings.end(route, session);
 				if (operation.endsWith('/acceptances')) return this.allFindings.accept(route, session);
 				if (operation.endsWith('/replacement')) return this.machines.decide(route, session);
 				if (operation.startsWith('DELETE /api/v1/machines/'))

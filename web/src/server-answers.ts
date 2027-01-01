@@ -24,6 +24,11 @@ const DESCRIPTION = 'GET /api/v1/vulnerabilities/{id}/description';
 const AFFECTED = 'GET /api/v1/vulnerabilities/{id}/machines';
 const CHANGES_OF_ONE = 'GET /api/v1/vulnerabilities/{id}/changes';
 const ACCEPT = 'POST /api/v1/vulnerabilities/{id}/acceptances';
+const END = 'DELETE /api/v1/vulnerabilities/{id}/acceptances/{acceptance}';
+const RISK_SETTINGS = 'GET /api/v1/settings/accepted-risks';
+const CHANGE_LIMIT = 'PUT /api/v1/settings/accepted-risks';
+/** What only an accepted risk needs. */
+const RISKS = [ACCEPT, END, RISK_SETTINGS, CHANGE_LIMIT];
 /** What the tabs of one CVE ask for. */
 const ONE = [VULNERABILITY, DESCRIPTION, AFFECTED, CHANGES_OF_ONE];
 /** What the page Findings asks for. The badge asks for the first one. */
@@ -61,6 +66,9 @@ export const done = {
 	[AFFECTED]: 200,
 	[CHANGES_OF_ONE]: 200,
 	[ACCEPT]: 200,
+	[END]: 204,
+	[RISK_SETTINGS]: 200,
+	[CHANGE_LIMIT]: 204,
 	[REVOKE]: 204,
 	[REMOVE]: 204,
 	[YES]: 204,
@@ -84,7 +92,7 @@ export const refusals = {
 			...BROWSE,
 			...TABS,
 			...CHANGES,
-			ACCEPT
+			...RISKS
 		]
 	},
 	signedOut: {
@@ -92,24 +100,25 @@ export const refusals = {
 		code: 'signed_out',
 		from: [
 			...[SESSION, SIGN_OUT, HISTORY, DATA, ...JOINING, MACHINES],
-			...[...BROWSE, ...TABS, ...CHANGES, ACCEPT]
+			...[...BROWSE, ...TABS, ...CHANGES, ...RISKS]
 		]
 	},
 	signInRefused: { status: 401, code: 'sign_in_refused', from: [SIGN_IN] },
 	tooManyAttempts: { status: 429, code: 'too_many_attempts', from: [SIGN_IN] },
-	wrongOrigin: { status: 403, code: 'wrong_origin', from: [SIGN_IN, ACCEPT] },
+	wrongOrigin: { status: 403, code: 'wrong_origin', from: [SIGN_IN, ACCEPT, CHANGE_LIMIT] },
 	invalidRequest: {
 		status: 400,
 		code: 'invalid_request',
-		from: [SIGN_IN, HISTORY, CREATE_PROOF, CHANGES_OF_ONE]
+		from: [SIGN_IN, HISTORY, CREATE_PROOF, CHANGES_OF_ONE, CHANGE_LIMIT]
 	},
 	forbidden: {
 		status: 403,
 		code: 'forbidden',
-		from: [DATA, ...JOINING, MACHINES, ...BROWSE, ...TABS, ...CHANGES, ACCEPT]
+		from: [DATA, ...JOINING, MACHINES, ...BROWSE, ...TABS, ...CHANGES, ...RISKS]
 	},
 	invalidFilter: { status: 400, code: 'invalid_request', from: [BY_VULNERABILITY, BY_MACHINE] },
 	noVulnerability: { status: 404, code: 'not_found', from: [...ONE, ACCEPT] },
+	noAcceptance: { status: 404, code: 'not_found', from: [END] },
 	noMachine: { status: 404, code: 'not_found', from: [...TABS, ...CHANGES] },
 	notOpen: { status: 409, code: 'replacement_not_open', from: [YES] },
 	signInTooOld: { status: 403, code: 'sign_in_too_old', from: [CREATE_PROOF, WITHDRAW_PROOF] },

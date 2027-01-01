@@ -5,6 +5,7 @@
 	import type { AffectedMachine } from '#lib/api/client.js';
 	import { findingWords, systemInWords } from '#lib/finding-words.js';
 	import { restartInWords, restartWords } from '#lib/restart-words.js';
+	import { returnedInWords } from '#lib/risk-words.js';
 	import Icon from '#lib/shell/Icon.svelte';
 	import RiskText from '#lib/shell/RiskText.svelte';
 	import StatusChip from '#lib/shell/StatusChip.svelte';
@@ -134,6 +135,11 @@
 						{#if row.accepted_risk}
 							<span class="mt-1.5 flex flex-wrap items-center gap-1.5 text-meta text-text-2">
 								<RiskText risk={row.accepted_risk} />
+							</span>
+						{/if}
+						{#if row.returned_risk}
+							<span class="mt-1.5 block text-meta text-text-2">
+								{returnedInWords(row.returned_risk)}
 							</span>
 						{/if}
 					</td>

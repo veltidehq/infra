@@ -30,7 +30,8 @@ const entry = {
 	result: 'done',
 	refusal: null,
 	is_limit_reached: false,
-	accepted_risk: null
+	accepted_risk: null,
+	longest_months: null
 };
 const accepted_risk = {
 	vulnerability_id: 'CVE-1',
@@ -46,6 +47,8 @@ test.each([
 	['a change', pageWith({})],
 	['a refusal', pageWith({ result: 'refused', refusal: 'a_later_code', is_limit_reached: true })],
 	['an accepted risk', pageWith({ action: 'risk_accepted', accepted_risk })],
+	['the end of one', pageWith({ action: 'risk_ended', accepted_risk })],
+	['a new limit', pageWith({ action: 'acceptance_limit_changed', longest_months: 3 })],
 	['a cursor', { ...pageWith({}), next_cursor: entry.id }],
 	['no entry', { history_entries: [], next_cursor: null }]
 ])('the page takes %s', async (_, answer) => {
@@ -65,6 +68,10 @@ test.each([
 	['accepted_risk that is absent', pageWith({ accepted_risk: undefined })],
 	['accepted_risk without its action', pageWith({ accepted_risk })],
 	['action without its accepted_risk', pageWith({ action: 'risk_accepted' })],
+	['end without its accepted_risk', pageWith({ action: 'risk_ended' })],
+	['limit without its number', pageWith({ action: 'acceptance_limit_changed' })],
+	['number without its limit', pageWith({ longest_months: 3 })],
+	['longest_months that is absent', pageWith({ longest_months: undefined })],
 	[
 		'end of an accepted risk',
 		pageWith({

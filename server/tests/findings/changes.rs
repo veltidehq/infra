@@ -58,7 +58,7 @@ async fn container_each_group_of_findings_has_its_date_and_one_change() -> TestR
     let mut expected = json!({"id": "CVE-2025-15467", "severity": "medium", "score": 9.8, "is_exploited": false,
         "fix": "not_in_sources", "state": "open", "packages": [named("libssl3t64"), named("openssl")],
         "restart": null, "old_versions": [], "came_back": false, "confirmation": null, "closed_by": null, "removed_packages": [],
-        "accepted_risk": null});
+        "accepted_risk": null, "returned_risk": null});
     expected["since"] = finding["since"].clone();
     assert_eq!(*finding, expected);
     let first = "openssl: nothing to open, outside_infra, CVE-2025-15467";

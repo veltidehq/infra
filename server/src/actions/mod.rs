@@ -41,10 +41,14 @@ async fn close_findings(
     machine: Uuid,
 ) -> Result<(), Error> {
     let closed = findings::close(transaction, machine).await;
-    closed.map_err(|error| match error {
+    closed.map_err(of_findings)
+}
+
+fn of_findings(error: findings::Error) -> Error {
+    match error {
         findings::Error::Database(cause) => Error::Database(cause),
         other => Error::Database(other.to_string()),
-    })
+    }
 }
 
 async fn save_removal(pool: &PgPool, person: Person, id: Uuid) -> Result<(), Error> {
@@ -99,6 +103,8 @@ async fn save_takeover(
     inventory::move_report(&mut transaction, jobs, new, old).await?;
     if machines::continue_record(&mut transaction, new, old).await? == Question::Open {
         close_findings(&mut transaction, new).await?;
+        let ended = findings::end_for_new_agent(&mut transaction, old).await;
+        ended.map_err(of_findings)?;
         let (action, outcome) = (Action::RecordContinued, Outcome::DoneToMachine(old));
         let entry = history::record(&mut transaction, action, person, outcome);
         entry.await.map_err(Error::from)?;

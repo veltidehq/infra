@@ -102,7 +102,7 @@ async fn shake_hands_with<S: AsyncRead + AsyncWrite + Unpin>(
 
 #[tokio::test]
 async fn no_log_and_no_answer_has_a_part_of_a_join() {
-    let (request, secrets) = join_request();
+    let (request, mut secrets) = join_request();
     let authority = authority();
     let certificate = CertificateDer::from_pem_slice(authority.pem().as_bytes()).unwrap();
     let pool = PgPool::connect_lazy("postgres://infra@127.0.0.1:1/infra").unwrap();
@@ -111,6 +111,9 @@ async fn no_log_and_no_answer_has_a_part_of_a_join() {
     unreadable["protocol_version"] = json!("1");
     let mut other_name = good.clone();
     other_name["name"] = json!("web 01");
+    let mut wrong_hardware = good.clone();
+    wrong_hardware["hardware_id"] = json!("4c4c4544-no-hardware-id");
+    secrets.push("4c4c4544-no-hardware-id".to_owned());
     let join = format!("POST {JOIN_PATH} HTTP/1.1");
     let proof = &request.proof;
     // Not a join, so nothing reads the proof in its address, its header and its body.
@@ -126,6 +129,7 @@ async fn no_log_and_no_answer_has_a_part_of_a_join() {
             (&join, &good, 503, "not_ready"),
             (&join, &unreadable, 400, "invalid_request"),
             (&join, &other_name, 400, "invalid_request"),
+            (&join, &wrong_hardware, 400, "invalid_request"),
             (&elsewhere, &good, 401, "certificate_required"),
         ] {
             let answer = ask_with(&address, &certificate, head, &body.to_string()).await;

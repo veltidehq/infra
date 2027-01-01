@@ -29,7 +29,7 @@ fn of(version: &str) -> Value {
 }
 
 impl Site {
-    async fn new_data(&mut self, data: &Data) -> TestResult {
+    pub async fn new_data(&mut self, data: &Data) -> TestResult {
         self.source.publish(data);
         assert_eq!(self.next_check().await?, "activated");
         self.wait_for_jobs(JOBS_LIMIT).await

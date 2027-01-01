@@ -297,6 +297,10 @@ async fn container_no_keeps_both_machines_and_infra_does_not_ask_again() -> Test
     for agent in [&old, &new] {
         assert_eq!(site.question(agent).await?, None);
     }
+    // The answer was only about these two. The next installation asks about the newest one.
+    let hardware = site.infra.database.text(HARDWARE).await?;
+    let next = site.join_on("web-09", Some(&hardware)).await?;
+    assert_eq!(site.question(&next).await?, Some(new.machine_id));
     site.stop().await
 }
 
@@ -327,6 +331,8 @@ async fn container_the_same_answer_again_changes_nothing() -> TestResult {
 async fn container_two_new_installations_continue_one_record() -> TestResult {
     let mut site = Site::start("two_installations").await?;
     let (first, second) = site.reinstalled("web-09").await?;
+    // Its question is not there during the conflict, and comes back with the third Agent.
+    site.make_conflict(&second).await?;
     let hardware = site.infra.database.text(HARDWARE).await?;
     let third = site.join_on("web-09", Some(&hardware)).await?;
     assert_eq!(site.question(&third).await?, Some(second.machine_id));
@@ -351,7 +357,8 @@ async fn container_two_new_installations_continue_one_record() -> TestResult {
     site.assert_works(&third, "after both").await?;
     assert_eq!(site.reports_of(&first).await?, 1);
     assert_eq!(site.entries_of(&first).await?, [JOINED, CONTINUED]);
-    assert_eq!(site.entries_of(&second).await?, [JOINED, CONTINUED]);
+    let expected = [JOINED, CONFLICT, CONTINUED];
+    assert_eq!(site.entries_of(&second).await?, expected);
     assert_eq!(site.entries_of(&third).await?, [JOINED]);
     site.stop().await
 }
@@ -379,5 +386,25 @@ async fn container_a_question_about_the_extra_record_goes_on_with_the_old_one() 
     site.assert_works(&third, "after both").await?;
     let expected = [JOINED, CONTINUED, CONTINUED];
     assert_eq!(site.entries_of(&first).await?, expected);
+    site.stop().await
+}
+
+/// Two new installations with other names ask about the same old Machine.
+#[tokio::test]
+async fn container_yes_is_no_answer_to_another_question_about_the_same_machine() -> TestResult {
+    let mut site = Site::start("two_questions").await?;
+    let hardware = hardware();
+    let same = Some(hardware.as_str());
+    let old = site.join_on("web-09", same).await?;
+    let first = site.join_on("db-01", same).await?;
+    let second = site.join_on("web-09", same).await?;
+    for new in [&first, &second] {
+        assert_eq!(site.question(new).await?, Some(old.machine_id));
+    }
+    site.continue_record(&first, &old).await?;
+    assert_eq!(site.question(&second).await?, Some(old.machine_id));
+    site.continue_record(&second, &old).await?;
+    assert_eq!(site.listed_ids().await?, [old.machine_id]);
+    site.assert_works(&second, "after both").await?;
     site.stop().await
 }

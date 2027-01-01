@@ -14,6 +14,7 @@
 	import { Button } from '#lib/ui/button/index.js';
 	import { vulnerabilityWords as words } from '#lib/vulnerability-words.js';
 	import { queryOf, readFilter } from '../filter';
+	import Acceptances from './Acceptances.svelte';
 	import Description from './Description.svelte';
 	import Failure from './Failure.svelte';
 	import FirstMachines from './FirstMachines.svelte';
@@ -81,6 +82,9 @@
 					<Button variant="secondary" class="mt-5" onclick={openForm}>
 						{riskWords.form.title}
 					</Button>
+				{/if}
+				{#if one.acceptances.length}
+					<Acceptances {id} acceptances={one.acceptances} askAgain={affected.renew} />
 				{/if}
 				<h3 id="vendors" class="mt-7 text-cell-heading">{words.vendors}</h3>
 				{#if one.vendors.length}

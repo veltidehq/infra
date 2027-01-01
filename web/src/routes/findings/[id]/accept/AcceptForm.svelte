@@ -8,15 +8,19 @@
 	import { text } from '#lib/text.js';
 	import { Button } from '#lib/ui/button/index.js';
 	import { ignoreHeldEnter } from '../../../settings/joining/held-enter';
-	import { type Answers, type Field, type Problem, daysFrom, firstProblem } from './answers';
+	import { type Answers, type Field, type Problem, firstDay, firstProblem } from './answers';
 
 	interface Props {
 		/** Each one has a Finding without an accepted risk. One that has it no more leaves this list. */
 		machines: AffectedMachine[];
+		/** The last end date that Infra permits, by its own clock. */
+		last: string;
+		isExploited: boolean;
+		/** After "wrong day", `last` is the newest one. */
 		send: (machines: string[], until: string, reason: string) => Promise<'wrong day' | undefined>;
 		oncancel: () => void;
 	}
-	let { machines, send, oncancel }: Props = $props();
+	let { machines, last, isExploited, send, oncancel }: Props = $props();
 	const words = riskWords.form;
 	const id = $props.id();
 	let where = $state<Answers['where']>();
@@ -32,7 +36,6 @@
 	let refusedDay = $state<string>();
 	let form = $state<HTMLFormElement>();
 
-	const days = $derived(daysFrom(now));
 	/** NOTE: only from the start. When one is left later, the person possibly chose another one. */
 	const isOnlyOne = untrack(() => machines.length === 1);
 	const only = $derived(isOnlyOne ? machines[0] : undefined);
@@ -43,10 +46,10 @@
 	});
 	const problem = $derived.by<Problem | undefined>(() => {
 		const answers = { where: only ? 'all' : where, chosen, until, reason } as const;
-		const found = firstProblem(answers, now);
+		const found = firstProblem(answers, now, last);
 		const isDayNext = !found || found.field === 'reason';
 		if (isDayNext && refusedDay && refusedDay === until)
-			return { field: 'until', words: words.problems.wrongDay(days.last) };
+			return { field: 'until', words: words.problems.wrongDay(last) };
 		return found;
 	});
 	const shown = $derived(problem?.field === pressed ? problem : undefined);
@@ -165,13 +168,13 @@
 	{/if}
 
 	<label for="{id}-until" class="mt-6 block text-label leading-normal">
-		{words.until(days.last)}
+		{words.until(last)}
 	</label>
 	<input
 		id="{id}-until"
 		type="date"
-		min={days.first}
-		max={days.last}
+		min={firstDay(now)}
+		max={last}
 		bind:value={until}
 		onkeydown={ignoreHeldEnter}
 		data-field="until"
@@ -192,7 +195,7 @@
 		class={['py-2', fieldClass]}></textarea>
 	{@render message('reason')}
 
-	<p class="mt-6 text-text-2">{words.earlier}</p>
+	<p class="mt-6 text-text-2">{words.earlier(isExploited)}</p>
 	<!-- What the button still needs, before anybody presses it. -->
 	{#if problem}<p id="{id}-needs" class="mt-6 text-second-line text-text-2">{problem.words}</p>{/if}
 	<div class={['flex flex-wrap gap-3', problem ? 'mt-3' : 'mt-6']}>

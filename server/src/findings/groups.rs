@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::Error;
-use super::accepted::{self, AcceptedRisk, Which};
+use super::accepted::{self, Risk, Which};
 use super::finding::{Finding, Findings, OfSource};
 use super::state::FindingState;
 use crate::vulndata::{Severity, is_id};
@@ -35,7 +35,7 @@ pub struct Shown<'a> {
     pub finding: &'a Finding,
     pub of_source: &'a OfSource,
     /// `None` also for one that ended.
-    pub accepted: Option<&'a AcceptedRisk>,
+    pub risk: Option<&'a Risk>,
 }
 
 /// Which Findings of a Machine a page shows.
@@ -52,7 +52,7 @@ impl Wanted {
     }
 
     fn takes(self, one: &Shown) -> bool {
-        let is_accepted = one.accepted.is_some();
+        let is_accepted = matches!(one.risk, Some(Risk::Accepted(_)));
         self.states.contains(&one.finding.state)
             && match self.which {
                 Which::All => true,
@@ -90,19 +90,19 @@ impl Group {
 }
 
 impl OfSource {
-    /// The Findings that a page wants: the highest severity first, and then the IDs. `accepted` has the risks of all sources.
+    /// The Findings that a page wants: the highest severity first, and then the IDs. `risks` has the ones of all sources.
     pub fn shown<'a>(
         &'a self,
         source: &str,
-        accepted: &'a accepted::OfMachine,
+        risks: &'a accepted::OfMachine,
         wanted: Wanted,
     ) -> Vec<Shown<'a>> {
-        let accepted = accepted.get(source);
+        let risks = risks.get(source);
         let shown = self.findings.iter().map(|(id, finding)| Shown {
             id,
             finding,
             of_source: self,
-            accepted: accepted
+            risk: risks
                 .and_then(|all| all.get(id))
                 .filter(|_| !finding.state.has_ended()),
         });
@@ -115,12 +115,12 @@ impl OfSource {
 /// Each group that has a Finding that the page wants.
 pub fn groups<'a>(
     findings: &'a Findings,
-    accepted: &'a accepted::OfMachine,
+    risks: &'a accepted::OfMachine,
     wanted: Wanted,
 ) -> Vec<OfGroup<'a>> {
     let mut groups: BTreeMap<Group, BTreeMap<&str, Vec<Shown>>> = BTreeMap::new();
     for (source, of_source) in findings {
-        for one in of_source.shown(source, accepted, wanted) {
+        for one in of_source.shown(source, risks, wanted) {
             let packages = groups.entry(Group::of(one.finding)).or_default();
             packages.entry(source).or_default().push(one);
         }

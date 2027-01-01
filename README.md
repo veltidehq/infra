@@ -121,7 +121,7 @@ The Agent is the systemd service `infra-agent`. It connects to Infra and asks fo
 
 Install the package on the Machine, and run a new command as in [Joining](#joining). When Infra has a Machine with the same hardware ID, the new one is in the group To check, and its page asks, for example, "Is this the new web-09?". A person who can manage Machines answers there. Nobody has to do something on the Machine after that.
 
-- **Yes, continue its record:** the old record keeps its ID, the date of its join and its History. It gets the new Agent, the last report and the host name of the new Machine. The old Agent is revoked at once and for good, and the extra record ends. There is no way back.
+- **Yes, continue its record:** the old record keeps its ID, the date of its join and its History. It gets the new Agent, the last report and the host name of the new Machine. The old Agent is revoked at once and for good, its [accepted risks](#accepted-risks) end, and the extra record ends. There is no way back.
 - **No, it is a new Machine:** both stay, and Infra does not ask again about this one.
 - **Until somebody answers,** the new Agent reports as each other one, and the old Machine and its Agent work as before. The question goes away when somebody removes the old Machine or revokes the new Agent, and when two Agents use the new identity.
 - **Answer Yes only when somebody installed or joined the Machine again.** The hardware ID comes from the Machine, so it proves nothing: a person with a proof to join can send the ID of another Machine. A Machine that still runs with the old Agent loses its access.
@@ -304,9 +304,13 @@ A person who decides to live with a CVE for some time opens it and presses "Acce
 
 - **What it covers:** each Finding of the CVE that is open or needs a restart on the chosen Machines at this moment. The same CVE on a Machine that gets it later, or in another source package of the same Machine, is a new Finding in the Main List.
 - **What changes:** the Findings leave the Main List, "Needs attention", "Restart needed", the badge and the count of the Machine. They keep their state, and they have the chip "Risk accepted". A line below each of these lists always says how many it leaves out, and "Show them" opens exactly these, with the person, the reason and the end date. For a Machine, they are below "Accepted".
-- **The end date** is a day in UTC, from tomorrow to the same day of the next year. From the first moment of this day on, the Findings are in the Main List again.
-- **An earlier end:** the acceptance of a Finding ends with it, also when somebody removes the Machine. When the Finding comes back, it is in the Main List. A CVE that becomes actively exploited or gets a higher severity stays accepted in this version, and nobody can end an acceptance by hand.
-- **The History** has one entry for each Machine, with the person, the CVE, the reason and the end date. The reason stays there, so write no secret in it.
+- **The end date** is a day in UTC, from tomorrow to the last day that the longest time permits. From the first moment of this day on, the Findings are in the Main List again.
+- **The longest time** is 12 months at first. An Administrator changes it in Settings, Actions, to a whole number of months from 1 to 24. It applies to new acceptances, and the ones that are there keep their end date. In a month without this day, the last day of the month counts.
+- **An earlier end:** an acceptance also ends when new data says that the CVE is actively exploited now, when its severity increases, and when the record of the Machine continues with a new Agent. Each Machine counts for itself, because the severity comes from its vendor. A higher CVSS score alone ends nothing, and a CVE that was exploited at the acceptance stays accepted.
+- **End now:** the Overview of the CVE has each decision with its person, reason, end date and number of Machines. "End now" ends the decision on all these Machines at once.
+- **"Back since 31 Jan: the accepted time ended."** A Finding that is back says since when, in UTC, and why: in the list, on the page of the CVE and on the page of the Machine. This stays until the Finding ends or somebody accepts it again. Of several reasons, a row has the newest one with its number of Machines.
+- **The end with the Finding:** the acceptance of a Finding that is Fixed or Closed ends with it, also when somebody removes the Machine. When the Finding opens again, it is in the Main List and has no "Back since".
+- **The History** has one entry for each Machine, with the person, the CVE, the reason and the end date, for each new acceptance and for each one that a person ended. The reason stays there, so write no secret in it. An end by Infra has no entry, because the Finding says why. A new longest time has an entry with its number.
 
 ### One CVE
 
@@ -320,7 +324,7 @@ The page of a CVE has three tabs, each with its own address.
 
 ### The History
 
-The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, each new and each withdrawn proof to join, each Machine that joined, each revoked Agent, each removed Machine, each identity that two Agents use, each accepted risk with one entry for each Machine, each answer about a Machine that was possibly installed again, and the start of the Server that makes its certificate authority. So has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
+The page History shows who changed what, the newest entry first. Each sign-in, sign-out and new password has an entry, each new and each withdrawn proof to join, each Machine that joined, each revoked Agent, each removed Machine, each identity that two Agents use, each accepted risk and each one that a person ended with one entry for each Machine, each new longest time for an accepted risk, each answer about a Machine that was possibly installed again, and the start of the Server that makes its certificate authority. So has each request to change something that Infra refused. Infra saves a change and its entry together, or neither of them. PostgreSQL refuses to change or delete an entry.
 
 What the History does not show:
 

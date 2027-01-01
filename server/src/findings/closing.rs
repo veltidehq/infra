@@ -4,7 +4,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::Error;
-use super::accepted::end_with_findings;
+use super::acceptance_ends::end_in_evaluation;
 use super::changed::changes;
 use super::finding::{Finding, Findings, OfSource, Place};
 use super::lists::{Digest, Lists, id_in};
@@ -33,7 +33,7 @@ pub async fn close(
         data_version: None,
     };
     save_changes(transaction, machine, &changes, because, id_of).await?;
-    end_with_findings(transaction, machine, &[&closed]).await?;
+    end_in_evaluation(transaction, machine, &[&earlier, &closed]).await?;
     Ok(inventory::forget_evaluated(transaction, machine).await?)
 }
 

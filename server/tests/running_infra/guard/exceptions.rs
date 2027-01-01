@@ -208,8 +208,8 @@ pub const EXCEPTIONS: [Exception; 35] = [
     Exception {
         table: "findings.accepted_findings",
         change: "UPDATE",
-        columns: &["ended_at"],
-        reason: "the end of an acceptance with its Finding in an evaluation, whose change has a row of its own",
+        columns: &["ended_at", "returned_at", "returned_by"],
+        reason: "the end of an acceptance in an evaluation: with its Finding, or because it got worse, and the change has a row of its own",
     },
     Exception {
         table: "findings.evaluations",

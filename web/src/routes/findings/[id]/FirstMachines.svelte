@@ -5,7 +5,7 @@
 	import type { AffectedMachine, VulnerabilityMachines } from '#lib/api/client.js';
 	import { findingWords, systemInWords } from '#lib/finding-words.js';
 	import { restartInWords } from '#lib/restart-words.js';
-	import { riskWords } from '#lib/risk-words.js';
+	import { returnedInWords, riskWords } from '#lib/risk-words.js';
 	import Segmented from '#lib/shell/Segmented.svelte';
 	import StatusChip from '#lib/shell/StatusChip.svelte';
 	import { chipInWords, hasEnded } from '#lib/state-words.js';
@@ -80,6 +80,8 @@
 					</p>
 					{#if one.accepted_risk}
 						<p class="mt-1.5"><StatusChip icon="flag" words={riskWords.chip} /></p>
+					{:else if one.returned_risk}
+						<p class="mt-1 text-second-line text-text-2">{returnedInWords(one.returned_risk)}</p>
 					{/if}
 					<p class="mt-1 text-second-line text-text-2">
 						{#if system !== null && release !== null}{systemInWords(system, release)} ·{/if}

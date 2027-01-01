@@ -12,6 +12,7 @@ import {
 	isVulnerabilityDetail,
 	isVulnerabilityMachines
 } from './finding-checks';
+import { isAcceptance, isRiskSettings } from './risk-checks';
 
 const installed = { name: 'openssl', version: '3.0-1', architecture: 'amd64' };
 const finding = {
@@ -29,7 +30,8 @@ const finding = {
 	removed_packages: [],
 	restart: null,
 	old_versions: [],
-	accepted_risk: null as object | null
+	accepted_risk: null as object | null,
+	returned_risk: null as object | null
 };
 const restart = {
 	needs: 'service_restart',
@@ -235,7 +237,9 @@ const vulnerability = {
 	machine_count: 1,
 	fixes,
 	accepted_risk: null as object | null,
-	accepted_risk_count: 0
+	accepted_risk_count: 0,
+	returned_risk: null as object | null,
+	returned_machine_count: 0
 };
 const row = { source_package: 'openssl', vulnerability, many: null };
 const many = { ...row, vulnerability: null, many: { count: 11, machine_count: 2, fixes } };
@@ -269,7 +273,9 @@ test('each good answer about all Machines is taken', () => {
 	expect(isFindingsByVulnerability(ofRows(row, many))).toBe(true);
 	expect(isFindingsByVulnerability({ ...list, groups: [] })).toBe(true);
 	expect(isFindingsByMachine({ ...list, rows: [machine] })).toBe(true);
-	expect(isVulnerabilityDetail({ ...vulnerability, states, vendors: [vendor] })).toBe(true);
+	expect(
+		isVulnerabilityDetail({ ...vulnerability, acceptances: [], states, vendors: [vendor] })
+	).toBe(true);
 });
 
 test('a wrong part of an answer about all Machines is refused', () => {
@@ -294,7 +300,9 @@ test('a wrong part of an answer about all Machines is refused', () => {
 		expect(isFindingsByVulnerability(ofRows(wrong)), JSON.stringify(wrong)).toBe(false);
 	expect(isFindingsByMachine({ ...list, rows: [{ ...machine, system: 1 }] })).toBe(false);
 	for (const vendors of [undefined, [{ ...vendor, vendor: 'suse' }]])
-		expect(isVulnerabilityDetail({ ...vulnerability, states, vendors })).toBe(false);
+		expect(isVulnerabilityDetail({ ...vulnerability, acceptances: [], states, vendors })).toBe(
+			false
+		);
 	for (const wrong of [undefined, { ...states, fixed: undefined }])
 		expect(isVulnerabilityDetail({ ...vulnerability, states: wrong, vendors: [] })).toBe(false);
 	expect(isFindingsByMachine({ ...list, rows: [{ ...machine, is_removed: null }] })).toBe(false);
@@ -317,7 +325,8 @@ const affected = {
 	offered_versions: ['3.0-2'],
 	restart: null,
 	old_versions: [],
-	accepted_risk: null as object | null
+	accepted_risk: null as object | null,
+	returned_risk: null as object | null
 };
 const change = {
 	id: 'b',
@@ -435,4 +444,39 @@ test('an accepted risk belongs to a Finding of now, and a missing one is no answ
 	const without = { ...row, vulnerability: { ...accepted, accepted_risk_count: undefined } };
 	expect(isFindingsByVulnerability(ofRows(without))).toBe(false);
 	expect(isMachineFindings({ ...counts, accepted_count: undefined, groups: [] })).toBe(false);
+});
+
+test('a Finding that is back has its day and its reason, and is not accepted', () => {
+	const page = (one: object) => ({ findings: [one], next_cursor: null });
+	const back = { since: '2027-01-31', cause: 'time' };
+	for (const cause of ['exploited', 'severity', 'person', 'record_continued', 'time'])
+		expect(isFindingPage(page({ ...finding, returned_risk: { ...back, cause } }))).toBe(true);
+	for (const returned_risk of [
+		undefined,
+		{ ...back, cause: 'somebody' },
+		{ ...back, since: '2027-02-31' },
+		{ since: '2027-01-31' }
+	])
+		expect(isFindingPage(page({ ...finding, returned_risk }))).toBe(false);
+	expect(isFindingPage(page({ ...fixed, returned_risk: back }))).toBe(false);
+	const both = { accepted_risk: risk, returned_risk: back };
+	expect(isFindingPage(page({ ...finding, ...both }))).toBe(false);
+	expect(isVulnerabilityMachines({ machines: [{ ...affected, returned_risk: back }] })).toBe(true);
+	// On different Machines, a row has both.
+	const mixed = { ...vulnerability, ...both, accepted_risk_count: 1, returned_machine_count: 2 };
+	expect(isFindingsByVulnerability(ofRows({ ...row, vulnerability: mixed }))).toBe(true);
+	const without = { ...mixed, returned_machine_count: undefined };
+	expect(isFindingsByVulnerability(ofRows({ ...row, vulnerability: without }))).toBe(false);
+});
+
+test('a decision and the longest time have all their parts', () => {
+	const decision = { id: 'a', ...risk, machine_count: 2 };
+	expect(isAcceptance(decision)).toBe(true);
+	for (const change of [{ id: undefined }, { machine_count: undefined }, { until: 'soon' }])
+		expect(isAcceptance({ ...decision, ...change }), JSON.stringify(change)).toBe(false);
+	expect(isAcceptance(null)).toBe(false);
+	const settings = { longest_months: 12, last_day: '2027-12-31' };
+	expect(isRiskSettings(settings)).toBe(true);
+	for (const change of [{ longest_months: 1.5 }, { longest_months: '3' }, { last_day: null }])
+		expect(isRiskSettings({ ...settings, ...change }), JSON.stringify(change)).toBe(false);
 });

@@ -70,6 +70,7 @@ test('Joining is above Personal in Settings, and opens its panel', async ({ page
 	await expect(list(page).getByRole('link')).toHaveText([
 		/^\s*Joining/,
 		/^\s*Vulnerability Data/,
+		/^\s*Actions/,
 		/^\s*Personal/
 	]);
 	// The address /settings still opens Personal.
@@ -278,6 +279,7 @@ test('without the Role administrator, Settings has no row Joining and its addres
 	await expect(list(page).getByRole('link')).toHaveText([
 		/^\s*Joining/,
 		/^\s*Vulnerability Data/,
+		/^\s*Actions/,
 		/^\s*Personal/
 	]);
 
@@ -310,6 +312,7 @@ test('without an answer about the session, Settings keeps the row Joining and it
 	await expect(list(page).getByRole('link')).toHaveText([
 		/^\s*Joining/,
 		/^\s*Vulnerability Data/,
+		/^\s*Actions/,
 		/^\s*Personal/
 	]);
 	await expect(page.getByRole('heading', { name: 'This page does not exist.' })).toHaveCount(0);
@@ -328,6 +331,7 @@ test('below 1024px the panel is one column with Back', async ({ page, server }) 
 	await expect(list(page).getByRole('link')).toHaveText([
 		/^\s*Joining/,
 		/^\s*Vulnerability Data/,
+		/^\s*Actions/,
 		/^\s*Personal/
 	]);
 	await expect(detail(page)).toBeHidden();

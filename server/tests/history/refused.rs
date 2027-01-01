@@ -33,7 +33,7 @@ fn entry(action: &str, code: &str) -> String {
 
 #[tokio::test]
 async fn container_each_refused_change_has_an_entry() -> TestResult {
-    let infra = Infra::start("refused").await?;
+    let mut infra = Infra::start("refused").await?;
     let own = infra.url.clone();
     let mut browser = infra.browser();
     let mut expected = vec![IDENTITY_CREATED.to_owned()];
@@ -60,17 +60,15 @@ async fn container_each_refused_change_has_an_entry() -> TestResult {
     expected.push(entry("sign_out", "signed_out"));
 
     // Each change of the contract, also of a later story: a refusal has the action that the operation declares.
-    // ponytail: one Server keeps 10 refusals of a code. With more changes, start a Server for each 10.
     let operations = contract::read(&contract::file()?)?;
-    let actions = operations.iter().filter_map(|one| one.history.as_deref());
-    assert!(
-        actions.count() <= LIMIT,
-        "the limit of one code hides a change"
-    );
-    for operation in &operations {
-        let Some(action) = &operation.history else {
-            continue;
-        };
+    let changes = operations.iter();
+    let changes = changes.filter_map(|one| Some((one, one.history.as_ref()?)));
+    for (place, (operation, action)) in changes.enumerate() {
+        // The limit of one code would hide a change, and each start of the Server begins it again.
+        if place > 0 && place.is_multiple_of(LIMIT - 1) {
+            infra.stop_program()?;
+            infra.start_again().await?;
+        }
         let (method, path) = (operation.method.as_str(), address_of(&operation.path));
         let other_site = browser.send(method, &path, &[EVIL]).await?;
         assert_eq!(refusal(&other_site), refused(403, "wrong_origin"));

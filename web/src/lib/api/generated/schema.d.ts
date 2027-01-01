@@ -170,7 +170,7 @@ export interface paths {
         put?: never;
         /**
          * Answer that a new Machine is the older one of `possible_replacement_of`
-         * @description The record of the older Machine keeps its ID, the date of its join and its entries. It gets the Agent, the last report and the host name of the new one. Its old Agent is revoked for good, and the new Machine is removed. Nothing sets this back. The same answer again changes nothing.
+         * @description The record of the older Machine keeps its ID, the date of its join and its entries. It gets the Agent, the last report and the host name of the new one. Its old Agent is revoked for good, its accepted risks end, and the new Machine is removed. Nothing sets this back. The same answer again changes nothing.
          */
         post: operations["continueRecord"];
         /**
@@ -396,9 +396,50 @@ export interface paths {
         put?: never;
         /**
          * Accept the risk of one vulnerability on some Machines until a day
-         * @description Covers each Finding of the vulnerability that is `open` or `restart_needed` on these Machines at this moment, and nothing later. The Findings keep their state and leave the lists of now. A Machine without such a Finding is left out, also one that somebody removed or that has only accepted ones. The acceptance of a Finding ends with it. Each Machine gets its own entry in the History.
+         * @description Covers each Finding of the vulnerability that is `open` or `restart_needed` on these Machines at this moment, and nothing later. The Findings keep their state and leave the lists of now. A Machine without such a Finding is left out, also one that somebody removed or that has only accepted ones. Each Machine gets its own entry in the History. The acceptance of a Finding ends with it, and earlier when the vulnerability becomes actively exploited, when its severity increases, when somebody ends the acceptance, or when the record of the Machine continues with a new Agent.
          */
         post: operations["acceptRisk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vulnerabilities/{id}/acceptances/{acceptance}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * End one decision that accepts a risk, on all Machines that it still covers
+         * @description Its Findings are in the lists of now again at once, with the cause `person`. Each Machine gets its own entry in the History. For a decision that accepts nothing any more, the answer is the same, and nothing changes.
+         */
+        delete: operations["endAcceptance"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/accepted-risks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The longest time for an accepted risk */
+        get: operations["getAcceptedRiskSettings"];
+        /**
+         * Change the longest time for an accepted risk
+         * @description It applies to new acceptances only. The ones that are there keep their end date. The same number again changes nothing and has no entry in the History.
+         */
+        put: operations["changeAcceptedRiskSettings"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -471,10 +512,10 @@ export interface components {
             is_recent: boolean;
         };
         /**
-         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an Agent at the Agent port. `identity_conflict` is the Server that finds two Agents with one identity there. So no operation has these four. `machine_removed` also revokes the Agent, without an entry `agent_revoked`. `record_continued` also revokes the old Agent and removes the new Machine, without entries of their own. `risk_accepted` has one entry for each Machine.
+         * @description Each type of change that Infra records. `password_set` is the command `infra-server set-password`, `server_identity_created` is the start of the Server that makes its certificate authority, and `machine_joined` is an Agent at the Agent port. `identity_conflict` is the Server that finds two Agents with one identity there. So no operation has these four. `machine_removed` also revokes the Agent, without an entry `agent_revoked`. `record_continued` also revokes the old Agent and removes the new Machine, without entries of their own. It also ends the accepted risks of the older Machine, without entries. `risk_accepted` and `risk_ended` have one entry for each Machine. `risk_ended` is only a person who ends an acceptance: each other end has no entry, and the Finding says why. `acceptance_limit_changed` is the longest time for an accepted risk.
          * @enum {string}
          */
-        HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created" | "machine_joined" | "agent_revoked" | "machine_removed" | "identity_conflict" | "record_continued" | "replacement_declined" | "risk_accepted";
+        HistoryAction: "sign_in" | "sign_out" | "password_set" | "join_proof_created" | "join_proof_withdrawn" | "server_identity_created" | "machine_joined" | "agent_revoked" | "machine_removed" | "identity_conflict" | "record_continued" | "replacement_declined" | "risk_accepted" | "risk_ended" | "acceptance_limit_changed";
         HistoryEntry: {
             /** Format: uuid */
             id: string;
@@ -495,17 +536,19 @@ export interface components {
             refusal: string | null;
             /** @description Whether more refusals with this code can follow without an entry, until 10 minutes after the first one. */
             is_limit_reached: boolean;
-            /** @description Only for `risk_accepted` with the result `done`. */
+            /** @description Only for `risk_accepted` and `risk_ended` with the result `done`. */
             accepted_risk: {
                 vulnerability_id: string;
                 /** @description The text of the person. Show it only as text. */
                 reason: string;
                 /**
                  * Format: date
-                 * @description A day in UTC. From its first moment on, the risk is not accepted any more.
+                 * @description The end date of the decision, a day in UTC. For `risk_ended`, the one that it had.
                  */
                 until: string;
             } | null;
+            /** @description The new number. Only for `acceptance_limit_changed` with the result `done`. */
+            longest_months: number | null;
         };
         HistoryPage: {
             history_entries: components["schemas"]["HistoryEntry"][];
@@ -723,6 +766,10 @@ export interface components {
                 accepted_risk: components["schemas"]["AcceptedRisk"];
                 /** @description How many decisions accept Findings of this row. */
                 accepted_risk_count: number;
+                /** @description Of the Findings in this list. The newest day, and of two causes on this day the first one in the enum. */
+                returned_risk: components["schemas"]["ReturnedRisk"];
+                /** @description The Machines of this row with this day and this cause. 0 without `returned_risk`. */
+                returned_machine_count: number;
             } | null;
             /** @description More than 10 vulnerabilities of the package in this group. The parameter `source_package` gives them. */
             many: {
@@ -775,6 +822,12 @@ export interface components {
             /** @description The one that ends first, also when only some Findings are accepted. The Machines say which ones. */
             accepted_risk: components["schemas"]["AcceptedRisk"];
             accepted_risk_count: number;
+            /** @description The newest day, and of two causes on this day the first one in the enum. */
+            returned_risk: components["schemas"]["ReturnedRisk"];
+            /** @description The Machines with this day and this cause. 0 without `returned_risk`. */
+            returned_machine_count: number;
+            /** @description Each decision that accepts a Finding of it now. The one that ends first is first. */
+            acceptances: components["schemas"]["Acceptance"][];
             /** @description The Machines in each state, also the removed ones. Each Machine counts one time, with its first state in this order. */
             states: {
                 open: number;
@@ -841,6 +894,8 @@ export interface components {
             old_versions: components["schemas"]["OldVersionsInUse"];
             /** @description The one that ends first. `null` while one Finding that the Machine has now is not accepted. */
             accepted_risk: components["schemas"]["AcceptedRisk"];
+            /** @description The newest one of its source packages. */
+            returned_risk: components["schemas"]["ReturnedRisk"];
         };
         VulnerabilityChanges: {
             changes: components["schemas"]["VulnerabilityChange"][];
@@ -930,6 +985,7 @@ export interface components {
             restart: components["schemas"]["FindingRestart"];
             old_versions: components["schemas"]["OldVersionsInUse"];
             accepted_risk: components["schemas"]["AcceptedRisk"];
+            returned_risk: components["schemas"]["ReturnedRisk"];
         };
         /** @description Who lives with a vulnerability, why and until when. `null` without one, and for a Finding that ended. */
         AcceptedRisk: {
@@ -943,12 +999,51 @@ export interface components {
              */
             until: string;
         } | null;
+        /** @description Since when and why an accepted Finding is in the lists of now again. `null` for one that nobody accepted, for an accepted one, and for one that ended. It stays until the Finding ends or somebody accepts it again. */
+        ReturnedRisk: {
+            /**
+             * Format: date
+             * @description A day in UTC.
+             */
+            since: string;
+            /**
+             * @description `exploited`: the vulnerability became actively exploited, possibly together with a higher severity. `severity`: its severity increased. `person`: somebody ended the acceptance. `record_continued`: the record of the Machine has a new Agent. `time`: the end date came.
+             * @enum {string}
+             */
+            cause: "exploited" | "severity" | "person" | "record_continued" | "time";
+        } | null;
+        Acceptance: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            person: "local_account";
+            /** @description The text of the person. Show it only as text. */
+            reason: string;
+            /**
+             * Format: date
+             * @description A day in UTC.
+             */
+            until: string;
+            /** @description The Machines with a Finding that it still accepts. */
+            machine_count: number;
+        };
+        AcceptedRiskSettings: {
+            longest_months: number;
+            /**
+             * Format: date
+             * @description The last end date that Infra permits for an acceptance of today, in UTC by the clock of the database. A month without this day has its last day in its place.
+             */
+            last_day: string;
+        };
+        NewAcceptedRiskSettings: {
+            longest_months: number;
+        };
         NewRiskAcceptance: {
             /** @description Each Machine that the person chose, because Infra chooses none. */
             machine_ids: string[];
             /**
              * Format: date
-             * @description A day in UTC, from tomorrow to the same day of the next year.
+             * @description A day in UTC, from tomorrow to the `last_day` of `AcceptedRiskSettings`.
              */
             until: string;
             /** @description Spaces around it do not count. */
@@ -2157,7 +2252,7 @@ export interface operations {
                     "application/json": components["schemas"]["RiskAcceptance"];
                 };
             };
-            /** @description `invalid_request`: Infra cannot read the body, or a part of it is empty or too long. `end_not_permitted`: the end date is before tomorrow, or after the same day of the next year, in UTC. */
+            /** @description `invalid_request`: Infra cannot read the body, or a part of it is empty or too long. `end_not_permitted`: the end date is before tomorrow or after the `last_day` of the settings, in UTC. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2177,6 +2272,100 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    endAcceptance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The CVE, or the advisory of the vendor when it names none. */
+                id: string;
+                /** @description The `id` of the decision in `acceptances` of the vulnerability. */
+                acceptance: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The decision accepts nothing any more. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["ForbiddenChange"];
+            /** @description `not_found`: this vulnerability has no such decision, or an ID has other signs than an ID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getAcceptedRiskSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The limit for the whole install, and the last day that it permits today. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptedRiskSettings"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    changeAcceptedRiskSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description At most 16 KiB. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAcceptedRiskSettings"];
+            };
+        };
+        responses: {
+            /** @description Infra has this limit now. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `invalid_request`: Infra cannot read the body, or the number is no whole one from 1 to 24. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["ForbiddenChange"];
             503: components["responses"]["Unavailable"];
         };
     };

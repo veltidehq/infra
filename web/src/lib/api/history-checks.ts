@@ -1,5 +1,5 @@
 // The checks of the entries of the History. A word that this page does not know is no answer of this Infra.
-import { hasTexts, isObject, isTextOrNull, isTime, isWordOf } from './checks.js';
+import { hasTexts, isCount, isObject, isTextOrNull, isTime, isWordOf } from './checks.js';
 import type { components } from './generated/schema.js';
 import { isDay } from './risk-checks.js';
 
@@ -20,7 +20,9 @@ const actions: Record<HistoryEntry['action'], true> = {
 	identity_conflict: true,
 	record_continued: true,
 	replacement_declined: true,
-	risk_accepted: true
+	risk_accepted: true,
+	risk_ended: true,
+	acceptance_limit_changed: true
 };
 const people: Record<HistoryEntry['person'], true> = {
 	local_account: true,
@@ -40,9 +42,12 @@ const isHistoryEntry = (data: unknown): data is HistoryEntry =>
 	(data.result === 'done' || data.result === 'refused') &&
 	isTextOrNull(data.refusal) &&
 	typeof data.is_limit_reached === 'boolean' &&
-	(data.action === 'risk_accepted' && data.result === 'done'
+	(data.result === 'done' && (data.action === 'risk_accepted' || data.action === 'risk_ended')
 		? isAcceptedRisk(data.accepted_risk)
-		: data.accepted_risk === null);
+		: data.accepted_risk === null) &&
+	(data.result === 'done' && data.action === 'acceptance_limit_changed'
+		? isCount(data.longest_months)
+		: data.longest_months === null);
 
 export const isHistoryPage = (data: unknown): data is HistoryPage =>
 	isObject(data) &&

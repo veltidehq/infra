@@ -292,7 +292,7 @@ impl Site {
             "id": "CVE-2024-53104", "severity": "high", "score": 7.8, "is_exploited": true,
             "source_packages": ["linux", "kernel"], "machine_count": 4,
             "fixes": {"installed": 0, "available": 0, "held": 0, "not_in_sources": 4, "not_released": 0, "refused": 0},
-            "accepted_risk": null, "accepted_risk_count": 0,
+            "accepted_risk": null, "accepted_risk_count": 0, "returned_risk": null, "returned_machine_count": 0, "acceptances": [],
             "states": {"open": 4, "restart_needed": 0, "fixed": 0, "confirmed": 0, "closed": 0},
             "vendors": [
                 {"vendor": "debian", "severity": "high", "score": 7.8, "machine_count": 2},

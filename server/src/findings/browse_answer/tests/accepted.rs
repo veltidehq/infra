@@ -1,15 +1,18 @@
 //! The lists, the numbers and the detail when somebody accepted the risk of some Findings.
 
-use std::collections::HashMap;
-
-use super::super::super::accepted::AcceptedRisk;
+use super::super::super::accepted::{AcceptedRisk, Decision};
 use super::*;
 
-fn risk(reason: &str, until: &str) -> AcceptedRisk {
-    AcceptedRisk {
+fn decision(reason: &str, until: &str, machines: &[usize]) -> Decision {
+    let risk = AcceptedRisk {
         person: "local_account".to_owned(),
         reason: reason.to_owned(),
         until: until.to_owned(),
+    };
+    Decision {
+        id: Uuid::from_u128(until.len() as u128),
+        risk,
+        machines: machines.iter().copied().collect(),
     }
 }
 
@@ -24,10 +27,10 @@ pub fn with_accepted() -> Moment {
     for pair in &mut moment.pairs {
         pair.accepted = (pair.source == LINUX).then(|| Arc::clone(&of_linux));
     }
-    moment.risks = vec![
-        risk("Payment freeze", "2027-01-31"),
-        risk("Only inside", "2027-02-28"),
-        risk("Nobody uses it", "2027-03-31"),
+    moment.decisions = vec![
+        decision("Payment freeze", "2027-01-31", &[1]),
+        decision("Only inside", "2027-02-28", &[0]),
+        decision("Nobody uses it", "2027-03-31", &[1]),
     ];
     moment
 }

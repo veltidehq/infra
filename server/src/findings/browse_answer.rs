@@ -19,6 +19,7 @@ use super::filter::{Asked, Filter, ListState};
 use super::forms::word_of;
 use super::moment::{About, Moment, filter_id};
 use super::overview::{Choice, Numbers, Overview, Vulnerability, overview};
+use super::returned;
 use super::short_lists::ShortLists;
 use super::{Error, in_time};
 use crate::history::Scope;
@@ -105,7 +106,17 @@ impl Moment {
         }
     }
 
-    pub fn shown<'a>(&'a self, one: &Vulnerability) -> ShownVulnerability<'a> {
+    /// `overview` has the vulnerability.
+    pub fn shown<'a>(
+        &'a self,
+        one: &Vulnerability,
+        overview: &'a Overview,
+    ) -> ShownVulnerability<'a> {
+        let returned = self.returned.get(&one.id);
+        let returned =
+            returned.and_then(|all| returned::newest(all, overview.not_accepted(one.id)));
+        let (returned_risk, returned_machine_count) = returned.unzip();
+        let first = one.risks.first().and_then(|one| self.decisions.get(*one));
         ShownVulnerability {
             id: self.ids.get(one.id as usize).map_or("", |id| &**id),
             severity: word_of(one.severity),
@@ -114,16 +125,18 @@ impl Moment {
             source_packages: one.sources.iter().map(|one| self.name_of(*one)).collect(),
             machine_count: one.machine_count,
             fixes: one.fixes,
-            accepted_risk: one.risks.first().and_then(|place| self.risks.get(*place)),
+            accepted_risk: first.map(|one| &one.risk),
             accepted_risk_count: one.risks.len(),
+            returned_risk,
+            returned_machine_count: returned_machine_count.unwrap_or_default(),
         }
     }
 
-    fn shown_group<'a>(&'a self, one: OfGroup) -> ShownGroup<'a> {
+    fn shown_group<'a>(&'a self, one: OfGroup, overview: &'a Overview) -> ShownGroup<'a> {
         let row = |row: Row| match row {
             Row::One(one) => ShownRow {
                 source_package: self.name_of(one.sources.first().copied().unwrap_or(u32::MAX)),
-                vulnerability: Some(self.shown(one)),
+                vulnerability: Some(self.shown(one, overview)),
                 many: None,
             },
             Row::Many {
@@ -163,7 +176,7 @@ impl Moment {
             place,
             groups: groups
                 .into_iter()
-                .map(|one| self.shown_group(one))
+                .map(|one| self.shown_group(one, &overview))
                 .collect(),
         })
     }

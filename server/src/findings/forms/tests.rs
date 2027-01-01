@@ -171,6 +171,15 @@ pub fn answer_examples() -> Vec<(&'static str, Value)> {
             )),
         ),
         (
+            "MachineFindings",
+            json!(groups_answer(
+                &findings,
+                &accepted,
+                Wanted::all(NOW),
+                &Wait::default()
+            )),
+        ),
+        (
             "FindingPage",
             json!(page_answer(shown(), None, &Wait::default())),
         ),
@@ -247,7 +256,7 @@ fn more_than_10_findings_of_a_package_are_one_row_and_each_one_counts() {
     let second = &openssl["findings"][1];
     let expected = json!({"id": "CVE-2024-0001", "severity": "high", "score": null, "is_exploited": false, "fix": "held",
         "state": "open", "since": SINCE, "came_back": false, "confirmation": null, "closed_by": null, "removed_packages": [], "packages": [{"name": "a", "version": "1-1", "architecture": "amd64"}],
-        "restart": null, "old_versions": [], "accepted_risk": null});
+        "restart": null, "old_versions": [], "accepted_risk": null, "returned_risk": null});
     assert_eq!(*second, expected);
 }
 

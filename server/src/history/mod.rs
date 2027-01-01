@@ -25,8 +25,8 @@ pub use scope::Scope;
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 const UNDEFINED_TABLE: &str = "42P01";
 const INSERT: &str = "INSERT INTO history.entries
-        (id, machine_id, action, person, result, refusal, is_limit_reached, vulnerability_id, reason, until)
-    SELECT id, machine_id, $3, $4, $5, $6, $7, $8, $9, $10::date
+        (id, machine_id, action, person, result, refusal, is_limit_reached, vulnerability_id, reason, until, longest_months)
+    SELECT id, machine_id, $3, $4, $5, $6, $7, $8, $9, $10::date, $11
     FROM unnest($1::uuid[], $2::uuid[]) AS new (id, machine_id)";
 
 /// What somebody did. The contract has the same words in `HistoryAction`, and the table permits only these.
@@ -50,11 +50,15 @@ pub enum Action {
     ReplacementDeclined,
     /// Somebody lives with a vulnerability of this Machine until a day.
     RiskAccepted,
+    /// A person ended this before its day. An end by Infra has no entry, because the Finding says why.
+    RiskEnded,
+    /// The longest time for a new acceptance.
+    AcceptanceLimitChanged,
 }
 
 impl Action {
     #[cfg(test)]
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::SignIn,
         Self::SignOut,
         Self::PasswordSet,
@@ -68,6 +72,8 @@ impl Action {
         Self::RecordContinued,
         Self::ReplacementDeclined,
         Self::RiskAccepted,
+        Self::RiskEnded,
+        Self::AcceptanceLimitChanged,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -85,6 +91,8 @@ impl Action {
             Self::RecordContinued => "record_continued",
             Self::ReplacementDeclined => "replacement_declined",
             Self::RiskAccepted => "risk_accepted",
+            Self::RiskEnded => "risk_ended",
+            Self::AcceptanceLimitChanged => "acceptance_limit_changed",
         }
     }
 }
@@ -123,7 +131,7 @@ impl Person {
     }
 }
 
-/// What the entry of an accepted risk says.
+/// What the entry of an accepted risk says, and the one of its end.
 /// NOTE: no `Debug`, so that no log can have the reason, which is a text of a person.
 #[derive(Clone, Copy)]
 pub struct Risk<'a> {
@@ -139,7 +147,9 @@ pub enum Outcome<'a> {
     /// A change of the Machine with this ID. Nobody can add the ID to an entry later.
     DoneToMachine(Uuid),
     /// One entry for each of these Machines.
-    RiskAccepted(&'a [Uuid], Risk<'a>),
+    DoneToRisk(&'a [Uuid], Risk<'a>),
+    /// The new number of the longest time for an acceptance.
+    LongestMonths(i16),
     Refused {
         code: &'static str,
         /// More refusals with this code can follow without an entry.
@@ -223,15 +233,16 @@ pub async fn record(
     person: Person,
     outcome: Outcome<'_>,
 ) -> Result<(), Error> {
-    let (mut machines, mut risk) = (vec![None], None);
+    let (mut machines, mut risk, mut longest_months) = (vec![None], None, None);
     let (mut refusal, mut is_last) = (None, false);
     match outcome {
         Outcome::Done => {}
         Outcome::DoneToMachine(machine) => machines = vec![Some(machine)],
-        Outcome::RiskAccepted(all, accepted) => {
+        Outcome::DoneToRisk(all, one) => {
             machines = all.iter().copied().map(Some).collect();
-            risk = Some(accepted);
+            risk = Some(one);
         }
+        Outcome::LongestMonths(number) => longest_months = Some(number),
         Outcome::Refused {
             code,
             is_limit_reached,
@@ -249,6 +260,7 @@ pub async fn record(
         .bind(risk.map(|one| one.vulnerability))
         .bind(risk.map(|one| one.reason))
         .bind(risk.map(|one| one.until))
+        .bind(longest_months)
         .execute(&mut **transaction)
         .await?;
     // A change of no Machine has no entry, and then nothing may be saved.

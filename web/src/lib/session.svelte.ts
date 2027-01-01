@@ -41,6 +41,10 @@ export class SessionStatus {
 		return this.canManageMachines;
 	}
 
+	get canManageSettings(): boolean {
+		return this.canManageMachines;
+	}
+
 	/** Asks one time also when several callers ask together. */
 	ask(): Promise<void> {
 		this.#request ??= this.#ask().finally(() => (this.#request = undefined));

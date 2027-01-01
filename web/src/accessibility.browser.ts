@@ -17,6 +17,7 @@ const paths = [
 	'/machines',
 	'/history',
 	'/settings',
+	'/settings/actions',
 	'/settings/joining',
 	'/settings/personal',
 	'/settings/vulnerability-data',
@@ -134,7 +135,9 @@ for (const theme of ['light', 'dark']) {
 			const themes = ['Light', 'Dark'];
 			// The row has a second line, which is a part of its name.
 			const data = 'Vulnerability Data Source, age and last check';
-			const rows = [expect.stringMatching(/^Joining /), data, 'Personal Theme'];
+			const actions = 'Actions Longest time for an accepted risk';
+			const rows = [expect.stringMatching(/^Joining /), data, actions, 'Personal Theme'];
+			const months = 'Longest time for an accepted risk, in months from 1 to 24';
 			const orders = {
 				'/': [...bothLinks, ...start],
 				'/machines': [...bothLinks, ...start, 'Create a proof to join'],
@@ -143,6 +146,9 @@ for (const theme of ['light', 'dark']) {
 				'/settings': isOneColumn
 					? ['Skip to the list', ...start, ...rows]
 					: [...bothLinks, ...start, ...rows, ...themes],
+				'/settings/actions': isOneColumn
+					? ['Skip to the detail', ...start, 'Back to Settings', months, 'Save']
+					: [...bothLinks, ...start, ...rows, months, 'Save'],
 				'/settings/joining': isOneColumn
 					? ['Skip to the detail', ...start, 'Back to Settings', 'Create a proof to join']
 					: [...bothLinks, ...start, ...rows, 'Create a proof to join'],

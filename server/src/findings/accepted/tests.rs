@@ -1,6 +1,5 @@
-//! Which Machines are accepted as a whole, and when an acceptance ends with its Finding.
+//! Which Machines are accepted as a whole, and which Machines each decision has.
 
-use super::super::evaluate::tests::planted::{Machine, OPENSSL, assessed};
 use super::super::fix::Fix;
 use super::super::overview::tests::{KERNEL, LINUX, entry, in_state, pair};
 use super::super::state::FindingState;
@@ -70,28 +69,22 @@ fn a_decision_has_one_place_for_all_its_source_packages() {
         row("CVE-9", "linux", second, web),
         row("CVE-1", "linux", second, Uuid::from_u128(11)),
     ];
-    let (risks, of_sources) = by_source(rows, &sources, &ids, &places);
-    assert_eq!(risks, [risk("2027-01-31"), risk("2027-02-28")]);
+    let (decisions, of_sources) = by_source(rows, &sources, &ids, &places);
     let web: MachineSet = [3].into_iter().collect();
+    let decision = |id, until, machines| Decision {
+        id,
+        risk: risk(until),
+        machines,
+    };
+    // A Machine with two source packages is one Machine.
+    let expected = [
+        decision(first, "2027-01-31", web.clone()),
+        decision(second, "2027-02-28", MachineSet::default()),
+    ];
+    assert_eq!(decisions, expected);
     assert_eq!(of_sources[&KERNEL][&1], [(0, web.clone())]);
     assert_eq!(of_sources[&LINUX][&1], [(0, web)]);
     assert_eq!(of_sources[&LINUX][&0], [(1, MachineSet::default())]);
     let nothing = by_source(Vec::new(), &sources, &ids, &places);
     assert!(nothing.0.is_empty() && nothing.1.is_empty());
-}
-
-#[test]
-fn only_an_open_finding_keeps_its_acceptance() {
-    let open = Machine::default()
-        .with(OPENSSL, assessed(&["CVE-1"]))
-        .before();
-    assert!(is_there(&open, "openssl", "CVE-1"));
-    assert!(!is_there(&open, "openssl", "CVE-2"));
-    assert!(!is_there(&open, "linux", "CVE-1"));
-    let closed = super::super::closing::closed(&open, "2026-12-23T00:00:00.000000Z");
-    assert!(!is_there(&closed, "openssl", "CVE-1"));
-    // New data closed it, and the report of the same evaluation opened it again.
-    let stays = |steps: &[&Findings]| stays(steps, "openssl", "CVE-1");
-    assert!(stays(&[&open]) && stays(&[&open, &open]));
-    assert!(!stays(&[&closed, &open]) && !stays(&[&open, &closed]));
 }

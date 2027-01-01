@@ -23,7 +23,6 @@ import {
 } from './finding-checks.js';
 import { isVulnerabilityChanges } from './change-checks.js';
 import { isHistoryPage } from './history-checks.js';
-import { isRiskAcceptance } from './risk-checks.js';
 import type { components, paths } from './generated/schema.js';
 
 export type Session = components['schemas']['Session'];
@@ -63,7 +62,8 @@ export type FindingQuestion = NonNullable<
 export type ListOnMachine = 'accepted' | 'fixed' | 'confirmed' | 'closed';
 /** NOTE: its reason is text of a person, so show it only as text. */
 export type AcceptedRisk = components['schemas']['AcceptedRisk'];
-export type RiskAcceptance = components['schemas']['RiskAcceptance'];
+/** Since when and why a Finding is back, whose acceptance ended. */
+export type ReturnedRisk = components['schemas']['ReturnedRisk'];
 export type VulnerabilityData = components['schemas']['VulnerabilityData'];
 export type JoinProof = components['schemas']['JoinProof'];
 export type JoinProofList = components['schemas']['JoinProofList'];
@@ -72,7 +72,8 @@ export type CreatedJoinProof = components['schemas']['CreatedJoinProof'];
 
 const ANSWER_LIMIT_MS = 5000;
 
-const client = createClient<paths>({ cache: 'no-store' });
+/** NOTE: only for the files of this folder, which check each answer. */
+export const client = createClient<paths>({ cache: 'no-store' });
 
 /** `waitSeconds` is there when the server says how long to wait. */
 type Refusal = { refusal: string; waitSeconds?: number };
@@ -90,7 +91,7 @@ type RawAnswer = {
 	response: Response;
 };
 
-async function ask<T>(
+export async function ask<T>(
 	question: (signal: AbortSignal) => Promise<RawAnswer>,
 	isFromInfra: (data: unknown) => data is T
 ): Promise<Answer<T>> {
@@ -394,18 +395,6 @@ export function getVulnerabilityChanges(
 	);
 }
 
-/** `until` is a day in UTC. Without a useful answer, Infra possibly has the acceptance. */
-export function acceptRisk(
-	id: string,
-	body: components['schemas']['NewRiskAcceptance']
-): Promise<Answer<RiskAcceptance>> {
-	const params = { path: { id } };
-	return ask(
-		(signal) => client.POST('/api/v1/vulnerabilities/{id}/acceptances', { params, body, signal }),
-		isRiskAcceptance
-	);
-}
-
 export function getVulnerabilityData(): Promise<Answer<VulnerabilityData>> {
 	return ask((signal) => client.GET('/api/v1/vulnerability-data', { signal }), isVulnerabilityData);
 }
@@ -421,7 +410,9 @@ export function createJoinProof(expires_at: string): Promise<Answer<CreatedJoinP
 }
 
 /** The data is `true` when Infra did it now or before. */
-function askToEnd(question: (signal: AbortSignal) => Promise<RawAnswer>): Promise<Answer<true>> {
+export function askToEnd(
+	question: (signal: AbortSignal) => Promise<RawAnswer>
+): Promise<Answer<true>> {
 	return ask(
 		async (signal) => {
 			const answer = await question(signal);

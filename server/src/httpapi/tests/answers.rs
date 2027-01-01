@@ -159,6 +159,8 @@ async fn each_answer_has_the_fields_of_its_schema() {
         findings::Error::InvalidRequest,
         findings::Error::NoMachine,
         findings::Error::NoVulnerability,
+        findings::Error::NoAcceptance,
+        findings::Error::EndNotPermitted,
         findings::Error::Machines(machines::Error::Random),
         findings::Error::Inventory(inventory::Error::NoMachine),
         findings::Error::Database("a cause for the log".to_owned()),

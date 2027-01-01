@@ -18,8 +18,8 @@ const OPEN_ACCEPTANCES: &str =
     "SELECT count(*) FROM findings.accepted_findings WHERE ended_at IS NULL";
 const WAITING: &str = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
 /// An evaluation takes this row after the Machine, so a test can stop it there.
-const EVALUATION: &str = "SELECT FROM findings.evaluations WHERE machine_id = $1 FOR UPDATE";
-const LOCK: &str = "SELECT FROM machines.machines WHERE id = $1 FOR SHARE";
+pub const EVALUATION: &str = "SELECT FROM findings.evaluations WHERE machine_id = $1 FOR UPDATE";
+pub const LOCK: &str = "SELECT FROM machines.machines WHERE id = $1 FOR SHARE";
 
 #[tokio::test]
 async fn container_an_acceptance_ends_with_its_finding() -> TestResult {
@@ -34,6 +34,11 @@ async fn container_an_acceptance_ends_with_its_finding() -> TestResult {
     assert_eq!(site.infra.database.number(OPEN_ACCEPTANCES).await?, 2);
     assert_eq!(site.row_on(ID, ids[0]).await?["accepted_risk"], json!(null));
     site.report_and_wait(&mut all[0], &of(VULNERABLE)).await?;
+    let back = site.row_on(ID, ids[0]).await?;
+    assert_eq!(
+        (&back["came_back"], &back["returned_risk"]),
+        (&json!(true), &json!(null))
+    );
     assert_eq!(site.in_main_list().await?, ["web-01"]);
 
     site.remove(ids[1]).await?;
@@ -54,7 +59,7 @@ async fn container_an_acceptance_ends_with_its_finding() -> TestResult {
 }
 
 impl Site {
-    async fn wait_for_a_lock(&self, number: i64) -> TestResult {
+    pub async fn wait_for_a_lock(&self, number: i64) -> TestResult {
         // The match before an evaluation needs some seconds.
         for _ in 0..1000 {
             if self.infra.database.number(WAITING).await? >= number {

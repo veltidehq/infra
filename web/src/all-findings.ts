@@ -27,12 +27,13 @@ import {
 	detailOf,
 	pageOfChanges
 } from './one-vulnerability';
-import { accept, partOf } from './pretend-acceptance';
+import { accept, endDecision, partOf } from './pretend-acceptance';
+import { PretendRiskSettings } from './pretend-risk-settings';
 import { done, refusals } from './server-answers';
 
 export { type Known, assessed, known, many } from './listed-findings';
 export { change } from './one-vulnerability';
-export { risk } from './pretend-acceptance';
+export { returned, risk } from './pretend-acceptance';
 
 type Schemas = components['schemas'];
 type Session = Schemas['Session'];
@@ -83,6 +84,11 @@ export class PretendAllFindings {
 	/** The body of each acceptance, also without success. */
 	readonly acceptances: Schemas['NewRiskAcceptance'][] = [];
 	acceptAnswer: Answer | undefined;
+	/** The end of the address of each decision that somebody ended, also without success. */
+	readonly ends: string[] = [];
+	endAnswer: Answer | undefined;
+	/** The longest time for a new one. */
+	readonly settings = new PretendRiskSettings();
 
 	/** Accepts the risk of one CVE, with the checks of the real server. */
 	accept(route: Route, session: Session | undefined): Promise<void> {
@@ -92,11 +98,26 @@ export class PretendAllFindings {
 		if (this.acceptAnswer) return this.acceptAnswer(route);
 		if (!session) return refuse(refusals.signedOut)(route);
 		if (!session.roles.length) return refuse(refusals.forbidden)(route);
-		const today = NOW.slice(0, 10);
-		const machine_count = accept(id, body, this.findings, this.machines, today);
+		const days = { today: NOW.slice(0, 10), last: this.settings.lastDay };
+		const machine_count = accept(id, body, this.findings, this.machines, days);
 		if (typeof machine_count === 'string') return refuse(refusals[machine_count])(route);
 		const json = { machine_count } satisfies Schemas['RiskAcceptance'];
 		return route.fulfill({ status: done['POST /api/v1/vulnerabilities/{id}/acceptances'], json });
+	}
+
+	/** Ends one decision, with the checks of the real server. */
+	end(route: Route, session: Session | undefined): Promise<void> {
+		const [, , , , id = '', , acceptance = ''] = new URL(route.request().url()).pathname
+			.split('/')
+			.map(decodeURIComponent);
+		this.ends.push(acceptance);
+		if (this.endAnswer) return this.endAnswer(route);
+		if (!session) return refuse(refusals.signedOut)(route);
+		if (!session.roles.length) return refuse(refusals.forbidden)(route);
+		const isKnown = endDecision(id, acceptance, this.findings, NOW.slice(0, 10));
+		if (!isKnown) return refuse(refusals.noAcceptance)(route);
+		const status = done['DELETE /api/v1/vulnerabilities/{id}/acceptances/{acceptance}'];
+		return route.fulfill({ status });
 	}
 
 	handle(route: Route, session: Session | undefined): Promise<void> {

@@ -29,6 +29,8 @@ const OTHER_VALUES: [(&[u8], &[u8]); 4] = [
     (b"CVE-2024-53104$D+", b"CVE-2025-15467$D+"),
     (b"CVE-2024-53104\x05P", b"CVE-2025-15467\x05P"),
 ];
+/// The highest CVSS score and a lower one, also of the same vulnerability.
+const SCORES: [&str; 2] = ["C:H/I:H/A:H", "C:L/I:L/A:L"];
 const FIXED_IN: [&str; 2] = ["\"< 3.0.13-0ubuntu3.7\"", "\"< 3.0.13-0ubuntu3.9\""];
 
 /// One version of the data, as its source has it.
@@ -73,8 +75,27 @@ impl Data {
 
     /// Good data in which the vulnerability of openssl in Ubuntu 24.04 is High and exploited, and the vendor will not fix it.
     pub fn with_other_values(published_at: Timestamp) -> TestResult<Self> {
+        Self::with_values(published_at, &OTHER_VALUES)
+    }
+
+    /// Only High after Medium.
+    pub fn with_a_higher_severity(published_at: Timestamp) -> TestResult<Self> {
+        Self::with_values(published_at, &OTHER_VALUES[..1])
+    }
+
+    /// Only exploited, and so is no vulnerability of the kernel any more.
+    pub fn with_an_exploited_one(published_at: Timestamp) -> TestResult<Self> {
+        Self::with_values(published_at, &OTHER_VALUES[2..])
+    }
+
+    pub fn with_lower_scores(published_at: Timestamp) -> TestResult<Self> {
+        let database = replaced(DATABASE, TIME, &time_in(published_at))?;
+        Self::with(published_at, &replaced(&database, SCORES[0], SCORES[1])?)
+    }
+
+    fn with_values(published_at: Timestamp, values: &[(&[u8], &[u8])]) -> TestResult<Self> {
         let mut database = replaced(DATABASE, TIME, &time_in(published_at))?;
-        for (value, other) in OTHER_VALUES {
+        for (value, other) in values {
             database = replaced_bytes(&database, value, other)?;
         }
         Self::with(published_at, &database)

@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use sqlx::Executor;
 use uuid::Uuid;
 
+use super::ended_by_person::ENDED_ENTRIES;
 use crate::TestResult;
 use crate::pretend_data::Data;
 use crate::vulnerability_data::Site;
@@ -24,6 +25,8 @@ const ON_ALL_MACHINES: &str = "WITH list AS (INSERT INTO findings.lists (digest,
         VALUES (sha256('a'), '[{\"id\": \"CVE-2099-1000\", \"severity\": \"High\", \"fix\": \"held\"}]') RETURNING id)
     INSERT INTO findings.findings (machine_id, source_package, state, since, packages, list_id)
     SELECT machine_id, 'planted', 'open', now(), '[]', list.id FROM findings.evaluations, list";
+const PLANTED_DECISION: &str =
+    "SELECT id::text FROM findings.acceptances WHERE vulnerability_id = 'CVE-2099-1000'";
 const NO_ACCEPTANCE: &str =
     "DELETE FROM findings.accepted_findings WHERE source_package = 'planted'";
 const NOT_ON_ALL_MACHINES: &str = "DELETE FROM findings.findings WHERE source_package = 'planted'";
@@ -122,6 +125,14 @@ impl Site {
         println!("accepted on 1000 Machines: {:?}", begin.elapsed());
         assert!(begin.elapsed() < ANSWER_LIMIT, "{:?}", begin.elapsed());
         assert!(self.accept("CVE-2024-53104", &all).await? > 100);
+        self.measure_all_machines().await?;
+        let acceptance = self.infra.database.text(PLANTED_DECISION).await?;
+        let begin = Instant::now();
+        assert_eq!(self.end_now("CVE-2099-1000", &acceptance).await?.0, 204);
+        println!("ended on 1000 Machines: {:?}", begin.elapsed());
+        assert!(begin.elapsed() < ANSWER_LIMIT, "{:?}", begin.elapsed());
+        assert_eq!(self.infra.database.number(ENDED_ENTRIES).await?, 1000);
+        // Each one is back now, and the lists say so.
         self.measure_all_machines().await?;
         // The next evaluation would end it as a change of the data.
         self.infra.database.change(NO_ACCEPTANCE).await?;

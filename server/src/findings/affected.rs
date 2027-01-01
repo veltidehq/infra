@@ -17,6 +17,7 @@ use super::finding::{InUse, Named, Place};
 use super::fix::Fix;
 use super::lists::Entry;
 use super::moment::{About, Machine, Moment};
+use super::returned::{self, ReturnedRisk};
 use super::short_lists::ShortLists;
 use super::state::FindingState;
 use super::vulnerability::read_id;
@@ -60,6 +61,8 @@ struct Known {
     waits: HashMap<Uuid, Wait>,
     /// Of each Machine whose Findings of now are all accepted.
     accepted: HashMap<Uuid, AcceptedRisk>,
+    /// The newest one of each Machine.
+    returned: HashMap<Uuid, ReturnedRisk>,
 }
 
 #[derive(Debug, Serialize)]
@@ -90,6 +93,7 @@ struct Affected<'a> {
     old_versions: BTreeSet<&'a str>,
     /// `None` while one Finding that it has now is not accepted.
     accepted_risk: Option<&'a AcceptedRisk>,
+    returned_risk: Option<&'a ReturnedRisk>,
 }
 
 #[derive(Serialize)]
@@ -181,6 +185,7 @@ fn affected<'a>(
         restart: Restart::union(in_use().map(|one| &one.restart)),
         old_versions: in_use().filter_map(InUse::known_version).collect(),
         accepted_risk: known.accepted.get(&one.id),
+        returned_risk: known.returned.get(&one.id),
     })
 }
 
@@ -259,11 +264,16 @@ async fn read(pool: &PgPool, lists: &ShortLists, id: &str) -> Answer {
     let fixed: Vec<_> = fixed.map(|one| one.machine).collect();
     let accepted = whole_machines(&moment.pairs, number).into_iter();
     let accepted = accepted.filter_map(|(place, decision)| {
-        let risk = moment.risks.get(decision)?;
+        let risk = &moment.decisions.get(decision)?.risk;
         Some((moment.machines.get(place)?.id, risk.clone()))
     });
+    let returned = moment.returned.get(&number).map_or(&[][..], Vec::as_slice);
+    let returned = returned::of_machines(returned, &moment.pairs, number).into_iter();
+    let returned =
+        returned.filter_map(|(place, risk)| Some((moment.machines.get(place)?.id, risk.clone())));
     let known = Known {
         accepted: accepted.collect(),
+        returned: returned.collect(),
         waits: machines::waits(&mut *connection, &fixed).await?,
         findings,
         entries: entries.collect(),

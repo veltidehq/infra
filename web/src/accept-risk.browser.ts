@@ -64,7 +64,11 @@ test('on some Machines: the form chooses nothing, and the lists change at once',
 	await expect(day).toHaveAttribute('max', '2027-03-10');
 	await expect(detail(page).getByLabel(/^Why/)).toHaveValue('');
 	await expectSeen(detail(page).getByText(/^An update is available for 2 of these Machines\./));
-	await expectSeen(detail(page).getByText('It ends earlier if the Finding is Fixed or Closed.'));
+	await expectSeen(
+		detail(page).getByText(
+			'It ends earlier if the Finding is Fixed or Closed, if the CVE becomes actively exploited, if its severity increases, or if somebody ends it.'
+		)
+	);
 
 	await detail(page).getByRole('radio', { name: 'Only on some Machines' }).check();
 	const boxes = detail(page).getByRole('checkbox');

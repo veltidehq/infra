@@ -2,6 +2,7 @@
 //! pages of a Machine and for the page Findings.
 
 mod accept;
+mod acceptance_ends;
 mod accepted;
 mod affected;
 mod answer;
@@ -22,11 +23,13 @@ mod groups;
 mod jobs;
 mod kernels;
 mod lists;
+mod longest_acceptance;
 mod machine_set;
 mod moment;
 mod overview;
 mod recorded;
 mod restarts;
+mod returned;
 mod rows;
 mod saved;
 mod short_lists;
@@ -44,7 +47,7 @@ use std::time::Duration;
 use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use serde_json::json;
 use sqlx::PgPool;
@@ -56,6 +59,7 @@ use crate::machines;
 use crate::vulndata;
 use short_lists::ShortLists;
 
+pub use acceptance_ends::end_for_new_agent;
 pub use assessments::{MachineAssessment, assessments};
 pub use closing::close;
 pub use jobs::workers;
@@ -68,11 +72,13 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 pub enum Error {
     /// A parameter that is not readable.
     InvalidRequest,
-    /// The end date is before tomorrow, or after one year.
+    /// The end date is before tomorrow, or after the longest time.
     EndNotPermitted,
     NoMachine,
     /// No Machine has this vulnerability.
     NoVulnerability,
+    /// The vulnerability has no such decision.
+    NoAcceptance,
     Machines(machines::Error),
     /// The cause for the log, without data of a report.
     Database(String),
@@ -90,6 +96,7 @@ impl fmt::Display for Error {
             Self::EndNotPermitted => formatter.write_str("the end date is not permitted"),
             Self::NoMachine => formatter.write_str("no Machine has this ID"),
             Self::NoVulnerability => formatter.write_str("no Machine has this vulnerability"),
+            Self::NoAcceptance => formatter.write_str("the vulnerability has no such decision"),
             Self::Machines(error) => error.fmt(formatter),
             Self::Database(cause) => write!(formatter, "the database failed: {cause}"),
             Self::Inventory(error) => error.fmt(formatter),
@@ -156,7 +163,7 @@ impl IntoResponse for Error {
             Self::EndNotPermitted => (
                 StatusCode::BAD_REQUEST,
                 "end_not_permitted",
-                "The end date must be a day from tomorrow to the same day of the next year.",
+                "The end date must be a day from tomorrow to the last day that the longest time permits.",
             ),
             Self::NoMachine => (
                 StatusCode::NOT_FOUND,
@@ -167,6 +174,11 @@ impl IntoResponse for Error {
                 StatusCode::NOT_FOUND,
                 "not_found",
                 "Infra found this vulnerability on no Machine.",
+            ),
+            Self::NoAcceptance => (
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "This vulnerability has no such acceptance.",
             ),
             Self::Machines(error) => return error.into_response(),
             Self::Inventory(error) => return error.into_response(),
@@ -216,6 +228,14 @@ pub fn api_routes() -> Router<PgPool> {
             "/vulnerabilities/{id}/acceptances",
             post(accept::accept).layer(DefaultBodyLimit::max(accept::BODY_LIMIT)),
         )
+        .route(
+            "/vulnerabilities/{id}/acceptances/{acceptance}",
+            delete(acceptance_ends::end_now),
+        )
+        .route(
+            "/settings/accepted-risks",
+            get(longest_acceptance::settings).put(longest_acceptance::change),
+        )
         .layer(Extension(ShortLists::default()))
 }
 
@@ -231,5 +251,6 @@ pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
         .chain(affected::tests::answer_examples())
         .chain(recorded::tests::answer_examples())
         .chain(accept::answer_examples())
+        .chain(longest_acceptance::answer_examples())
         .collect()
 }

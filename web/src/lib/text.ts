@@ -1,5 +1,6 @@
 // All text of the interface, in one place for a later translation.
 import { missingPartInWords } from './report-words.js';
+import { riskActions } from './risk-words.js';
 
 export const text = {
 	product: 'infra',
@@ -298,7 +299,7 @@ export const text = {
 				done: 'Kept as a new Machine',
 				refused: 'Answer about a new Machine refused'
 			},
-			risk_accepted: { done: 'Risk accepted', refused: 'Acceptance of a risk refused' }
+			...riskActions
 		},
 		people: {
 			local_account: 'Local account',

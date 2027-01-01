@@ -29,10 +29,11 @@ const END: &str = "SELECT to_char(now() AT TIME ZONE 'UTC' + $1::interval, \
 const TABLES: &str = "SELECT format('%I.%I', schemaname, tablename) FROM pg_tables
     WHERE schemaname NOT IN ('pg_catalog', 'information_schema', 'test_guard', 'river') ORDER BY 1";
 
-/// The address of an operation of the contract, with a new UUID for `{id}`.
+/// The address of an operation of the contract, with a new UUID for each parameter.
 /// A test of a refusal uses it, because each refusal comes before Infra looks for the row.
 pub fn address_of(path: &str) -> String {
-    let address = path.replace("{id}", &Uuid::now_v7().to_string());
+    let id = Uuid::now_v7().to_string();
+    let address = path.replace("{id}", &id).replace("{acceptance}", &id);
     assert!(!address.contains('{'), "this test has no value for {path}");
     address
 }

@@ -115,9 +115,15 @@ const ACCEPT_RISK: Access = Access::SignedIn {
     needs_recent_sign_in: false,
 };
 
+const MANAGE_SETTINGS: Access = Access::SignedIn {
+    permission: Some(Permission::ManageSettings),
+    limited_to_machines: false,
+    needs_recent_sign_in: false,
+};
+
 /// Each operation of `api/openapi.yaml` with the same access and the same action. A test compares the two.
 /// NOTE: a route without a row here answers `not_found` to everybody.
-pub static OPERATIONS: [Operation; 26] = [
+pub static OPERATIONS: [Operation; 29] = [
     read("/api/v1/sign-in-methods", Access::Public),
     change(
         Method::POST,
@@ -150,6 +156,19 @@ pub static OPERATIONS: [Operation; 26] = [
         "/api/v1/vulnerabilities/{id}/acceptances",
         ACCEPT_RISK,
         Action::RiskAccepted,
+    ),
+    change(
+        Method::DELETE,
+        "/api/v1/vulnerabilities/{id}/acceptances/{acceptance}",
+        ACCEPT_RISK,
+        Action::RiskEnded,
+    ),
+    read("/api/v1/settings/accepted-risks", VIEW),
+    change(
+        Method::PUT,
+        "/api/v1/settings/accepted-risks",
+        MANAGE_SETTINGS,
+        Action::AcceptanceLimitChanged,
     ),
     change(
         Method::DELETE,
