@@ -5,8 +5,9 @@
 	import QuestionText from '#lib/shell/QuestionText.svelte';
 	import StaleText from '#lib/shell/StaleText.svelte';
 	import TroubleText from '#lib/shell/TroubleText.svelte';
+	import { homeWords } from '#lib/home-words.js';
 	import { restartInWords } from '#lib/restart-words.js';
-	import { agoInWords, dayAndTimeInWords, momentInWords, text } from '#lib/text.js';
+	import { agoInWords, dayAndTimeInWords, momentInWords, text, timeInWords } from '#lib/text.js';
 
 	import { groupOf, unknownOf } from './rows';
 
@@ -19,8 +20,11 @@
 		/** The filter, which stays when the row opens. */
 		query: string;
 		isSelected: boolean;
+		/** Home opens the Machine beside its own list, and says since when something is wrong. */
+		isOnHome?: boolean;
 	}
-	let { machine, isRemoved, olderName, query, isSelected }: Props = $props();
+	let { machine, isRemoved, olderName, query, isSelected, isOnHome = false }: Props = $props();
+	const since = (time: string) => timeInWords(Date.parse(time), Date.now());
 	const words = text.machines;
 	const ago = $derived(
 		machine.seconds_since_report === null ? undefined : agoInWords(machine.seconds_since_report)
@@ -52,9 +56,19 @@
 	{:else if machine.revoked_at !== null}
 		<StaleText words={words.revokedOn(dayAndTimeInWords(machine.revoked_at).day)} />
 	{:else if machine.conflict_since !== null}
-		<TroubleText words={words.inConflict} />
+		<TroubleText
+			words={isOnHome
+				? homeWords.check.since(words.inConflict, since(machine.conflict_since))
+				: words.inConflict}
+		/>
 	{:else if olderName !== undefined}
-		<QuestionText words={words.isTheNew(olderName)} isCut />
+		{#if isOnHome}
+			<QuestionText
+				words={homeWords.check.joined(words.isTheNew(olderName), since(machine.joined_at))}
+			/>
+		{:else}
+			<QuestionText words={words.isTheNew(olderName)} isCut />
+		{/if}
 	{:else if !machine.is_reporting}
 		<StaleText words={ago ? words.notReporting(ago) : words.neverReported} />
 	{:else if condition && machine.assessment.is_release_ended}
@@ -70,4 +84,10 @@
 	{/if}
 {/snippet}
 
-<ListRow path={`machines/${machine.id}`} {query} title={machine.name} {secondLine} {isSelected} />
+<ListRow
+	path={isOnHome ? '' : `machines/${machine.id}`}
+	query={isOnHome ? `${new URLSearchParams({ machine: machine.id })}` : query}
+	title={machine.name}
+	{secondLine}
+	{isSelected}
+/>

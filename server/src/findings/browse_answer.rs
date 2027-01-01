@@ -45,7 +45,7 @@ impl Moment {
         shown.collect()
     }
 
-    fn machine_counts(&self) -> MachineCounts {
+    pub fn machine_counts(&self) -> MachineCounts {
         MachineCounts {
             all: self.machines.iter().filter(|one| !one.is_removed).count(),
             not_assessed: self.not_assessed,
@@ -69,7 +69,7 @@ impl Moment {
         self.ids.iter().enumerate().map(fits).collect()
     }
 
-    fn overview(&self, filter: &Filter) -> Overview {
+    pub fn overview(&self, filter: &Filter) -> Overview {
         let search = filter.search.as_deref();
         let choice = Choice {
             severity: filter.severity,
@@ -84,7 +84,7 @@ impl Moment {
     }
 
     /// How many Findings the list of the accepted ones has with the same other filters. `None` when this list leaves none out.
-    fn accepted_count(&self, all: &Overview, filter: &Filter) -> Option<usize> {
+    pub fn accepted_count(&self, all: &Overview, filter: &Filter) -> Option<usize> {
         let accepted = Filter {
             state: ListState::Accepted,
             ..filter.clone()
@@ -98,7 +98,7 @@ impl Moment {
         u32::try_from(place.ok()?).ok()
     }
 
-    fn chosen<'a>(&self, all: &'a [Vulnerability], filter: &Filter) -> Vec<&'a Vulnerability> {
+    pub fn chosen<'a>(&self, all: &'a [Vulnerability], filter: &Filter) -> Vec<&'a Vulnerability> {
         match (&filter.source_package, self.source_of(filter)) {
             // A package that no Finding has is no row, and not each row.
             (Some(_), None) => Vec::new(),
@@ -132,7 +132,7 @@ impl Moment {
         }
     }
 
-    fn shown_group<'a>(&'a self, one: OfGroup, overview: &'a Overview) -> ShownGroup<'a> {
+    pub fn shown_group<'a>(&'a self, one: OfGroup, overview: &'a Overview) -> ShownGroup<'a> {
         let row = |row: Row| match row {
             Row::One(one) => ShownRow {
                 source_package: self.name_of(one.sources.first().copied().unwrap_or(u32::MAX)),
@@ -163,7 +163,7 @@ impl Moment {
         }
     }
 
-    fn by_vulnerability(&self, filter: &Filter) -> Answer {
+    pub fn by_vulnerability(&self, filter: &Filter) -> Answer {
         let overview = self.overview(filter);
         let chosen = self.chosen(&overview.vulnerabilities, filter);
         let are_single = self.source_of(filter).is_some();

@@ -40,10 +40,11 @@
 		askForMachines();
 	}
 
-	/** For the badge. The page Findings has the number in its own answer, unless it shows only a part of the list. */
+	/** For the badge. Home has the number in its own answer, and so has the page Findings, unless it shows only a part of the list. */
 	function askForAttention() {
 		const isOnFindings = page.route.id?.startsWith('/findings');
-		const asksItself = isOnFindings && isWhole(readFilter(page.url.searchParams));
+		const asksItself =
+			page.route.id === '/' || (isOnFindings && isWhole(readFilter(page.url.searchParams)));
 		if (session.current && !asksItself && document.visibilityState === 'visible') attention.ask();
 	}
 

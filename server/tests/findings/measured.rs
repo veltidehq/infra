@@ -77,7 +77,7 @@ impl Site {
         Ok((slowest, length))
     }
 
-    /// The page Findings. After a start, the first request reads each list, and it can be too late for its limit with real data.
+    /// The page Findings and Home. After a start, the first request reads each list, and it can be too late for its limit with real data.
     async fn measure_all_machines(&mut self) -> TestResult {
         let by_cve = "/api/v1/findings/by-vulnerability";
         for attempt in 1.. {
@@ -97,6 +97,7 @@ impl Site {
         }
         for path in [
             by_cve,
+            "/api/v1/findings/summary",
             &format!("{by_cve}?search=libssl"),
             &format!("{by_cve}?system=ubuntu-24.04&severity=medium&page=2"),
             &format!("{by_cve}?group=medium&source_package=linux"),

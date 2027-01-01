@@ -190,7 +190,7 @@ export const isMachineUpdates = (data: unknown): data is Schemas['MachineUpdates
 	(data.lists_from === null || isTime(data.lists_from)) &&
 	typeof data.are_lists_old === 'boolean';
 
-const hasCounts = (data: unknown, ...names: string[]): data is Record<string, unknown> =>
+export const hasCounts = (data: unknown, ...names: string[]): data is Record<string, unknown> =>
 	isObject(data) && names.every((name) => isCount(data[name]));
 
 /** What both lists of the page Findings have. */
@@ -225,15 +225,13 @@ const isRow = (data: unknown) =>
 		? isVulnerability(data.vulnerability)
 		: data.vulnerability === null && isMany(data.many));
 
+export const isVulnerabilityGroup = (data: unknown): data is Schemas['VulnerabilityGroup'] =>
+	hasCounts(data, 'count', 'more') && isWordOf(groups, data.group) && isListOf(isRow, data.rows);
+
 export const isFindingsByVulnerability = (
 	data: unknown
 ): data is Schemas['FindingsByVulnerability'] =>
-	isList(data) &&
-	isListOf(
-		(one) =>
-			hasCounts(one, 'count', 'more') && isWordOf(groups, one.group) && isListOf(isRow, one.rows),
-		data.groups
-	);
+	isList(data) && isListOf(isVulnerabilityGroup, data.groups);
 
 export const isFindingsByMachine = (data: unknown): data is Schemas['FindingsByMachine'] =>
 	isList(data) &&

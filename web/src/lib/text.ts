@@ -15,13 +15,6 @@ export const text = {
 	/** The second button of each confirmation in place. */
 	confirmation: { confirm: 'Confirm', tryAgain: 'Try again' },
 
-	home: {
-		title: 'Home',
-		summary: 'Your Machines are on the page Machines.',
-		detailTitle: 'What this version shows',
-		detail:
-			'The page Findings shows what to fix first, and where. Open a Machine to see its Findings and the updates that its package sources offer. This version of Infra installs no update.'
-	},
 	machines: {
 		title: 'Machines',
 		summary: 'Each Machine that joined Infra is here.',
@@ -448,14 +441,17 @@ function waitInWords(seconds: number): string {
 	return `${number} ${unit}${number === 1 ? '' : 's'}`;
 }
 
-/** "12 min ago" or "5 h ago". Rounds down, so that no report looks older than it is. */
-export function agoInWords(seconds: number): string {
+/** "12 min" or "5 h". Rounds down, so that no report looks older than it is. */
+export function durationInWords(seconds: number): string {
 	const minutes = Math.floor(seconds / 60);
-	if (minutes < 1) return 'less than 1 min ago';
-	if (minutes < 60) return `${minutes} min ago`;
+	if (minutes < 1) return 'less than 1 min';
+	if (minutes < 60) return `${minutes} min`;
 	const hours = Math.floor(minutes / 60);
-	return hours < 48 ? `${hours} h ago` : `${Math.floor(hours / 24)} days ago`;
+	return hours < 48 ? `${hours} h` : `${Math.floor(hours / 24)} days`;
 }
+
+/** "12 min ago" or "5 h ago" */
+export const agoInWords = (seconds: number): string => `${durationInWords(seconds)} ago`;
 
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 const fullDay = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long' });

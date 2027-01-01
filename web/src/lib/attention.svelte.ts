@@ -2,7 +2,7 @@
 import { createContext } from 'svelte';
 import { getFindingsByVulnerability, refusalOf } from './api/client.js';
 
-/** The layout gives it to the page Findings, whose answer has the number too. */
+/** The layout gives it to Home and to the page Findings, whose answers have the number too. */
 export const [getAttentionStatus, setAttentionStatus] = createContext<AttentionStatus>();
 
 /** Each question reads the Findings of all Machines, so a new page alone does not ask for a number that is this new. */
@@ -36,7 +36,7 @@ export class AttentionStatus {
 		return this.ask();
 	}
 
-	/** The page Findings asked for the whole list a moment ago. */
+	/** Home or the page Findings asked for the whole list a moment ago. */
 	take(count: number) {
 		this.#changes += 1;
 		this.#isAsking = false;

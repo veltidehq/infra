@@ -9,12 +9,13 @@
 
 	interface Props {
 		title: string;
-		summary: string;
+		/** A snippet when a part of it is a link. */
+		summary: string | Snippet;
 		detailTitle: string;
 		/** Only on the address of a detail: a narrow window then shows the detail in place of the list. */
 		back?: { path: Path; query?: string; label: string };
 		list?: Snippet;
-		/** The rows open nothing, so a narrow window shows the list and then the detail. */
+		/** A narrow window shows the list and then the detail, also when this detail belongs to no row. */
 		hasClosedRows?: boolean;
 		listWidth?: 'lg:w-list' | 'lg:w-list-history' | 'lg:w-list-wide';
 		children: Snippet;
@@ -51,7 +52,9 @@
 	>
 		<header class="px-list-gutter pt-9 pb-6">
 			<h1 id={PAGE_TITLE} tabindex="-1" class="text-page-title">{title}</h1>
-			<p class="mt-2 text-text-2">{summary}</p>
+			<p class="mt-2 text-text-2">
+				{#if typeof summary === 'string'}{summary}{:else}{@render summary()}{/if}
+			</p>
 		</header>
 		{@render list?.()}
 	</section>

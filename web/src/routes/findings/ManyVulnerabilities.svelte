@@ -25,8 +25,9 @@
 		query: string;
 		/** The CVE whose detail is beside the list. */
 		openId: string | undefined;
+		isOnHome?: boolean;
 	}
-	let { source, many, group, filter, ended, query, openId }: Props = $props();
+	let { source, many, group, filter, ended, query, openId, isOnHome = false }: Props = $props();
 	const session = getSessionStatus();
 	const listId = $props.id();
 	const title = $derived(`${source} · ${browseWords.collapsed(many.count, many.fixes)}`);
@@ -108,6 +109,7 @@
 							{ended}
 							{query}
 							isSelected={one.id === openId}
+							{isOnHome}
 						/>
 					</li>
 				{/each}

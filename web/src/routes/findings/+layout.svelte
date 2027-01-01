@@ -20,7 +20,7 @@
 	import AcceptedLine from './AcceptedLine.svelte';
 	import { type Filter, endedOf, hasOnlyFixed, isWhole, queryOf, readFilter } from './filter';
 	import Filters from './Filters.svelte';
-	import { FindingsList, type Shown } from './findings-list.svelte.js';
+	import { FindingsList, type Shown, hasNumbers } from './findings-list.svelte.js';
 	import MachineList from './MachineList.svelte';
 	import { OpenVulnerability, setOpenVulnerability } from './open-vulnerability.svelte.js';
 	import VulnerabilityList from './VulnerabilityList.svelte';
@@ -53,9 +53,6 @@
 	/** With the open tab, so that a filter or another page of the list does not close it. */
 	const path = $derived<Path>(openId ? `findings/${openId}${tab}` : 'findings');
 	const query = $derived(queryOf(filter));
-	/** Without an answer about any Machine, a zero would look good. */
-	const hasNumbers = ({ counts, machines }: Shown['answer']) =>
-		counts.vulnerabilities > 0 || machines.all > machines.not_assessed + machines.waiting;
 	const isKnown = $derived(newest !== undefined && hasNumbers(newest));
 	/** The filters stay when nothing fits them, also when a filter from an address finds no Machine with an answer. */
 	const hasFilters = $derived(

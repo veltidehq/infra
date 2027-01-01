@@ -55,7 +55,7 @@ impl Site {
 }
 
 /// One Machine for each of three vendors, with the same two vulnerabilities. Ubuntu has the 27 other ones of its kernel too.
-fn machines() -> [Value; 3] {
+pub fn machines() -> [Value; 3] {
     let debian =
         |name: &str, version: &str, source: [&str; 2]| package(name, version, source, "Debian");
     let rocky = |name: &str, version: &str, source: [&str; 2]| {

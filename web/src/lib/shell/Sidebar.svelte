@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import type { Session } from '#lib/api/client.js';
 	import { browseWords } from '#lib/finding-words.js';
+	import { homeWords } from '#lib/home-words.js';
 	import { countInWords } from '#lib/report-words.js';
 	import { text } from '#lib/text.js';
 	import * as Tooltip from '#lib/ui/tooltip/index.js';
@@ -23,7 +24,7 @@
 	let { session, machinesToCheck, needAttention, onsignout }: Props = $props();
 
 	const items = [
-		{ path: '/', icon: 'home', label: text.home.title },
+		{ path: '/', icon: 'home', label: homeWords.title },
 		{ path: '/findings', icon: 'eye', label: browseWords.title },
 		{ path: '/machines', icon: 'machines', label: text.machines.title },
 		{ path: '/history', icon: 'clock', label: text.history.title },

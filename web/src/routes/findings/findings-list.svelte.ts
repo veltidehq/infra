@@ -16,6 +16,13 @@ export type Shown =
 	| { by: 'cve'; filter: Filter; answer: FindingsByVulnerability }
 	| { by: 'machine'; filter: Filter; answer: FindingsByMachine };
 
+/** Without an answer about any Machine, a zero would look good. */
+export const hasNumbers = ({
+	counts,
+	machines
+}: Pick<FindingsByVulnerability, 'counts' | 'machines'>): boolean =>
+	counts.vulnerabilities > 0 || machines.all > machines.not_assessed + machines.waiting;
+
 /** The same row has the same text here, also with other numbers. A collapsed row is one of its group. */
 export const keyOf = (row: VulnerabilityRow, group: string): string =>
 	row.vulnerability?.id ?? `${group} ${row.source_package}`;

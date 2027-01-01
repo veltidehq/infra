@@ -139,7 +139,7 @@ for (const theme of ['light', 'dark']) {
 			const rows = [expect.stringMatching(/^Joining /), data, actions, 'Personal Theme'];
 			const months = 'Longest time for an accepted risk, in months from 1 to 24';
 			const orders = {
-				'/': [...bothLinks, ...start],
+				'/': [...bothLinks, ...start, 'Add a Machine', 'Data settings'],
 				'/machines': [...bothLinks, ...start, 'Create a proof to join'],
 				// A narrow window shows the entries and then the detail, so both links have a target.
 				'/history': [...bothLinks, ...start, 'Older entries'],
@@ -243,7 +243,7 @@ for (const theme of ['light', 'dark']) {
 		await page.setViewportSize({ width: 1279, height: 900 });
 		await useTheme(page, theme);
 		await page.goto('/');
-		await page.getByRole('link', { name: 'Settings' }).hover();
+		await page.getByRole('link', { name: 'Settings', exact: true }).hover();
 		await expect(page.locator('[data-slot=tooltip-content]')).toBeVisible();
 		await expectNoFailure(page, 'tooltip');
 	});
@@ -280,7 +280,7 @@ test('after a page change the focus is on the page name', async ({ page }) => {
 	await page.goto('/');
 	await expect(pageName(page, 'Home')).toBeVisible();
 	await expect(page.locator('body')).toBeFocused();
-	await page.getByRole('link', { name: 'Settings' }).focus();
+	await page.getByRole('link', { name: 'Settings', exact: true }).focus();
 	await page.keyboard.press('Enter');
 	await expect(pageName(page, 'Settings')).toBeFocused();
 	expect((await describeFocus(page))?.contrast).toBeGreaterThanOrEqual(3);

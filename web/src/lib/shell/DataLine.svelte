@@ -2,7 +2,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { getVulnerabilityData, refusalOf } from '#lib/api/client.js';
+	import { type VulnerabilityData, getVulnerabilityData, refusalOf } from '#lib/api/client.js';
 	import { dataWords as words } from '#lib/data-words.js';
 	import { getSessionStatus } from '#lib/session.svelte.js';
 	import SpokenWords from './SpokenWords.svelte';
@@ -14,8 +14,15 @@
 	/** With data, only its age can change. */
 	const ASK_FOR_AGE_MS = 60_000;
 
-	/** The page also says the age of old data. */
-	let { hasAge = false }: { hasAge?: boolean } = $props();
+	interface Props {
+		/** The page also says the age of old data. */
+		hasAge?: boolean;
+		/** The page says itself what to do without data. */
+		hasOwnStep?: boolean;
+		/** Gets each useful answer, so that the page does not ask a second time. */
+		onanswer?: (active: VulnerabilityData['active']) => void;
+	}
+	let { hasAge = false, hasOwnStep = false, onanswer }: Props = $props();
 
 	const session = getSessionStatus();
 	/** `unknown` until Infra answers, and then the page says nothing. */
@@ -38,6 +45,7 @@
 		isAsking = false;
 		if (!isAlive || !answer || !('data' in answer)) return;
 		const { active } = answer.data;
+		onanswer?.(active);
 		oldSince = active?.is_old ? active.seconds_since_publication : undefined;
 		if (!active) {
 			known = 'missing';
@@ -72,14 +80,14 @@
 		<!-- The first words keep their room, so that no row moves when the data arrives. -->
 		<div class={['col-start-1 row-start-1', known === 'arrived' && 'invisible']}>
 			<p><TroubleText words={words.missing} /></p>
-			{#if session.canManageMachines}
+			{#if session.canManageMachines && !hasOwnStep}
 				<a
 					href={resolve('/settings/vulnerability-data')}
 					class="mt-1 inline-flex min-h-6 items-center rounded-sm font-medium text-forest-ink underline underline-offset-3"
 				>
 					{words.open}
 				</a>
-			{:else}
+			{:else if !hasOwnStep}
 				<p class="mt-1 text-text-2">{words.ask}</p>
 			{/if}
 		</div>

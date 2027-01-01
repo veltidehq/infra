@@ -271,6 +271,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/findings/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The numbers of the Findings of now, for Home
+         * @description All of them are from one moment, and each one is the number of the list with the same filter: `counts` of the Main List, `severities` of `severity`, `exploited_count` of `is_exploited`, and `accepted_count` of the state `accepted`. It has no parameter.
+         */
+        get: operations["getFindingSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/findings/by-vulnerability": {
         parameters: {
             query?: never;
@@ -738,14 +758,32 @@ export interface components {
             /** @description The number of the first row of this page, from 1. 0 without a row. */
             first_row: number;
             /** @description The groups of this page, in the order of the enum of `FindingGroup`. */
-            groups: {
-                group: components["schemas"]["FindingGroup"];
-                /** @description All vulnerabilities of the group, also those on other pages. */
-                count: number;
-                /** @description The vulnerabilities of the group after this page. */
-                more: number;
-                rows: components["schemas"]["VulnerabilityRow"][];
+            groups: components["schemas"]["VulnerabilityGroup"][];
+        };
+        VulnerabilityGroup: {
+            group: components["schemas"]["FindingGroup"];
+            /** @description All vulnerabilities of the group, also those on other pages. */
+            count: number;
+            /** @description The vulnerabilities of the group after this page. */
+            more: number;
+            rows: components["schemas"]["VulnerabilityRow"][];
+        };
+        FindingSummary: {
+            /** @description Of the Main List. */
+            counts: components["schemas"]["ListCounts"];
+            /** @description The Findings of the Main List whose vulnerability somebody exploits. Each one counts in its severity too. */
+            exploited_count: number;
+            /** @description Each severity one time, in the order of its enum, also with 0. */
+            severities: {
+                severity: components["schemas"]["Severity"];
+                /** @description The Findings of the Main List with this severity, and not the vulnerabilities whose highest one it is. */
+                finding_count: number;
             }[];
+            /** @description The Findings with an accepted risk, which the Main List leaves out. */
+            accepted_count: number;
+            machines: components["schemas"]["MachineCounts"];
+            /** @description The first page of the state `needs_attention` in the list by vulnerability. */
+            groups: components["schemas"]["VulnerabilityGroup"][];
         };
         /** @description Either `vulnerability` or `many` is `null`. */
         VulnerabilityRow: {
@@ -1980,6 +2018,31 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getFindingSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The numbers, and the first vulnerabilities that need attention. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingSummary"];
+                };
+            };
+            400: components["responses"]["InvalidFilter"];
+            401: components["responses"]["SignedOut"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["Unavailable"];
         };
     };

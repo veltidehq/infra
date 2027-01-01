@@ -29,6 +29,7 @@ mod one;
 mod pages;
 mod restart;
 mod returned;
+mod summary;
 mod time;
 mod updates;
 

@@ -635,6 +635,35 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /api/v1/findings/summary:
+    get:
+      operationId: getFindingSummary
+      summary: The numbers of the Findings of now, for Home
+      description: >-
+        All of them are from one moment, and each one is the number of the list with the same filter: `counts` of the Main List, `severities`
+        of `severity`, `exploited_count` of `is_exploited`, and `accepted_count` of the state `accepted`. It has no parameter.
+      x-access:
+        permission: view
+        limited_to_machines: true
+        recent_sign_in: false
+      responses:
+        "200":
+          description: The numbers, and the first vulnerabilities that need attention.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FindingSummary"
+        "400":
+          $ref: "#/components/responses/InvalidFilter"
+        "401":
+          $ref: "#/components/responses/SignedOut"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/findings/by-vulnerability:
     get:
       operationId: listFindingsByVulnerability
@@ -1708,23 +1737,60 @@ components:
           type: array
           description: The groups of this page, in the order of the enum of `FindingGroup`.
           items:
+            $ref: "#/components/schemas/VulnerabilityGroup"
+    VulnerabilityGroup:
+      type: object
+      required: [group, count, more, rows]
+      properties:
+        group:
+          $ref: "#/components/schemas/FindingGroup"
+        count:
+          type: integer
+          minimum: 1
+          description: All vulnerabilities of the group, also those on other pages.
+        more:
+          type: integer
+          minimum: 0
+          description: The vulnerabilities of the group after this page.
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/VulnerabilityRow"
+    FindingSummary:
+      type: object
+      required: [counts, exploited_count, severities, accepted_count, machines, groups]
+      properties:
+        counts:
+          $ref: "#/components/schemas/ListCounts"
+          description: Of the Main List.
+        exploited_count:
+          type: integer
+          minimum: 0
+          description: The Findings of the Main List whose vulnerability somebody exploits. Each one counts in its severity too.
+        severities:
+          type: array
+          description: Each severity one time, in the order of its enum, also with 0.
+          items:
             type: object
-            required: [group, count, more, rows]
+            required: [severity, finding_count]
             properties:
-              group:
-                $ref: "#/components/schemas/FindingGroup"
-              count:
-                type: integer
-                minimum: 1
-                description: All vulnerabilities of the group, also those on other pages.
-              more:
+              severity:
+                $ref: "#/components/schemas/Severity"
+              finding_count:
                 type: integer
                 minimum: 0
-                description: The vulnerabilities of the group after this page.
-              rows:
-                type: array
-                items:
-                  $ref: "#/components/schemas/VulnerabilityRow"
+                description: The Findings of the Main List with this severity, and not the vulnerabilities whose highest one it is.
+        accepted_count:
+          type: integer
+          minimum: 0
+          description: The Findings with an accepted risk, which the Main List leaves out.
+        machines:
+          $ref: "#/components/schemas/MachineCounts"
+        groups:
+          type: array
+          description: The first page of the state `needs_attention` in the list by vulnerability.
+          items:
+            $ref: "#/components/schemas/VulnerabilityGroup"
     VulnerabilityRow:
       type: object
       description: Either `vulnerability` or `many` is `null`.

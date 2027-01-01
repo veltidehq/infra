@@ -8,7 +8,7 @@ The machine counterpart to Armoury. Armoury shows which shipped software is vuln
 
 Container images and application packages belong to Dependencies.
 
-Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Its Agent then stays connected and reports each hour. Infra shows the system, the kernel, the services and the packages of each Machine. It also gets [the Vulnerability Data](#vulnerability-data) by itself and [compares each package with it](#how-packages-are-matched). The page of a Machine shows [its Findings and its offered updates](#findings-and-updates-of-a-machine), also [what is fixed and confirmed](#fixed-and-confirmed), and the page Findings shows [what to fix first on all Machines](#findings-of-all-machines). A person can [accept a risk](#accepted-risks) until a day. The page Machines shows [which ones need a restart or an update](#the-list-of-the-machines). Infra updates nothing yet.
+Status: early development. Infra starts and shows its interface with a Light and a Dark theme, one local account can sign in, and a Machine can join with one command. Its Agent then stays connected and reports each hour. Infra shows the system, the kernel, the services and the packages of each Machine. It also gets [the Vulnerability Data](#vulnerability-data) by itself and [compares each package with it](#how-packages-are-matched). The page of a Machine shows [its Findings and its offered updates](#findings-and-updates-of-a-machine), also [what is fixed and confirmed](#fixed-and-confirmed), and the page Findings shows [what to fix first on all Machines](#findings-of-all-machines). A person can [accept a risk](#accepted-risks) until a day. [Home](#home) says on one page if the Machines are safe. The page Machines shows [which ones need a restart or an update](#the-list-of-the-machines). Infra updates nothing yet.
 
 ## Start Infra
 
@@ -229,6 +229,18 @@ After each report and after each new version of the Vulnerability Data, the Serv
 - **Space in the database:** about 4 MB for each version of the data in this test. Infra keeps the results of the active version and of the one before.
 - **When Grype itself does not work,** Infra saves nothing, writes the cause to the log and tries again. After a stop or a crash, the matches go on with the next start.
 - **Data of a Machine** goes to Grype only in a file that the Server wrote after a check of each text, and never in an argument.
+
+### Home
+
+Home says in one sentence how many vulnerabilities need attention and how many Machines need a check. Below it are the first 5 rows of both lists, and the open Findings for each severity.
+
+- **Each number opens its list,** which has exactly these things. A Finding counts with the severity of its own vendor, and an exploited one counts in its severity too. The accepted ones are not in these numbers, and their own number is below them.
+- **The detail** is the page of the selected CVE or Machine with its tabs. Without a choice, the first row is open in a wide window. The address has the choice.
+- **"Nothing needs you today"** is there only when both lists are empty and at least one Machine is assessed. It says how many Machines it covers, for example "45 of 48 Machines". Without an assessed Machine, Home has no number of vulnerabilities.
+- **Across all Machines:** how many report, how many do not, and how many are not assessed. This last number also has the Machines whose updates are unknown, as in [the list of the Machines](#the-list-of-the-machines). Up to three have their names and the reason.
+- **How new this is:** the last line has the age of the Vulnerability Data, and each silent Machine. More than three silent ones are one number.
+- **On a new install,** Home shows two steps until there is Vulnerability Data and a Machine.
+- **Home asks again** each minute, and each 30 s for the Machines. New numbers come in place, and rows move only after "Update the list" or an own change.
 
 ### Findings and updates of a Machine
 

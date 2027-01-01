@@ -182,7 +182,7 @@ test('only Try again shows that it tries, and one question serves all who ask', 
 	await expect(band(page)).toBeVisible();
 
 	server.answer = answers.silence;
-	await page.getByRole('link', { name: 'Settings' }).click();
+	await page.getByRole('link', { name: 'Settings', exact: true }).click();
 	await expect.poll(() => server.asked).toBe(2);
 	await expect(trying).toHaveCount(0);
 	await tryAgain(page).click();
@@ -231,7 +231,7 @@ test('a page change works without the server and asks again', async ({ page, ser
 	await page.evaluate(() => document.fonts.ready);
 	await page.route('**/_app/**', (route) => route.abort());
 	server.answer = answers.networkError;
-	await page.getByRole('link', { name: 'Settings' }).click();
+	await page.getByRole('link', { name: 'Settings', exact: true }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
 	await expect(band(page)).toBeVisible();
 	expect(server.asked).toBe(2);

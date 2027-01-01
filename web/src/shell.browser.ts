@@ -3,7 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 import { answers, expect, test } from './built-interface';
 
 const pages = [
-	{ path: '/', name: 'Home', summary: 'Your Machines are on the page Machines.' },
+	{ path: '/', name: 'Home', summary: 'Infra can say if your Machines are safe after two steps.' },
 	{ path: '/findings', name: 'Findings', summary: 'What to fix first, and where.' },
 	{ path: '/machines', name: 'Machines', summary: 'Each Machine that joined Infra is here.' },
 	{
@@ -65,7 +65,7 @@ test('each page has its sidebar name as the title and one summary sentence', asy
 
 test('Home does not say that this version cannot add a Machine', async ({ page }) => {
 	await page.goto('/');
-	await expect(list(page)).toContainText('Your Machines are on the page Machines.');
+	await expect(detail(page).getByRole('link', { name: 'Add a Machine' })).toBeVisible();
 	await expect(page.locator('body')).not.toContainText('cannot add a Machine');
 });
 
@@ -150,7 +150,7 @@ test('below 1024px list and detail are one column with a Back link', async ({ pa
 test('a narrow window shows the explanation of a page without rows', async ({ page }) => {
 	await page.setViewportSize({ width: 1023, height: 900 });
 	await page.goto('/');
-	await expect(detail(page).getByRole('paragraph')).toBeVisible();
+	await expect(detail(page).getByText('The Agent on a Machine tells Infra')).toBeVisible();
 	const above = await list(page).boundingBox();
 	const below = await detail(page).boundingBox();
 	expect(below?.y).toBeGreaterThanOrEqual((above?.y ?? 0) + (above?.height ?? Infinity));

@@ -1,4 +1,4 @@
-//! The forms of the answers for the page Findings, as the contract has them.
+//! The forms of the answers for the page Findings and for Home, as the contract has them.
 
 use serde::Serialize;
 use uuid::Uuid;
@@ -32,6 +32,23 @@ pub struct ByMachine<'a> {
     #[serde(flatten)]
     pub place: Place,
     pub rows: Vec<MachineRow<'a>>,
+}
+
+#[derive(Serialize)]
+pub struct Summary<'a> {
+    pub counts: Counts,
+    pub exploited_count: usize,
+    pub severities: Vec<OfSeverity>,
+    /// Always there, because the Main List leaves the accepted ones out.
+    pub accepted_count: Option<usize>,
+    pub machines: MachineCounts,
+    pub groups: Vec<ShownGroup<'a>>,
+}
+
+#[derive(Serialize)]
+pub struct OfSeverity {
+    pub severity: &'static str,
+    pub finding_count: usize,
 }
 
 /// A system that a Machine has, for the filter.

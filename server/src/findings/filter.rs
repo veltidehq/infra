@@ -13,7 +13,7 @@ use super::state::{FindingState, NOW};
 use crate::vulndata::{Severity, Vendor};
 
 const SEARCH_LIMIT: usize = 100;
-const SEVERITIES: [Severity; 6] = [
+pub const SEVERITIES: [Severity; 6] = [
     Severity::Critical,
     Severity::High,
     Severity::Medium,

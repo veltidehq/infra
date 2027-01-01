@@ -18,6 +18,7 @@ const FINDING_PAGE = 'GET /api/v1/machines/{id}/findings/page';
 const UPDATES = 'GET /api/v1/machines/{id}/updates';
 const UPDATE_PAGE = 'GET /api/v1/machines/{id}/updates/findings';
 const BY_VULNERABILITY = 'GET /api/v1/findings/by-vulnerability';
+const SUMMARY = 'GET /api/v1/findings/summary';
 const BY_MACHINE = 'GET /api/v1/findings/by-machine';
 const VULNERABILITY = 'GET /api/v1/vulnerabilities/{id}';
 const DESCRIPTION = 'GET /api/v1/vulnerabilities/{id}/description';
@@ -31,8 +32,8 @@ const CHANGE_LIMIT = 'PUT /api/v1/settings/accepted-risks';
 const RISKS = [ACCEPT, END, RISK_SETTINGS, CHANGE_LIMIT];
 /** What the tabs of one CVE ask for. */
 const ONE = [VULNERABILITY, DESCRIPTION, AFFECTED, CHANGES_OF_ONE];
-/** What the page Findings asks for. The badge asks for the first one. */
-const BROWSE = [BY_VULNERABILITY, BY_MACHINE, ...ONE];
+/** What the page Findings and Home ask for. The badge asks for the first one. */
+const BROWSE = [BY_VULNERABILITY, BY_MACHINE, SUMMARY, ...ONE];
 /** What the tabs of one Machine ask for. */
 const TABS = [INVENTORY, FINDINGS, FINDING_PAGE, UPDATES, UPDATE_PAGE];
 const REVOKE = 'DELETE /api/v1/machines/{id}/identity';
@@ -61,6 +62,7 @@ export const done = {
 	[UPDATE_PAGE]: 200,
 	[BY_VULNERABILITY]: 200,
 	[BY_MACHINE]: 200,
+	[SUMMARY]: 200,
 	[VULNERABILITY]: 200,
 	[DESCRIPTION]: 200,
 	[AFFECTED]: 200,
@@ -116,7 +118,11 @@ export const refusals = {
 		code: 'forbidden',
 		from: [DATA, ...JOINING, MACHINES, ...BROWSE, ...TABS, ...CHANGES, ...RISKS]
 	},
-	invalidFilter: { status: 400, code: 'invalid_request', from: [BY_VULNERABILITY, BY_MACHINE] },
+	invalidFilter: {
+		status: 400,
+		code: 'invalid_request',
+		from: [BY_VULNERABILITY, BY_MACHINE, SUMMARY]
+	},
 	noVulnerability: { status: 404, code: 'not_found', from: [...ONE, ACCEPT] },
 	noAcceptance: { status: 404, code: 'not_found', from: [END] },
 	noMachine: { status: 404, code: 'not_found', from: [...TABS, ...CHANGES] },

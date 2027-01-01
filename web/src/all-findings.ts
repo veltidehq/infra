@@ -29,6 +29,7 @@ import {
 } from './one-vulnerability';
 import { accept, endDecision, partOf } from './pretend-acceptance';
 import { PretendRiskSettings } from './pretend-risk-settings';
+import { summaryOf } from './pretend-home';
 import { done, refusals } from './server-answers';
 
 export { type Known, assessed, known, many } from './listed-findings';
@@ -65,9 +66,10 @@ export class PretendAllFindings {
 	waiting = 0;
 	/** The end of each address with its query, also without success, for example `by-machine?page=2`. */
 	readonly asked: string[] = [];
-	/** Each of these takes the place of an answer: of both lists, of the ones for an open row, and of a detail. */
+	/** Each of these takes the place of an answer: of both lists, of the ones for an open row, of Home, and of a detail. */
 	answer: Answer | undefined;
 	openedAnswer: Answer | undefined;
+	summaryAnswer: Answer | undefined;
 	detailAnswer: Answer | undefined;
 	/** The same for the parts of a detail. */
 	descriptionAnswer: Answer | undefined;
@@ -132,7 +134,9 @@ export class PretendAllFindings {
 			changes: this.changesAnswer,
 			'': this.detailAnswer
 		};
-		const planted = isList ? (isOpened ? this.openedAnswer : this.answer) : ofParts[part];
+		const ofLists = isOpened ? this.openedAnswer : this.answer;
+		const isSummary = isList && kind === 'summary';
+		const planted = isSummary ? this.summaryAnswer : isList ? ofLists : ofParts[part];
 		if (planted) return planted(route);
 		if (!session) return refuse(refusals.signedOut)(route);
 		// Each Role has the permission `view`, and without a Role there is none.
@@ -158,6 +162,11 @@ export class PretendAllFindings {
 			const json = detailOf(kind, this.findings, this.machines);
 			if (!json) return refuse(refusals.noVulnerability)(route);
 			return good(done['GET /api/v1/vulnerabilities/{id}'], json);
+		}
+		if (isSummary) {
+			if (searchParams.size) return refuse(refusals.invalidFilter)(route);
+			const json = summaryOf((query) => this.#byVulnerability(new URLSearchParams(query)));
+			return good(done['GET /api/v1/findings/summary'], json);
 		}
 		const isGood =
 			unique([...searchParams.keys()]).length === searchParams.size &&

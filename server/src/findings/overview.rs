@@ -5,6 +5,8 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+mod numbers;
+
 use super::accepted::{OfSource, Which};
 use super::fix::Fix;
 use super::forms::Fixes;
@@ -13,6 +15,8 @@ use super::machine_set::MachineSet;
 use super::short_lists::{List, Score, Short};
 use super::state::FindingState;
 use crate::vulndata::Severity;
+
+pub use numbers::Numbers;
 
 /// A list below a source package, with the Machines that have it.
 pub struct Pair {
@@ -91,14 +95,6 @@ pub struct Vulnerability {
     pub has_ended: bool,
     /// The places of the decisions about them. The one that ends first is first.
     pub risks: Vec<usize>,
-}
-
-/// The Findings of one Machine that count.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Numbers {
-    /// Critical or actively exploited.
-    pub attention: usize,
-    pub findings: usize,
 }
 
 pub struct Overview {
@@ -265,31 +261,6 @@ impl Overview {
         own.take_while(move |one| one.vulnerability == vulnerability)
             .filter(|one| !one.state.has_ended() && one.risks.is_empty())
             .map(|one| (one.source, &self.machines[one.machines]))
-    }
-
-    /// The numbers of each Machine, by its place, from the vulnerabilities that `is_chosen` takes.
-    pub fn of_machines(
-        &self,
-        number: usize,
-        is_chosen: impl Fn(&Vulnerability) -> bool,
-    ) -> Vec<Numbers> {
-        let mut all = vec![Numbers::default(); number];
-        let same = |one: &Same, next: &Same| one.vulnerability == next.vulnerability;
-        let parts = self
-            .vulnerabilities
-            .iter()
-            .zip(self.findings.chunk_by(same));
-        for (_, findings) in parts.filter(|(vulnerability, _)| is_chosen(vulnerability)) {
-            for one in findings {
-                let needs_attention = !one.state.has_ended()
-                    && Group::with(one.severity, one.is_exploited) <= Group::Critical;
-                for place in self.machines[one.machines].places() {
-                    all[place].findings += 1;
-                    all[place].attention += usize::from(needs_attention);
-                }
-            }
-        }
-        all
     }
 }
 

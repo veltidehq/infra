@@ -36,6 +36,7 @@ mod short_lists;
 mod silent;
 mod state;
 mod steps;
+mod summary;
 mod turns;
 mod update_forms;
 mod vulnerability;
@@ -213,6 +214,7 @@ pub fn api_routes() -> Router<PgPool> {
         .route("/machines/{id}/findings/page", get(answer::findings_page))
         .route("/machines/{id}/updates", get(answer::updates))
         .route("/machines/{id}/updates/findings", get(answer::update_page))
+        .route("/findings/summary", get(summary::summary))
         .route(
             "/findings/by-vulnerability",
             get(browse_answer::by_vulnerability),
@@ -248,6 +250,7 @@ pub fn answer_examples() -> Vec<(&'static str, serde_json::Value)> {
     let examples = forms::tests::answer_examples().into_iter();
     examples
         .chain(browse_answer::tests::answer_examples())
+        .chain(summary::tests::answer_examples())
         .chain(affected::tests::answer_examples())
         .chain(recorded::tests::answer_examples())
         .chain(accept::answer_examples())

@@ -19,12 +19,12 @@ use super::super::overview::tests::{KERNEL, LINUX, entry, in_state, pair};
 use super::super::state::FindingState;
 use super::*;
 use crate::vulndata::Severity;
-use accepted::with_accepted;
+pub use accepted::with_accepted;
 use ended::with_ended;
 use returned::with_returned;
 
 /// `CVE-2024-0` is High on Ubuntu, Medium on Debian and Low on Rocky Linux, and the last Machine has no saved system.
-fn moment() -> Moment {
+pub fn moment() -> Moment {
     let systems = [
         Some(("ubuntu", "24.04")),
         Some(("debian", "13")),

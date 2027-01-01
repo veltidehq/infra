@@ -2,7 +2,7 @@
 import { createContext, tick } from 'svelte';
 import type { Machine } from '#lib/api/client.js';
 import type { Spoken } from '#lib/shell/SpokenWords.svelte';
-import { PAGE_TITLE, focusTitle, isControlFocused } from '#lib/shell/titles.js';
+import { DETAIL_TITLE, PAGE_TITLE, focusTitle, isControlFocused } from '#lib/shell/titles.js';
 
 /** The layout gives it to the page, because the page that says "not found" takes the place of the whole frame. */
 export const [getOpenMachine, setOpenMachine] = createContext<OpenMachine>();
@@ -34,6 +34,7 @@ export class OpenMachine {
 		const hadFocus = document.activeElement !== document.body;
 		this.missing = id;
 		await tick();
-		if ((wasOpen || hadFocus) && !isControlFocused()) focusTitle(PAGE_TITLE);
+		// Home says it in the detail. The page Machines goes away, and then only the name of a page is there.
+		if ((wasOpen || hadFocus) && !isControlFocused()) focusTitle(DETAIL_TITLE, PAGE_TITLE);
 	}
 }
